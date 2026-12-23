@@ -134,6 +134,15 @@ export const ticketSchema = z.object({
   }).optional(),
   sourceKind: z.string(),
   status: ticketStatusSchema,
+  // Internal write-ahead receipt; legacy tickets without it remain readable.
+  creationReceipt: z.object({
+    key: z.string().optional(),
+    intentHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    intendedStatus: z.enum(['CREATED', 'READY', 'BLOCKED']),
+    blockedReason: z.string().optional(),
+    events: z.array(z.object({ type: z.string(), message: z.string() })),
+    complete: z.boolean(),
+  }).optional(),
   stage: stageNameSchema,
   stages: z.array(stageStateSchema),
   acceptance: z.array(acceptanceSchema),

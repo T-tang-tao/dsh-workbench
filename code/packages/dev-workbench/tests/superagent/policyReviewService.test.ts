@@ -185,6 +185,59 @@ describe('review policy wiring', () => {
     expect(repo.tickets()).toHaveLength(4)
   })
 
+  it.each(['putSource', 'putTrigger', 'putCreationEventOnce', 'putIdempotency', 'completeTicketCreation'] as const)(
+    'reuses the original ticket after a crash at %s', async method => {
+      const domain = memoryDomain(), repo = store(domain); await seedAgents(repo)
+      const service = makeService(repo)
+      const input: CreateTicketInput = { projectId: 'demo', title: 'Recover creation', goal: 'Atomic create receipt', kind: 'analysis', autonomy: 'confirm', requestId: 'interrupted-create' }
+      // Simulate lost response after the durable write, not just a rejected write.
+      const originalWrite = repo[method].bind(repo) as (...args: any[]) => Promise<any>
+      vi.spyOn(repo, method).mockImplementationOnce(async (...args: any[]) => {
+        await originalWrite(...args)
+        throw new Error('synthetic interruption after write')
+      })
+      await expect(service.createTicket(input, 'ui')).rejects.toThrow('synthetic interruption')
+      const original = repo.tickets()[0]
+      expect(original).toBeDefined()
+      if (method !== 'completeTicketCreation') {
+        expect(original.creationReceipt?.complete).toBe(false)
+        expect(original.status).toBe('CREATED')
+        await expect(service.startTicket(original.ticketId)).rejects.toThrow('creation receipt pending')
+        await expect(service.planTicket(original.ticketId, customPlan)).rejects.toThrow('creation receipt pending')
+      }
+      const restartedRepo = store(domain)
+      const restarted = makeService(restartedRepo)
+      await expect(restarted.createTicket({ ...input, goal: 'different intent' }, 'ui')).rejects.toThrow()
+      const [replay, duplicate] = await Promise.all([restarted.createTicket(input, 'ui'), restarted.createTicket(input, 'ui')])
+      expect(replay.ticketId).toBe(original.ticketId)
+      expect(duplicate.ticketId).toBe(original.ticketId)
+      expect(restartedRepo.tickets()).toHaveLength(1)
+      expect(restartedRepo.ticket(original.ticketId)?.creationReceipt?.complete).toBe(true)
+      expect(domain.table('sources').get(`source-${original.ticketId}`)).toBeDefined()
+      expect(domain.table('triggers').get(`trigger-${original.ticketId}`)).toBeDefined()
+      expect(restartedRepo.events(original.ticketId).filter(e => e.type === 'ticket.created')).toHaveLength(1)
+      expect(new Set(restartedRepo.events(original.ticketId).map(e => e.type)).size).toBe(restartedRepo.events(original.ticketId).length)
+    },
+  )
+
+  it('repairs a pending creation at initialization without client replay', async () => {
+    const domain = memoryDomain(), repo = store(domain); await seedAgents(repo)
+    const service = makeService(repo)
+    const input: CreateTicketInput = { projectId: 'demo', title: 'Recover startup', goal: 'Atomic create receipt', kind: 'analysis', autonomy: 'confirm', requestId: 'startup-create' }
+    vi.spyOn(repo, 'putSource').mockRejectedValueOnce(new Error('synthetic interruption before write'))
+    await expect(service.createTicket(input, 'ui')).rejects.toThrow('synthetic interruption')
+    const original = repo.tickets()[0]
+    const restartedRepo = store(domain)
+    const restarted = makeService(restartedRepo)
+    try {
+      await restarted.initialize()
+      expect(restartedRepo.ticket(original.ticketId)?.creationReceipt?.complete).toBe(true)
+      expect(restartedRepo.tickets()).toHaveLength(1)
+      expect(restartedRepo.events(original.ticketId).filter(e => e.type === 'ticket.created')).toHaveLength(1)
+      expect((await restarted.createTicket(input, 'ui')).ticketId).toBe(original.ticketId)
+    } finally { restarted.close() }
+  })
+
   it('uses the same Host preview and create plan, then blocks a stale first start', async () => {
     const repo = store()
     await seedAgents(repo)

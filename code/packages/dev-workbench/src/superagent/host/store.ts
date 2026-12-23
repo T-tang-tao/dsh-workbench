@@ -49,7 +49,27 @@ export class Store {
 
   ticket(id: string): TicketRecord | undefined { return this.ticketsTable.get(id) }
   async putTicket(ticket: TicketRecord): Promise<void> { await this.ticketsTable.put(ticket.ticketId, ticket); this.changed(ticket.ticketId) }
-  async updateTicket(id: string, fn: (current: TicketRecord) => TicketRecord): Promise<TicketRecord> { const next = await this.ticketsTable.update(id, fn); this.changed(id); return next }
+  async updateTicket(id: string, fn: (current: TicketRecord) => TicketRecord): Promise<TicketRecord> {
+    const next = await this.ticketsTable.update(id, current => {
+      if (current.creationReceipt && !current.creationReceipt.complete) throw new Error('Ticket creation receipt pending')
+      return fn(current)
+    })
+    this.changed(id)
+    return next
+  }
+
+  async completeTicketCreation(id: string): Promise<TicketRecord> {
+    const next = await this.ticketsTable.update(id, current => {
+      const receipt = current.creationReceipt
+      if (!receipt || receipt.complete) return current
+      return {
+        ...current, status: receipt.intendedStatus, blockedReason: receipt.blockedReason,
+        creationReceipt: { ...receipt, complete: true },
+      }
+    })
+    this.changed(id)
+    return next
+  }
   tickets(): TicketRecord[] { return [...this.ticketsTable.entries()].map(([, value]) => value).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) }
 
   assignment(id: string): AssignmentRecord | undefined { return this.assignmentsTable.get(id) }
@@ -117,6 +137,19 @@ export class Store {
     const at = new Date().toISOString()
     const eventId = `evt-${ticketId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
     await this.eventsTable.put(eventId, { eventId, ticketId, at, type, message: eventMessage(type, message) })
+    this.changed(ticketId)
+  }
+  async putCreationEventOnce(ticketId: string, index: number, at: string, type: string, message: string): Promise<void> {
+    const eventId = `evt-${ticketId}-create-${index}`
+    const existing = this.eventsTable.get(eventId)
+    const record = { eventId, ticketId, at, type, message: eventMessage(type, message) }
+    if (existing) {
+      if (existing.ticketId !== record.ticketId || existing.at !== record.at || existing.type !== record.type || existing.message !== record.message) {
+        throw new Error('Ticket creation event receipt mismatch')
+      }
+      return
+    }
+    await this.eventsTable.put(eventId, record)
     this.changed(ticketId)
   }
   events(ticketId: string): EventRecord[] {

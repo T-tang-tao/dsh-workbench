@@ -69,7 +69,9 @@ export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | 
       : policy.codeReviewMode
   const proposedAction = nextActionFor(projected, context, { pendingApprovals: pending, gate, reviewMode })
   const formalBlocker = projected.stage === 'testing' && proposedAction.kind === 'review' ? formalTestingBlocker(projected, store.assignments(projected.ticketId), store.evals(projected.ticketId)) : undefined
-  const nextAction = formalBlocker ? { kind: 'retry' as const, label: '复核正式测试', detail: formalBlocker } : proposedAction
+  const nextAction = ticket.creationReceipt && !ticket.creationReceipt.complete
+    ? { kind: 'wait' as const, label: '等待建单恢复', detail: projected.blockedReason }
+    : formalBlocker ? { kind: 'retry' as const, label: '复核正式测试', detail: formalBlocker } : proposedAction
   return {
     ticketId: projected.ticketId,
     projectId: projected.projectId,

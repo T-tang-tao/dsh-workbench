@@ -296,6 +296,10 @@ export class SuperagentService {
         await this.store.updateNotification(item.notificationId, current => ({ ...current, deliveredAt: new Date().toISOString() }))
       }
     })
+    // Recover incomplete ledger writes before any scheduler can dispatch them.
+    for (const ticket of this.store.tickets().filter(item => item.creationReceipt && !item.creationReceipt.complete)) {
+      try { await this.finishTicketCreation(ticket) } catch { /* remains pending and replayable; never dispatch */ }
+    }
     this.effects.start(2000)
     this.queueTimer = setInterval(() => {
       // expireAssignments 成功路径内部已 drain；清理失败时它会跳过 drain，
@@ -516,6 +520,9 @@ export class SuperagentService {
     for (const [key, max] of [['maxAttempts', 20], ['maxReviewRetries', 20], ['maxTestRetries', 20], ['timeoutMinutes', 1440]] as const) {
       const value = next[key]
       if (!Number.isInteger(value) || value < 1 || value > max) throw new Error(`${key} 必须是 1-${max} 的整数`)
+    }
+    if (this.store.tickets().some(ticket => ticket.projectId === project.id && ticket.creationReceipt && !ticket.creationReceipt.complete)) {
+      throw new Error('项目存在待恢复建单，请先恢复后再修改策略')
     }
     await this.store.putConfig(`project-policy:${project.id}`, JSON.stringify(next))
     await this.store.putConfig(`project:${project.id}:autonomy`, next.autonomy)
@@ -1319,15 +1326,22 @@ export class SuperagentService {
     if (createKey) {
       const scoped = this.store.idempotency(createKey)
       const legacyId = this.store.idempotency(`create:${input.requestId}`)
-      const receipt = scoped ? JSON.parse(scoped) as { ticketId: string; intentHash: string } : undefined
+      const stored = scoped ? JSON.parse(scoped) as { ticketId: string; intentHash: string } : undefined
+      const pending = this.store.tickets().find(ticket => ticket.creationReceipt?.key === createKey)
+      const receipt = stored ?? (pending ? { ticketId: pending.ticketId, intentHash: pending.creationReceipt!.intentHash } : undefined)
       const existing = receipt ? this.store.ticket(receipt.ticketId) : legacyId ? this.store.ticket(legacyId) : undefined
+      if (pending && stored && pending.ticketId !== stored.ticketId) throw new Error('Ticket creation receipt mismatch')
       if (receipt && (!existing || existing.projectId !== input.projectId || receipt.intentHash !== intentHash)) throw new Error('同一项目请求标识与已保存任务或请求内容不一致')
       if (existing?.projectId === input.projectId) {
         const project = await this.requireProject(input.projectId)
         const caller = callerSessionId()
         const workId = confirmedWork?.workId ?? (caller ? Runtime.workIdFromSession(caller) : undefined)
         if (relative(project.projectRoot, existing.projectRoot) !== '' || (workId && !existing.links.some(link => link.kind === 'work' && link.id === workId))) throw new Error('已保存任务不属于当前项目或工作上下文')
-        return this.view(existing)
+        const completed = await this.finishTicketCreation(existing)
+        if (existing.creationReceipt && !existing.creationReceipt.complete && completed.status === 'READY' && completed.autonomy === 'auto') {
+          await this.drainWorkerQueue().catch(() => undefined)
+        }
+        return this.view(this.mustTicket(completed.ticketId))
       }
     }
     const {
@@ -1426,26 +1440,52 @@ export class SuperagentService {
       contextStatus: context.status,
       contextMissing: context.missing,
     }
-    const policy = this.policy.defaultTicketPolicy(ticket)
-    await this.store.putPolicy(policy)
-    await this.store.putTicket(ticket)
-    await this.store.putSource({ sourceId: `source-${ticketId}`, ticketId, kind: ticket.sourceKind, createdAt: now })
-    await this.store.putTrigger({ triggerId: `trigger-${ticketId}`, ticketId, kind: 'manual', createdAt: now })
-    await this.store.appendEvent(ticketId, 'ticket.created', `创建任务单：${title}`)
-    if (route.riskUpgrade) await this.store.appendEvent(ticketId, 'workflow.risk-upgrade', route.reason)
+    const events: { type: string; message: string }[] = []
+    const addEvent = (type: string, message: string) => events.push({ type, message })
+    addEvent('ticket.created', `创建任务单：${title}`)
+    if (route.riskUpgrade) addEvent('workflow.risk-upgrade', route.reason)
     const skippedStages = input.stages?.length ? [] : FULL_STAGES.filter(name => !stages.some(item => item.name === name))
     if (skippedStages.length > 0) {
-      await this.store.appendEvent(ticketId, 'stages.trimmed', `任务类型 ${kind} 按模板跳过阶段：${skippedStages.join('、')}；跳过原因由任务类型决定，不占用人工跳过额度`)
+      addEvent('stages.trimmed', `任务类型 ${kind} 按模板跳过阶段：${skippedStages.join('、')}；跳过原因由任务类型决定，不占用人工跳过额度`)
     }
     if (origin && workContext && origin.kind === 'text' && imported.length === 0) {
-      await this.store.appendEvent(ticketId, 'context.attached', '已带入本次 Work 的需求背景，不计入阶段完成')
-    } else if (origin) await this.store.appendEvent(ticketId, 'context.imported', `继承 ${origin.kind} ${origin.id}：${origin.title}`)
-    if (!context.canContinue) await this.store.appendEvent(ticketId, 'context.missing', `缺少上下文：${[...context.missing, ...context.stale].join('；')}`)
-    if (createKey) await this.store.putIdempotency(createKey, JSON.stringify({ ticketId, intentHash }))
+      addEvent('context.attached', '已带入本次 Work 的需求背景，不计入阶段完成')
+    } else if (origin) addEvent('context.imported', `继承 ${origin.kind} ${origin.id}：${origin.title}`)
+    if (!context.canContinue) addEvent('context.missing', `缺少上下文：${[...context.missing, ...context.stale].join('；')}`)
+    const policy = this.policy.defaultTicketPolicy(ticket)
+    await this.store.putPolicy(policy)
+    const pending: TicketRecord = {
+      ...ticket, status: 'CREATED', blockedReason: '建单写入尚未完成，等待恢复',
+      creationReceipt: { key: createKey, intentHash, intendedStatus: status, blockedReason: ticket.blockedReason, events, complete: false },
+    }
+    await this.store.putTicket(pending)
+    await this.finishTicketCreation(pending)
     if (ticket.status === 'READY' && ticket.autonomy === 'auto') {
       await this.drainWorkerQueue().catch(() => undefined)
     }
     return this.view(this.mustTicket(ticketId))
+  }
+
+  private async finishTicketCreation(ticket: TicketRecord): Promise<TicketRecord> {
+    const receipt = ticket.creationReceipt
+    if (!receipt || receipt.complete) return ticket
+    const { ticketId, createdAt } = ticket
+    const project = await this.requireProject(ticket.projectId)
+    if (relative(project.projectRoot, ticket.projectRoot) !== '') throw new Error('Ticket creation project root changed')
+    if (!this.store.policy(`policy-${ticketId}-1`)) throw new Error('Ticket creation policy missing')
+    if (Boolean(receipt.key) !== Boolean(receipt.intentHash)) throw new Error('Ticket creation receipt invalid')
+    await this.store.putSource({ sourceId: `source-${ticketId}`, ticketId, kind: ticket.sourceKind, createdAt })
+    await this.store.putTrigger({ triggerId: `trigger-${ticketId}`, ticketId, kind: 'manual', createdAt })
+    for (const [index, event] of receipt.events.entries()) {
+      await this.store.putCreationEventOnce(ticketId, index, createdAt, event.type, event.message)
+    }
+    if (receipt.key) {
+      const mapping = JSON.stringify({ ticketId, intentHash: receipt.intentHash })
+      const existing = this.store.idempotency(receipt.key)
+      if (existing && existing !== mapping) throw new Error('Ticket creation receipt mismatch')
+      if (!existing) await this.store.putIdempotency(receipt.key, mapping)
+    }
+    return this.store.completeTicketCreation(ticketId)
   }
 
   private assertScenarioReplanAllowed(ticket: TicketRecord, revision: number): void {
@@ -3760,6 +3800,7 @@ export class SuperagentService {
   private mustTicket(ticketId: string): TicketRecord {
     const ticket = this.store.ticket(ticketId)
     if (!ticket) throw new Error(`Ticket ${ticketId} 不存在`)
+    if (ticket.creationReceipt && !ticket.creationReceipt.complete) throw new Error('Ticket creation receipt pending')
     return ticket
   }
 
