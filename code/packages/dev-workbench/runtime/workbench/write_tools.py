@@ -219,6 +219,7 @@ def update_requirement(
             "requirementId": requirement_id,
             "expectedRevision": request.get("expectedRevision"),
             "idempotencyKey": request.get("idempotencyKey"),
+            **({"baseVersionId": request["baseVersionId"]} if "baseVersionId" in request else {}),
             "changes": changes,
             "summary": request.get("summary"),
         },

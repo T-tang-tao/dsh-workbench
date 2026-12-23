@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -69,7 +70,47 @@ describe('execution isolation', () => {  it('retains interrupted test drafts onl
 
   it('enables Git long paths for worktree add and remove', () => {
     expect(worktreeGitArgs('add', 'C:/tmp/worktree')).toEqual(['-c', 'core.longpaths=true', 'worktree', 'add', '--detach', 'C:/tmp/worktree', 'HEAD'])
-    expect(worktreeGitArgs('remove', 'C:/tmp/worktree')).toEqual(['-c', 'core.longpaths=true', 'worktree', 'remove', '--force', 'C:/tmp/worktree'])
+    expect(worktreeGitArgs('remove', 'C:/tmp/worktree')).toEqual(['-c', 'core.longpaths=true', 'worktree', 'remove', 'C:/tmp/worktree'])
+  })
+
+  it.each(['dirty', 'detached', 'locked', 'unconfirmed', 'clean'] as const)('retains or safely reclaims a confirmed Git lease (%s)', async state => {
+    const root = await tempDir()
+    try {
+      const projectRoot = join(root, 'project')
+      await mkdir(projectRoot)
+      const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
+      git(projectRoot, 'init', '-b', 'main')
+      git(projectRoot, 'config', 'user.name', 'Isolation fixture')
+      git(projectRoot, 'config', 'user.email', 'fixture@example.invalid')
+      git(projectRoot, 'config', 'commit.gpgsign', 'false')
+      await writeFile(join(projectRoot, 'base.txt'), 'baseline')
+      git(projectRoot, 'add', '.'); git(projectRoot, 'commit', '-m', 'baseline')
+      const store = fakeStore()
+      const manager = new ExecutionIsolationManager(store, { root: join(root, 'isolations') })
+      const lease = await manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot, intent: 'write' })
+      expect(lease.mode).toBe('worktree')
+      if (state !== 'unconfirmed') await store.updateIsolation(lease.isolationId, row => ({ ...row, stop: { state: 'stop-confirmed', requestedAt: 'x', confirmedAt: 'y', reason: 'fixture', requestedBy: 'recovery' } }))
+      if (state === 'dirty') await writeFile(join(lease.executionRoot, 'draft.txt'), 'unhanded draft')
+      if (state === 'detached') {
+        await writeFile(join(lease.executionRoot, 'base.txt'), 'unhanded commit')
+        git(lease.executionRoot, 'add', '.'); git(lease.executionRoot, 'commit', '-m', 'detached work')
+      }
+      if (state === 'locked') git(projectRoot, 'worktree', 'lock', lease.executionRoot)
+      if (state === 'clean') {
+        await manager.release(lease.isolationId, 'confirmed')
+        expect(store.isolation(lease.isolationId)?.status).toBe('released')
+        await expect(access(lease.executionRoot)).rejects.toThrow()
+        expect(git(projectRoot, 'worktree', 'list', '--porcelain')).not.toContain('worktree ' + lease.executionRoot.replaceAll('\\', '/'))
+      } else {
+        await expect(manager.release(lease.isolationId, 'confirmed', false, { force: state === 'unconfirmed' })).rejects.toThrow()
+        expect(store.isolation(lease.isolationId)?.status).toBe('leased')
+        await expect(access(lease.executionRoot)).resolves.toBeUndefined()
+        if (state === 'dirty') expect(await readFile(join(lease.executionRoot, 'draft.txt'), 'utf8')).toBe('unhanded draft')
+        if (state === 'detached') expect(await readFile(join(lease.executionRoot, 'base.txt'), 'utf8')).toBe('unhanded commit')
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('rejects a second concurrent write lease for the same project', async () => {
@@ -302,10 +343,14 @@ describe('execution isolation', () => {  it('retains interrupted test drafts onl
     const bucket = createHash('sha256').update(resolve(project).toLowerCase()).digest('hex').slice(0, 16)
     const orphan = join(root, bucket, 'leases', 'iso-orphan')
     await mkdir(orphan, { recursive: true })
+    const uncertain = join(root, bucket, 'leases', 'iso-unknown', 'worktree')
+    await mkdir(uncertain, { recursive: true })
+    await writeFile(join(uncertain, 'unhanded.txt'), 'retain')
 
     await manager.reconcile(new Set())
 
     await expect(access(orphan)).rejects.toThrow()
+    expect(await readFile(join(uncertain, 'unhanded.txt'), 'utf8')).toBe('retain')
     await rm(root, { recursive: true, force: true })
     await rm(project, { recursive: true, force: true })
   })

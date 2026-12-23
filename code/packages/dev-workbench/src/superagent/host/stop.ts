@@ -1,5 +1,5 @@
 import type { PolicyEngine } from './policy.ts'
-import { RecoveryDraftPreservationError, type ExecutionIsolationManager } from './isolation.ts'
+import type { ExecutionIsolationManager } from './isolation.ts'
 import type { StopOutcome } from './runtime.ts'
 import type {
   AssignmentRecord, IsolationRecord, QuarantineSummary, SessionRecord, StopObservation, StopRecord,
@@ -263,11 +263,12 @@ export class StopCoordinator {
         // 集成恢复未确认时保持 leased，防止重启清理误删现场或允许同项目写入。
         await this.store.updateIsolation(isolation.isolationId, current => ({
           ...current,
-          status: current.integrationHold || error instanceof RecoveryDraftPreservationError ? 'leased' : 'failed',
+          status: 'leased',
           stop: confirmed,
-          releasedAt: current.integrationHold || error instanceof RecoveryDraftPreservationError ? undefined : at,
+          releasedAt: undefined,
           releaseReason: `停止已确认但释放失败：${reasonOf(error)}`.slice(0, 500),
         })).catch(() => undefined)
+        await this.event(this.ticketIdOf(input, session, assignment), 'isolation.cleanup-pending', `Isolation ${isolation.isolationId}: ${reasonOf(error)}`).catch(() => undefined)
       }
     }
 

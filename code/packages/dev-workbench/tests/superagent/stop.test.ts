@@ -149,6 +149,7 @@ function coordinator(store: ReturnType<typeof memoryStore>, options: {
   result?: StopOutcome
   runtime?: { stop?: (sessionId: string) => Promise<StopOutcome>; cancel?: (sessionId: string, keepInbox?: boolean) => Promise<void> }
   released?: string[]
+  releaseError?: Error
 } = {}) {
   const released = options.released ?? []
   const calls: string[] = []
@@ -159,7 +160,7 @@ function coordinator(store: ReturnType<typeof memoryStore>, options: {
     store: store as unknown as Store,
     runtime,
     policy: { unregister: (sessionId: string) => { calls.push('revoke'); store.order.push(`revoke:${sessionId}`) } },
-    isolation: { release: async (isolationId: string) => { released.push(isolationId) } },
+    isolation: { release: async (isolationId: string) => { if (options.releaseError) throw options.releaseError; released.push(isolationId) } },
     now: () => NOW,
   })
   return { value, calls, released }
@@ -200,6 +201,16 @@ describe('StopCoordinator', () => {
       quarantine: { state: 'quarantined', assignmentId: 'A1', sessionId: 'S1', isolationId: 'I1' },
     })
     expect(store.events.map(item => item.type)).toContain('execution.quarantined')
+  })
+
+  it('preserves the lease when stop succeeds but cleanup fails', async () => {
+    const store = memoryStore()
+    const { value } = coordinator(store, { releaseError: new Error('locked worktree') })
+    await expect(value.stop({ sessionId: 'S1', assignmentId: 'A1', ticketId: 'T1', reason: 'fixture', requestedBy: 'cancel' })).resolves.toMatchObject({ state: 'confirmed' })
+    expect(store.isolation('I1')).toMatchObject({ status: 'leased', stop: { state: 'stop-confirmed' }, releaseReason: expect.stringContaining('locked worktree') })
+    expect(store.isolation('I1')?.releasedAt).toBeUndefined()
+    expect(store.events.map(item => item.type)).toContain('isolation.cleanup-pending')
+    expect(store.events.map(item => item.type)).not.toContain('isolation.released')
   })
 
   it('重复停止复用同一结果并只释放一次', async () => {

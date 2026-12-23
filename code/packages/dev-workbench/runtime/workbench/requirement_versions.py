@@ -50,6 +50,7 @@ def _empty_state() -> dict[str, Any]:
     return {
         "schemaVersion": STATE_SCHEMA_VERSION,
         "projectionPending": False,
+        "projectionPendingIds": [],
         "requirements": {},
         "idempotency": {},
         "events": [],
@@ -242,6 +243,9 @@ def _project_events(state: dict[str, Any], path: Path) -> dict[str, Any]:
             version_id = event.get("requirementVersionId")
             content_hash = event.get("contentHash")
             source_version_id = event.get("sourceVersionId")
+            base_version_id = event.get("baseVersionId")
+            if base_version_id is not None and (event_type != "draft.created" or base_version_id != req.get("latestVersionId") or base_version_id not in req["versions"]):
+                raise _event_invalid("修订基线与最新版本不一致", event_index=index)
             created_by = event.get("createdBy")
             created_at = event.get("createdAt")
             legacy_confirmed = event.get("legacyMigrationConfirmed")
@@ -271,6 +275,7 @@ def _project_events(state: dict[str, Any], path: Path) -> dict[str, Any]:
                 "createdAt": created_at,
                 "createdBy": created_by,
                 "sourceVersionId": source_version_id,
+                "baseVersionId": base_version_id,
                 "legacyMigrationConfirmed": legacy_confirmed,
                 "approvals": [],
                 "activation": None,
@@ -378,6 +383,10 @@ def _validate_state(state: dict[str, Any], *, path: Path) -> None:
     for field in ("requirements", "idempotency", "referenceReservations", "tombstones"):
         if not isinstance(state.get(field), dict):
             raise _schema_invalid(f"{field} 必须是 JSON 对象", path)
+    pending_ids = state.get("projectionPendingIds")
+    if pending_ids is not None and (not isinstance(pending_ids, list) or any(not isinstance(item, str) or item not in state["requirements"] for item in pending_ids)
+        or len(set(pending_ids)) != len(pending_ids) or bool(pending_ids) != state["projectionPending"]):
+        raise _schema_invalid("projectionPendingIds 与需求或待投影状态不一致", path)
     if not isinstance(state.get("events"), list):
         raise _schema_invalid("events 必须是 JSON 数组", path)
     if isinstance(state.get("eventCount"), bool) or not isinstance(state.get("eventCount"), int):
@@ -400,6 +409,7 @@ def _validate_state(state: dict[str, Any], *, path: Path) -> None:
         "createdAt",
         "createdBy",
         "sourceVersionId",
+        "baseVersionId",
         "legacyMigrationConfirmed",
         "approvals",
         "activation",
@@ -784,6 +794,21 @@ def _projection_row(req_state: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def _pending_projection_ids(state: dict[str, Any]) -> set[str]:
+    # A historical global pending bit has no owner; conservatively retain all known candidates.
+    return set(state.get("projectionPendingIds", state["requirements"] if state.get("projectionPending") else []))
+
+
+def _set_pending_projection_ids(state: dict[str, Any], ids: set[str]) -> None:
+    state["projectionPendingIds"] = sorted(ids)
+    state["projectionPending"] = bool(ids)
+
+
+def _projection_event(state: dict[str, Any], requirement_id: str) -> dict[str, Any] | None:
+    return next((event for event in reversed(state["events"]) if event.get("requirementId") == requirement_id
+                 and event.get("type") in {"draft.created", "draft.restored", "approval.recorded", "version.activated"}), None)
+
+
 def _project(
     project: Path | str,
     state: dict[str, Any],
@@ -802,6 +827,8 @@ def _project(
     old_text = path.read_text(encoding="utf-8") if path.exists() else None
     projected = 0
     for requirement_id, req_state in state["requirements"].items():
+        if requirement_id != changed_requirement_id:
+            continue
         version = _projection_row(req_state)
         if not isinstance(version, dict):
             continue
@@ -831,6 +858,17 @@ def _project(
         if current is None:
             rows.append(replacement)
         elif not preserve_legacy_active:
+            # Version content owns AC identity, text and status; other row metadata
+            # belongs to the requirement ledger and must survive a projection.
+            previous_criteria = {
+                str(item.get("ac_id") or ""): item
+                for item in (current.get("acceptance_criteria") or [])
+                if isinstance(item, dict) and item.get("ac_id")
+            }
+            replacement["acceptance_criteria"] = [
+                {**copy.deepcopy(previous_criteria.get(item["ac_id"], {})), **item}
+                for item in replacement["acceptance_criteria"]
+            ]
             current.update(replacement)
         if requirement_id == changed_requirement_id:
             if not isinstance(data.get("changes"), list):
@@ -845,14 +883,19 @@ def _project(
                 action = "drafted"
             else:
                 action = "updated" if was_present else "created"
-            append_change(
-                data,
-                requirement_id=requirement_id,
-                actor=actor,
-                action=action,
-                to_status=status,
-                summary=event_type,
-            )
+            event = _projection_event(state, requirement_id)
+            event_id = event.get("eventId") if event else None
+            if not event_id or not any(isinstance(change, dict) and change.get("version_event_id") == event_id for change in data["changes"]):
+                append_change(
+                    data,
+                    requirement_id=requirement_id,
+                    actor=actor,
+                    action=action,
+                    to_status=status,
+                    summary=event_type,
+                )
+                if event_id:
+                    data["changes"][-1]["version_event_id"] = event_id
         projected += 1
     if not projected:
         return None
@@ -902,7 +945,9 @@ def _commit(
         isinstance(row, dict) and str(row.get("requirement_id") or "") == requirement_id
         for row in before_rows
     )
-    state["projectionPending"] = False
+    pending_ids = _pending_projection_ids(state)
+    pending_ids.add(requirement_id)
+    _set_pending_projection_ids(state, pending_ids)
     state_path = _state_path(project)
     state_before = state_path.read_text(encoding="utf-8") if state_path.exists() else None
     try:
@@ -918,10 +963,11 @@ def _commit(
         _restore(state_path, state_before)
         raise
     if warning:
-        state["projectionPending"] = True
-        _save_state(project, state)
         result["warnings"] = [warning]
         return result
+    pending_ids.discard(requirement_id)
+    _set_pending_projection_ids(state, pending_ids)
+    _save_state(project, state)
     result.setdefault("warnings", [])
     after_text = path.read_text(encoding="utf-8") if path.exists() else ""
     operation = {
@@ -951,6 +997,24 @@ def _commit(
         },
     )
     return result
+
+def _repair_projection_for_replay(project: Path, state: dict[str, Any], replay: dict[str, Any]) -> dict[str, Any]:
+    requirement_id = replay.get("requirementId")
+    pending_ids = _pending_projection_ids(state)
+    if requirement_id not in pending_ids:
+        return replay
+    event = _projection_event(state, requirement_id)
+    if not event:
+        raise WriteError("PROJECTION_PENDING", "未找到待补偿版本事件", {"requirementId": requirement_id})
+    warning = _project(project, state, actor=event["actor"], event_type=event["type"], changed_requirement_id=requirement_id)
+    if warning:
+        replay["warnings"] = [warning]
+        return replay
+    pending_ids.discard(requirement_id)
+    _set_pending_projection_ids(state, pending_ids)
+    _save_state(project, state)
+    return replay
+
 
 def create_draft(
     project: Path | str,
@@ -983,7 +1047,7 @@ def create_draft(
         state = _load_state(project_path)
         replay = _idempotency_result(state, key, intent_hash)
         if replay is not None:
-            return replay
+            return _repair_projection_for_replay(project_path, state, replay)
         _, ledger = _ledger_parts(project_path)
         yaml_rows = requirement_rows(ledger)
         requirement_id = str(request.get("requirementId") or "").strip()
@@ -1098,6 +1162,8 @@ def create_draft(
 
         req_state = state["requirements"].get(requirement_id)
         legacy = not isinstance(req_state, dict)
+        requested_base = request.get("baseVersionId")
+        base_version_id = None
         if legacy:
             row = requirement_by_id(yaml_rows, requirement_id)
             if row is None:
@@ -1115,13 +1181,24 @@ def create_draft(
                 "executionEligibility": {},
             }
             base = _content_from_row(row)
+            if requested_base is not None:
+                raise WriteError("CAS_CONFLICT", "尚无版本，不能指定修订基线", {"requirementId": requirement_id})
         else:
-            version = _projection_row(req_state)
+            base_version_id = req_state.get("latestVersionId")
+            version = req_state.get("versions", {}).get(base_version_id)
             if not isinstance(version, dict):
                 raise WriteError("NOT_FOUND", f"需求 {requirement_id} 尚无版本内容", {"requirementId": requirement_id})
+            _assert_version_intact(version)
             base = version["content"]
         current_revision = int(req_state.get("revision") or 0)
         _check_revision(current_revision, expected, requirement_id)
+        if not legacy:
+            # Old clients can still edit an unambiguous single version with its exact revision.
+            # Once versions diverge, a base ID must be explicit and equal the current latest candidate.
+            if requested_base is None and len(req_state.get("versions", {})) > 1:
+                raise WriteError("BASE_VERSION_REQUIRED", "存在多个需求版本，请指定最新修订基线 baseVersionId", {"requirementId": requirement_id, "latestVersionId": base_version_id})
+            if requested_base is not None and requested_base != base_version_id:
+                raise WriteError("CAS_CONFLICT", "修订基线已变化，请重新读取最新版本", {"requirementId": requirement_id, "latestVersionId": base_version_id, "baseVersionId": requested_base})
         content = _change_content(requirement_id, base, changes, strict_ac_text=False)
         content = _canonical_content(project_path, content)
         from .doc_gate import enforce_requirement_doc_gate
@@ -1138,6 +1215,8 @@ def create_draft(
             source_version_id=None,
             legacy_migration_confirmed=legacy,
         )
+        if base_version_id is not None:
+            version["baseVersionId"] = base_version_id
         req_state["revision"] = new_revision
         req_state["latestVersionId"] = version["requirementVersionId"]
         req_state.setdefault("executionEligibility", {})
@@ -1154,6 +1233,7 @@ def create_draft(
             createdAt=version["createdAt"],
             createdBy=version["createdBy"],
             sourceVersionId=version["sourceVersionId"],
+            **({"baseVersionId": base_version_id} if base_version_id is not None else {}),
             legacyMigrationConfirmed=version["legacyMigrationConfirmed"],
             tool=tool,
         )
@@ -1186,7 +1266,7 @@ def _workspace_visible_version(
     project: Path | str, requirement_id: str, state: dict[str, Any], req_state: dict[str, Any]
 ) -> str | None:
     # The workspace catalog reads this ledger, not the immutable versions store.
-    if state.get("projectionPending"):
+    if requirement_id in _pending_projection_ids(state):
         return None
     from .requirements import requirement_rows
 
@@ -1335,7 +1415,7 @@ def restore_as_draft(
         state = _load_state(project_path)
         replay = _idempotency_result(state, key, intent_hash)
         if replay is not None:
-            return replay
+            return _repair_projection_for_replay(project_path, state, replay)
         requirement_id, req_state, source = _find_version(state, source_version_id)
         current = int(req_state.get("revision") or 0)
         expected = _expected_revision(request)
@@ -1593,7 +1673,7 @@ def approve(
         state = _load_state(project_path)
         replay = _idempotency_result(state, key, intent_hash)
         if replay is not None:
-            return replay
+            return _repair_projection_for_replay(project_path, state, replay)
         requirement_id, req_state, version = _find_version(state, version_id)
         current = int(req_state.get("revision") or 0)
         _check_revision(current, _expected_revision(request), requirement_id)
@@ -1724,7 +1804,7 @@ def activate(
         state = _load_state(project_path)
         replay = _idempotency_result(state, key, intent_hash)
         if replay is not None:
-            return replay
+            return _repair_projection_for_replay(project_path, state, replay)
         requirement_id, req_state, version = _find_version(state, version_id)
         current = int(req_state.get("revision") or 0)
         _check_revision(current, _expected_revision(request), requirement_id)

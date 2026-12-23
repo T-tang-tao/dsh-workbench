@@ -310,7 +310,9 @@ describe('retry fail-closed', () => {
     expect(ensureCalls).toHaveLength(0)
     expect(store.sessions('SA-RETRY-FC')).toHaveLength(1)
     expect(store.ticket('SA-RETRY-FC')?.blockedReason).toContain('RETRY_STOP_UNCONFIRMED')
-    expect(store.isolation('iso-old')?.status).toBe('failed')
+    expect(store.isolation('iso-old')).toMatchObject({ status: 'leased', stop: { state: 'stop-confirmed' }, releaseReason: expect.stringContaining('释放失败') })
+    expect(store.isolation('iso-old')?.releasedAt).toBeUndefined()
+    expect(store.events('SA-RETRY-FC').some(item => item.type === 'isolation.cleanup-pending')).toBe(true)
     expect(store.assignment('asg-old')?.status).toBe('ENDED')
   })
 

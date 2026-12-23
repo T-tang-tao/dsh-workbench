@@ -978,6 +978,7 @@ export interface RequirementVersion {
   createdAt: string
   createdBy: string
   sourceVersionId: string | null
+  baseVersionId?: string | null
   legacyMigrationConfirmed: boolean
   approvals: RequirementVersionApproval[]
   activation: RequirementVersionActivation | null
@@ -1029,6 +1030,7 @@ export interface RequirementVersionCompareRequest {
 export interface RequirementVersionCreateDraftRequest {
   projectId: string
   requirementId?: string
+  baseVersionId?: string
   expectedRevision: number
   idempotencyKey: string
   moduleId?: string
@@ -1167,6 +1169,7 @@ export interface ModuleCreate {
 export interface RequirementUpdate {
   projectId: string; requirementId: string
   /** 行级 CAS。省略时由业务层返回 REVISION_REQUIRED（改 status 必须带），而不是让 Schema 直接拒绝。 */
+  baseVersionId?: string
   expectedRevision?: number
   title?: string; status?: string; priority?: string; risk?: string; description?: string
   /** 只更新已有条目：每项必须带 acId，缺了返回 VALIDATION（不会静默追加）。 */

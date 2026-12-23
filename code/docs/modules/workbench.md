@@ -83,9 +83,9 @@ status: active
 
 ## 需求版本底座（P0，2026-11-10）
 
-需求正文与验收标准的版本事实以需求台账同目录的 `.state/requirement-versions.json` 为唯一权威；`requirements.yaml` 是该状态的兼容读投影。版本状态文档必须由项目写锁保护并以单文件原子替换提交，保存业务事实、不可变快照、生命周期事件、审批、启用事实、幂等索引和需求级 CAS。投影失败只标记待重建，不能反向覆盖版本状态。
+需求正文与验收标准的版本事实以需求台账同目录的 `.state/requirement-versions.json` 为唯一权威；`requirements.yaml` 是该状态的兼容读投影。版本状态文档必须由项目写锁保护并以单文件原子替换提交，保存业务事实、不可变快照、生命周期事件、审批、启用事实、幂等索引和需求级 CAS。投影前先写入待重建需求 ID，失败只保留对应需求待投影，不能反向覆盖版本状态或阻断无关需求；重发原幂等键按最新事件补偿投影，已写入的版本事件流水不重复追加。
 
-`requirementId` 标识稳定需求，`requirementVersionId` 标识不可变内容，`revision` 只承担并发控制。一次成功的正式保存把标题、模块、优先级、风险、正文、来源和全部 AC 合并成一个完整 Draft，标题、正文和 AC 同时修改仍只产生一个版本；输入过程、本地草稿缓存和隐式自动保存不产生版本。新 Draft 不替换 Active，Active 只能由 `activate` 对人工指定的 Version ID 切换。
+`requirementId` 标识稳定需求，`requirementVersionId` 标识不可变内容，`revision` 只承担并发控制。一次成功的正式保存把标题、模块、优先级、风险、正文、来源和全部 AC 合并成一个完整 Draft，标题、正文和 AC 同时修改仍只产生一个版本；输入过程、本地草稿缓存和隐式自动保存不产生版本。新 Draft 不替换 Active，Active 只能由 `activate` 对人工指定的 Version ID 切换。修订基线 `baseVersionId` 必须与最新候选版本一致，不能隐式取 Active；旧单版本调用仍可使用精确 revision，存在多个版本必须显式声明，缺失或陈旧基线拒绝整次写入。投影只更新本次需求，按 AC ID 保留台账扩展字段。
 
 `contentHashFormat` 固定为 `requirement-content-v1`。规范化对象只含需求业务字段和 AC 的 `acId`、`text`：对象键递归排序，数组保留业务顺序，文本换行统一 LF，UTF-8 无 BOM，空格与 Unicode 原样保留，可选字段统一为空值；排除 Requirement ID、Version ID、revision、时间、生命周期、审批与证据。Hash 是完整 SHA-256，不替代 Version ID。格式改变必须提升格式号，旧 Hash 不得重算冒充历史依据。
 

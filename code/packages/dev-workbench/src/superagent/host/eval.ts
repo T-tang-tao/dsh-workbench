@@ -53,7 +53,7 @@ export interface EvalResult {
 
 const RUN_LOCATOR = /^run:([A-Za-z0-9._-]+)$/
 
-function formalRunStatus(locator: string, input: EvalInput): FormalQualityStatus {
+export function formalRunStatus(locator: string, input: Pick<EvalInput, 'ticket' | 'runs' | 'formalSource'>): FormalQualityStatus {
   const id = RUN_LOCATOR.exec(locator)?.[1]
   const run = id ? input.runs.find(item => item.taskId === id && item.projectId === input.ticket.projectId) : undefined
   if (!run) return 'missing'

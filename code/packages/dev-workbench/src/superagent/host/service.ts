@@ -13,9 +13,9 @@ import type {
 import { effectiveTimeoutMinutes, type SuperagentConfig } from './config.ts'
 import { AGENT_SEEDS, TEST_DEVELOPMENT_AGENT, REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, stepReviewTarget, STAGE_AGENT } from './agents.ts'
 import { capabilityCatalogOf } from './capabilities.ts'
-import { evaluate, type ReviewTarget } from './eval.ts'
+import { evaluate, formalRunStatus, type ReviewTarget } from './eval.ts'
 import { collectDevSideTestEvidence } from './devEvidence.ts'
-import { testingStepPurpose } from './testing-step.ts'
+import { formalTestingBlocker, formalTestingEvidence, requiredFormalTestingStep, testingStepPurpose } from './testing-step.ts'
 import { IntegrationFailure, commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
 import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, sameIntegrationTarget, type GitHubRemote, type GhPort } from './gh.ts'
 import { autoAction, decideNext, findingsFingerprint, type DecisionKind } from './autonomy.ts'
@@ -846,7 +846,8 @@ export class SuperagentService {
   }
 
   private latestGate(ticket: TicketRecord): EvalGate | undefined {
-    return ticket.latestEvalId ? this.store.eval(ticket.latestEvalId)?.gate : undefined
+    const evaluation = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
+    return evaluation && evaluation.ticketId === ticket.ticketId && (!evaluation.stage || evaluation.stage === ticket.stage) ? evaluation.gate : undefined
   }
 
   /**
@@ -1783,11 +1784,11 @@ export class SuperagentService {
       || (nextPendingStep(item)?.stage === 'testing' && testingStepPurpose(item, item.activeStepId) === 'prepare')
     if (ticket.status === 'REVIEW' && canContinueStep(ticket)) {
       const prior = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
-      if (prior?.gate !== 'PASS' || this.store.approvals(ticketId).some(item => item.status === 'pending')) {
+      if (prior?.gate !== 'PASS' || prior.ticketId !== ticketId || (prior.stage && prior.stage !== ticket.stage) || this.store.approvals(ticketId).some(item => item.status === 'pending')) {
         throw new Error('前一步验收未通过或存在待审批事项，不能继续阶段内步骤')
       }
       ticket = await this.store.updateTicket(ticketId, current => {
-        if (current.status !== 'REVIEW' || current.latestEvalId !== prior.evalId || !canContinueStep(current)) {
+        if (current.status !== 'REVIEW' || current.revision !== ticket.revision || current.latestEvalId !== prior.evalId || !canContinueStep(current) || this.store.approvals(ticketId).some(item => item.status === 'pending')) {
           throw new Error('阶段状态已变化，请刷新后继续')
         }
         return {
@@ -2146,6 +2147,23 @@ export class SuperagentService {
     if (ticket.queuedRetry) throw new Error('原 Assignment 重试正在排队，不能提前验收')
     const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
     if (evalRecord?.gate !== 'PASS') throw new Error('最近一次 Eval 未通过，不能直接验收通过')
+    if (evalRecord.ticketId !== ticketId || (evalRecord.stage && evalRecord.stage !== ticket.stage)) throw new Error('最近一次 Eval 不属于当前任务阶段')
+    if (this.store.approvals(ticketId).some(item => item.status === 'pending')) throw new Error('存在待审批事项，不能验收')
+    const formalBlocker = ticket.stage === 'testing' ? formalTestingBlocker(ticket, this.store.assignments(ticketId), this.store.evals(ticketId)) : undefined
+    if (formalBlocker) throw new Error(formalBlocker)
+    if (requiredFormalTestingStep(ticket)) {
+      const evidence = formalTestingEvidence(ticket, this.store.assignments(ticketId), this.store.evals(ticketId))
+      const project = await this.workbench.project(ticket.projectId).catch(() => undefined)
+      const formalSource = project?.sourceCheckoutPath && project.id === ticket.projectId
+        && project.projectRoot && relative(project.projectRoot, ticket.projectRoot) === ''
+        ? await sourceRevision({ checkoutPath: project.sourceCheckoutPath, projectRoot: project.projectRoot })
+        : undefined
+      const runs = await this.runsFor(ticket).catch(() => [])
+      if (!evidence || !formalSource || evidence.sourceCommit !== formalSource.commit
+        || evidence.records.some(item => formalRunStatus(item.locator, { ticket, runs, formalSource }) !== 'passed')) {
+        throw new Error('正式测试记录已失效或当前源码已变化，请重新核对正式运行')
+      }
+    }
     const open = stageSteps(ticket)
       .filter(step => (step.status ?? 'PENDING') !== 'PASSED' && (isDeepDevelopmentStep(step) || step.status !== 'SKIPPED'))
       // 执行步骤的成果已由本次 Eval 校验（证据/交付物/测试），未单独派发是计划粒度问题，
@@ -2173,7 +2191,8 @@ export class SuperagentService {
     const stages = ticket.stages.map(item => item.name === ticket.stage ? { ...item, status: 'PASSED' as const, acceptedAt: now } : item)
     const next = stages.find(item => item.status !== 'PASSED')
     await this.store.updateTicket(ticketId, current => {
-        if (requirementProof?.length && current.revision !== ticket.revision) {
+        if (current.revision !== ticket.revision || current.latestEvalId !== ticket.latestEvalId
+          || this.store.approvals(ticketId).some(item => item.status === 'pending')) {
         throw new Error('任务状态已变化，请刷新后重新验收')
       }
       return {
@@ -2255,7 +2274,7 @@ export class SuperagentService {
     const decision = decideNext({
       autonomy: ticket.autonomy,
       status: ticket.status,
-      gate: evalRecord?.gate,
+      gate: this.latestGate(ticket),
       pendingApprovals: this.store.approvals(ticketId).filter(item => item.status === 'pending').length,
       attempt: ticket.attempt,
       maxAttempts: ticket.maxAttempts,

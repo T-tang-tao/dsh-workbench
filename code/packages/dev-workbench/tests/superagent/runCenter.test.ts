@@ -36,6 +36,15 @@ describe('P6-004 Run Center projection', () => {
     expect(view.events[0].eventId).toBe('E-1')
   })
 
+  it('shows confirmed stop with pending cleanup separately from a released resource', () => {
+    const base = source({ status: 'BLOCKED' })
+    const view = buildRunCenter(project, { ...base, isolations: [{ ...base.isolations[0],
+      releaseReason: 'pending cleanup', stop: { state: 'stop-confirmed', requestedBy: 'cancel', requestedAt: base.now, confirmedAt: base.now, reason: 'fixture' },
+    }] })
+    expect(view.runs[0].resource).toMatchObject({ status: 'leased', releaseReason: 'pending cleanup' })
+    expect(view.runs[0].diagnostics).toContainEqual({ code: 'RESOURCE_CLEANUP_PENDING', severity: 'warning', message: 'pending cleanup' })
+  })
+
   it('redacts event secrets and offers recovery actions for blocked runs', () => {
     const rebuilt = buildRunCenter(project, {
       ...source({ status: 'BLOCKED', blockedReason: '宿主重启后中断' }),

@@ -8,6 +8,7 @@ import type { DeliverableView, EvalGate, EvalView, ProjectPolicy, ReviewDispatch
 import { reviewTargetFor } from './agents.ts'
 import { contextOf, nextActionFor } from './context.ts'
 import { nextPendingStep } from './plan.ts'
+import { formalTestingBlocker } from './testing-step.ts'
 import type { TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
 
@@ -66,7 +67,9 @@ export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | 
     : reviewTargetFor(nextStep.stage) === 'requirement'
       ? policy.requirementReviewMode
       : policy.codeReviewMode
-  const nextAction = nextActionFor(projected, context, { pendingApprovals: pending, gate, reviewMode })
+  const proposedAction = nextActionFor(projected, context, { pendingApprovals: pending, gate, reviewMode })
+  const formalBlocker = projected.stage === 'testing' && proposedAction.kind === 'review' ? formalTestingBlocker(projected, store.assignments(projected.ticketId), store.evals(projected.ticketId)) : undefined
+  const nextAction = formalBlocker ? { kind: 'retry' as const, label: '复核正式测试', detail: formalBlocker } : proposedAction
   return {
     ticketId: projected.ticketId,
     projectId: projected.projectId,

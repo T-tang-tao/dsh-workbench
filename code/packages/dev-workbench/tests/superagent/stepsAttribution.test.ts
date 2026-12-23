@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
+import type { RunEvidence } from '../../src/superagent/host/eval.ts'
 import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
 import type { Runtime } from '../../src/superagent/host/runtime.ts'
 import type { AssignmentRecord, PolicyRecord, SessionRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
@@ -94,11 +95,15 @@ describe('阶段步骤归集与验收决策（F19）', () => {
   let root = ''
   let store: Store
   let service: SuperagentService
+  let formalRun: RunEvidence | undefined
+  let onRunRead: (() => Promise<void>) | undefined
   const identities = new Map<string, { sessionId: string; ticketId: string; assignmentId: string; agentId: string; role: 'worker'; preset: string }>()
 
   const boot = async (plan: TicketRecord['plan']) => {
     store = new Store(memoryDomain() as never)
     identities.clear()
+    formalRun = undefined
+    onRunRead = undefined
     for (const agent of AGENT_SEEDS) await store.putAgent(agent)
     const runtime = {
       attachExisting: async () => ({ ok: true, reason: '' }),
@@ -107,8 +112,8 @@ describe('阶段步骤归集与验收决策（F19）', () => {
       cancel: async () => undefined,
     } as unknown as Runtime
     const workbench = {
-      available: () => true, projects: async () => [], project: async () => undefined,
-      assets: async () => ({}), run: async () => undefined,
+      available: () => true, projects: async () => [], project: async () => ({ id: 'demo', projectRoot: root, sourceCheckoutPath: root }),
+      assets: async () => ({}), run: async () => { await onRunRead?.(); return formalRun },
     } as unknown as WorkbenchPort
     const policy = {
       identity: (sessionId: string) => identities.get(sessionId),
@@ -213,6 +218,59 @@ describe('阶段步骤归集与验收决策（F19）', () => {
     expect(afterReport.plan.find(step => step.id === 'step-test-review')?.status).toBe('PENDING')
     expect(store.events('SA-ATTR').filter(event => event.type === 'ticket.steps-attributed')).toHaveLength(0)
     await expect(service.decideTicket('SA-ATTR', 'PASS', '')).rejects.toThrow('本阶段还有未完成的计划步骤：测试阶段评审')
+  })
+
+  it.each(['PENDING', 'SKIPPED'] as const)('测试准备 PASS 不能代替正式归档步骤（%s）', async (status) => {
+    await boot([
+      { id: 'step-run', title: '准备测试', stage: 'testing', agentId: 'agent-tester', instruction: '准备测试', role: 'test', status: 'RUNNING' },
+      { id: 'step-formal', title: '正式运行并归档', stage: 'testing', agentId: 'agent-tester', instruction: '正式运行', role: 'test', dependsOn: ['step-run'], status: 'PENDING' },
+    ])
+    await report('SA-ATTR')
+    expect(store.ticket('SA-ATTR')?.status).toBe('REVIEW')
+    await store.updateTicket('SA-ATTR', current => ({ ...current, plan: current.plan.map(step => step.id === 'step-formal' ? { ...step, status } : step) }))
+    await expect(service.decideTicket('SA-ATTR', 'PASS', '')).rejects.toThrow(/正式测试/)
+    expect(store.ticket('SA-ATTR')?.stage).toBe('testing')
+  })
+
+  it('rejects a formal step marked passed without its own evaluation', async () => {
+    await boot([
+      { id: 'step-run', title: 'prepare', stage: 'testing', agentId: 'agent-tester', instruction: 'prepare', role: 'test', status: 'RUNNING' },
+      { id: 'step-formal', title: 'archive', stage: 'testing', agentId: 'agent-tester', instruction: 'formal run', role: 'test', dependsOn: ['step-run'], status: 'PENDING' },
+    ])
+    await report('SA-ATTR')
+    await store.updateTicket('SA-ATTR', current => ({ ...current, plan: current.plan.map(step => step.id === 'step-formal' ? { ...step, status: 'PASSED' } : step) }))
+    await expect(service.decideTicket('SA-ATTR', 'PASS', '')).rejects.toThrow(/正式测试/)
+  })
+
+  it.each(['valid', 'dirty', 'failed', 'raced'] as const)('formal archive must still match the current source and run (%s)', async (state) => {
+    const ticket = await boot([
+      { id: 'step-run', title: 'prepare', stage: 'testing', agentId: 'agent-tester', instruction: 'prepare', role: 'test', status: 'RUNNING' },
+      { id: 'step-formal', title: 'archive', stage: 'testing', agentId: 'agent-tester', instruction: 'formal run', role: 'test', dependsOn: ['step-run'], status: 'PENDING' },
+    ])
+    await report('SA-ATTR')
+    git(root, ['add', '-A']); git(root, ['commit', '-m', 'fixture evidence'])
+    const commit = git(root, ['rev-parse', 'HEAD'])
+    formalRun = { taskId: 'formal-1', projectId: ticket.projectId, status: 'passed', archiveComplete: true, effectivePass: true, sourceRevision: { root, commit } }
+    await store.putAssignment({ ...assignmentFor(ticket), assignmentId: 'asg-formal', stepId: 'step-formal', status: 'ENDED', endReason: 'COMPLETED', createdAt: '2026-12-23T00:00:00Z' })
+    await store.putEval({ evalId: 'eval-formal', ticketId: ticket.ticketId, assignmentId: 'asg-formal', stage: 'testing', gate: 'PASS', checks: [], summary: 'formal run', createdAt: '2026-12-23T19:00:00Z', formalQuality: { status: 'passed', source: 'workbench-run', sourceCommit: commit, records: [{ locator: 'run:formal-1', status: 'passed' }] } })
+    await store.updateTicket(ticket.ticketId, current => ({ ...current, latestEvalId: 'eval-formal', links: [{ kind: 'run', id: 'formal-1', title: 'formal run' }], plan: current.plan.map(step => step.id === 'step-formal' ? { ...step, status: 'PASSED' } : step) }))
+    if (state === 'dirty') await writeFile(join(root, 'README.md'), 'changed after evaluation', 'utf8')
+    if (state === 'failed') formalRun = { ...formalRun, status: 'failed', effectivePass: false }
+    if (state === 'raced') onRunRead = async () => { await store.updateTicket(ticket.ticketId, current => ({ ...current, revision: current.revision + 1 })) }
+    if (state === 'valid') {
+      await expect(service.decideTicket(ticket.ticketId, 'PASS', '')).resolves.toMatchObject({ stage: 'delivery' })
+    } else {
+      await expect(service.decideTicket(ticket.ticketId, 'PASS', '')).rejects.toThrow(state === 'raced' ? /状态已变化/ : /正式测试/)
+      expect(store.ticket(ticket.ticketId)?.stage).toBe('testing')
+    }
+  })
+
+  it('rejects a passing evaluation from a prior stage', async () => {
+    await boot([{ id: 'step-run', title: 'test', stage: 'testing', agentId: 'agent-tester', instruction: 'test', role: 'test' }])
+    await report('SA-ATTR')
+    const evaluation = store.eval(store.ticket('SA-ATTR')!.latestEvalId!)!
+    await store.putEval({ ...evaluation, stage: 'development' })
+    await expect(service.decideTicket('SA-ATTR', 'PASS', '')).rejects.toThrow(/当前任务阶段/)
   })
 
   it('历史记录里遗留的未派发执行步骤不再挡住验收（F19 里 SA-002 的实际形态）', async () => {

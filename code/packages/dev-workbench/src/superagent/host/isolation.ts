@@ -61,7 +61,7 @@ function hashProject(projectRoot: string): string {
 export function worktreeGitArgs(action: 'add' | 'remove', worktreePath: string): string[] {
   return action === 'add'
     ? ['-c', 'core.longpaths=true', 'worktree', 'add', '--detach', worktreePath, 'HEAD']
-    : ['-c', 'core.longpaths=true', 'worktree', 'remove', '--force', worktreePath]
+    : ['-c', 'core.longpaths=true', 'worktree', 'remove', worktreePath]
 }
 
 function runGit(cwd: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {  return new Promise(resolveResult => {
@@ -542,8 +542,18 @@ export class ExecutionIsolationManager {
     }
     const projectBucket = join(this.root, hashProject(record.projectRoot))
     const leaseRoot = assertPathWithin(join(projectBucket, 'leases'), join(projectBucket, 'leases', isolationId), '隔离租约目录')
+    if (record.mode === 'worktree') {
+      if (stopState !== 'stop-confirmed' && !(stopState === undefined && failed && !this.store.session(record.sessionId))) throw new Error('Git 工作树尚未确认停止，拒绝释放')
+      if (!record.worktreePath || relative(join(leaseRoot, 'worktree'), resolve(record.worktreePath)) !== '') throw new Error('Git 工作树与租约路径不一致，保留现场')
+    }
     await this.preserveInterruptedTestDraft(record, leaseRoot)
-    await this.cleanupWorktree(record.projectRoot, record.worktreePath, record.mode)
+    try {
+      await this.cleanupWorktree(record.projectRoot, record.worktreePath, record.mode)
+    } catch (error) {
+      await this.store.updateIsolation(isolationId, current => ({ ...current, status: 'leased', releasedAt: undefined,
+        releaseReason: `待回收：${error instanceof Error ? error.message : String(error)}`.slice(0, 500) }))
+      throw error
+    }
     if (record.port !== undefined) {
       await rm(assertPathWithin(join(projectBucket, 'ports'), join(projectBucket, 'ports', String(record.port)), '端口租约'), { recursive: true, force: true })
     }
@@ -607,6 +617,12 @@ export class ExecutionIsolationManager {
         const record = records.get(entry.name)
         if (record?.status === 'leased') continue
         const target = assertPathWithin(leasesRoot, join(leasesRoot, entry.name), '隔离租约目录')
+        // A crash may leave an unregistered Git worktree or unhanded files even without a durable record.
+        const worktree = await lstat(join(target, 'worktree')).catch(error => {
+          if (error.code === 'ENOENT') return undefined
+          throw error
+        })
+        if (worktree) continue
         await rm(target, { recursive: true, force: true }).catch(() => undefined)
       }
     }
@@ -614,7 +630,32 @@ export class ExecutionIsolationManager {
 
   private async cleanupWorktree(projectRoot: string, worktreePath: string | undefined, mode: IsolationMode): Promise<void> {
     if (!worktreePath) return
-    if (mode === 'worktree') await runGit(projectRoot, worktreeGitArgs('remove', worktreePath))
-    else await rm(worktreePath, { recursive: true, force: true })
+    if (mode !== 'worktree') {
+      await rm(worktreePath, { recursive: true, force: true })
+      return
+    }
+    const list = async (): Promise<boolean> => {
+      const result = await runGit(projectRoot, ['worktree', 'list', '--porcelain', '-z'])
+      if (result.code !== 0) throw new Error('无法核实 Git 工作树登记，保留现场')
+      return result.stdout.split('\0').some(line => line.startsWith('worktree ') && relative(resolve(line.slice(9)), resolve(worktreePath)) === '')
+    }
+    const info = await lstat(worktreePath).catch(error => {
+      if (error.code === 'ENOENT') return undefined
+      throw error
+    })
+    const registered = await list()
+    if (!info && !registered) return // idempotent cleanup after an interrupted receipt
+    if (!info?.isDirectory() || !registered) throw new Error('Git 工作树目录与登记不一致，保留现场')
+    const dirty = await runGit(worktreePath, ['status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching'])
+    if (dirty.code !== 0 || dirty.stdout.trim()) throw new Error('Git 工作树包含未保全文件或状态不可核实，保留现场')
+    const refs = await runGit(worktreePath, ['for-each-ref', '--contains', 'HEAD', '--format=%(refname)', 'refs/heads', 'refs/remotes', 'refs/tags'])
+    if (refs.code !== 0 || !refs.stdout.trim()) throw new Error('Git 工作树提交尚未由持久引用保全，保留现场')
+    const removal = await runGit(projectRoot, worktreeGitArgs('remove', worktreePath))
+    if (removal.code !== 0) throw new Error('Git 工作树清理失败，保留现场')
+    const remaining = await lstat(worktreePath).catch(error => {
+      if (error.code === 'ENOENT') return undefined
+      throw error
+    })
+    if (remaining || await list()) throw new Error('Git 工作树清理后未能核实目录及登记均已移除')
   }
 }

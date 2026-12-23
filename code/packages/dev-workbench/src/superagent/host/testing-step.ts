@@ -1,11 +1,11 @@
-import type { TicketRecord } from './schema.ts'
+import type { AssignmentRecord, EvalRecord, TicketRecord } from './schema.ts'
 
 /** Only an explicit, acyclic dependency chain with one terminal verification can
  * separate test preparation from formal execution. Unstructured legacy plans
  * retain the stricter stage gate for every report. */
 export function testingStepPurpose(ticket: Pick<TicketRecord, 'stage' | 'plan'>, stepId?: string): 'prepare' | 'verify' | undefined {
   if (ticket.stage !== 'testing' || !stepId) return undefined
-  const steps = ticket.plan.filter(step => step.stage === 'testing' && step.role !== 'review' && step.status !== 'SKIPPED')
+  const steps = ticket.plan.filter(step => step.stage === 'testing' && step.role !== 'review')
   const byId = new Map(steps.map(step => [step.id, step]))
   if (steps.length < 2 || byId.size !== steps.length || !byId.has(stepId)) return undefined
   const predecessors = new Set(steps.flatMap(step => step.dependsOn ?? []).filter(id => byId.has(id)))
@@ -24,4 +24,30 @@ export function testingStepPurpose(ticket: Pick<TicketRecord, 'stage' | 'plan'>,
   }
   if (!visit(ends[0].id) || visited.size !== steps.length) return undefined
   return stepId === ends[0].id ? 'verify' : 'prepare'
+}
+
+/** Required terminal verification cannot disappear when skipped, nor inherit a preparation/review PASS. */
+export function requiredFormalTestingStep(ticket: TicketRecord) {
+  return ticket.plan.find(step => testingStepPurpose(ticket, step.id) === 'verify')
+}
+
+export function formalTestingEvidence(ticket: TicketRecord, assignments: readonly AssignmentRecord[], evals: readonly EvalRecord[]): EvalRecord['formalQuality'] {
+  const formal = requiredFormalTestingStep(ticket)
+  if (!formal || formal.status !== 'PASSED') return undefined
+  const assignment = assignments.filter(item => item.ticketId === ticket.ticketId && item.stage === 'testing'
+    && item.stepId === formal.id && item.role !== 'review').at(-1)
+  const evaluation = assignment && evals.filter(item => item.ticketId === ticket.ticketId && item.stage === 'testing'
+    && item.assignmentId === assignment.assignmentId).at(-1)
+  const quality = evaluation?.formalQuality
+  if (assignment?.status !== 'ENDED' || assignment.endReason !== 'COMPLETED' || evaluation?.gate !== 'PASS'
+    || quality?.source !== 'workbench-run' || quality.status !== 'passed' || !quality.sourceCommit || !quality.records.length
+    || !quality.records.every(item => item.status === 'passed')) return undefined
+  return quality
+}
+
+export function formalTestingBlocker(ticket: TicketRecord, assignments: readonly AssignmentRecord[], evals: readonly EvalRecord[]): string | undefined {
+  const formal = requiredFormalTestingStep(ticket)
+  if (!formal) return undefined
+  if (formal.status !== 'PASSED') return '正式测试归档步骤尚未通过：' + formal.title
+  return formalTestingEvidence(ticket, assignments, evals) ? undefined : '正式测试缺少本步骤的通过运行证据'
 }

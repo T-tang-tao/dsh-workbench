@@ -97,10 +97,10 @@ describe('requirement version tool routing', () => {
 
   it('preserves update changes, CAS and idempotency in create-draft', async () => {
     const changes = { title: '找回密码（新）', description: '新正文', acceptanceCriteria: [{ acId: 'DEMO-AUTH-002-AC-001', text: '新判据' }], addAcceptanceCriteria: ['给定过期链接当提交则拒绝'] }
-    const request = { projectId: 'p', requirementId: 'DEMO-AUTH-002', expectedRevision: 4, idempotencyKey: 'update-1', changes }
+    const request = { projectId: 'p', requirementId: 'DEMO-AUTH-002', baseVersionId: 'RV-1', expectedRevision: 4, idempotencyKey: 'update-1', changes }
     const { target, calls } = service({ ok: true, requirementId: 'DEMO-AUTH-002', requirementVersionId: 'RV-2', revision: 5, replayed: true, version: { ...version, requirementVersionId: 'RV-2' }, warnings: [] })
     const result = await target.requirementVersionCreateDraft(request)
-    expect(calls[0]!.body).toEqual({ action: 'create-draft', request: { requirementId: 'DEMO-AUTH-002', expectedRevision: 4, idempotencyKey: 'update-1', changes } })
+    expect(calls[0]!.body).toEqual({ action: 'create-draft', request: { requirementId: 'DEMO-AUTH-002', baseVersionId: 'RV-1', expectedRevision: 4, idempotencyKey: 'update-1', changes } })
     expect(result).toMatchObject({ action: 'create-draft', revision: 5, replayed: true })
   })
 

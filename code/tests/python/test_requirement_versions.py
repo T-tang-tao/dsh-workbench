@@ -142,6 +142,93 @@ def test_one_business_save_batches_all_fields(project):
     assert req["activeVersionId"] is None
 
 
+def test_projecting_one_requirement_does_not_rewrite_other_rows(project):
+    other = versions.create_draft(project, create_payload(), actor="bob")
+    ledger_path = project / "docs" / "requirements.yaml"
+    ledger = yaml.safe_load(ledger_path.read_text(encoding="utf-8"))
+    row = next(item for item in ledger["requirements"] if item["requirement_id"] == other["requirementId"])
+    row["acceptance_criteria"][0]["external_link"] = "preserve-other"
+    saved = json.loads(json.dumps(row, ensure_ascii=False))
+    write_yaml(ledger_path, ledger)
+
+    versions.create_draft(project, update_payload(), actor="alice")
+
+    after = yaml.safe_load(ledger_path.read_text(encoding="utf-8"))
+    row_after = next(item for item in after["requirements"] if item["requirement_id"] == other["requirementId"])
+    assert row_after == saved
+
+
+def test_projection_preserves_existing_acceptance_extension_fields(project, monkeypatch):
+    ledger_path = project / "docs" / "requirements.yaml"
+    ledger = yaml.safe_load(ledger_path.read_text(encoding="utf-8"))
+    ledger["requirements"][0]["acceptance_criteria"][0]["external_link"] = "preserve-ac"
+    write_yaml(ledger_path, ledger)
+    draft = versions.create_draft(project, update_payload(), actor="alice")
+    version_id = draft["requirementVersionId"]
+    versions.approve(project, version_id, {"decision": "approved", "reviewer": "reviewer", "reason": "ok", "expectedRevision": 1, "idempotencyKey": "approve-ac"}, actor="reviewer")
+    monkeypatch.setattr(versions, "_probe_execution_references", lambda *_: {"status": "known", "source": "isolated-test", "checkedAt": "2026-11-10T00:00:00Z", "references": []})
+    evidence = {"complete": True, "checkedAt": "2026-11-10T00:00:00Z", "validUntil": "2999-01-01T00:00:00Z", "requirementRevision": 2, "contentHash": draft["version"]["contentHash"], "productAssetRevision": "none@0", "testCaseRevision": "none@0"}
+    versions.activate(project, version_id, {"evidence": evidence, "expectedRevision": 2, "idempotencyKey": "activate-ac"}, actor="reviewer")
+    after = yaml.safe_load(ledger_path.read_text(encoding="utf-8"))["requirements"][0]["acceptance_criteria"][0]
+    assert after["external_link"] == "preserve-ac"
+    assert after["status"] == "active"
+
+
+def test_projection_pending_is_scoped_and_same_key_repairs_without_duplicate(project, monkeypatch):
+    first = versions.create_draft(project, create_payload(), actor="bob")
+    ledger_path = project / "docs" / "requirements.yaml"
+    original = versions.atomic_write_text
+    failed = False
+    def fail_once(path, text):
+        nonlocal failed
+        if path == ledger_path and not failed:
+            failed = True
+            raise OSError("synthetic projection failure")
+        return original(path, text)
+    monkeypatch.setattr(versions, "atomic_write_text", fail_once)
+    request = create_payload(title="second", idempotencyKey="create-second")
+    second = versions.create_draft(project, request, actor="alice")
+    second_id = second["requirementId"]
+    assert state(project)["projectionPendingIds"] == [second_id]
+    assert versions.list_versions(project, first["requirementId"])["workspaceVisibleVersionId"] == first["requirementVersionId"]
+    assert versions.list_versions(project, second_id)["workspaceVisibleVersionId"] is None
+    third = versions.create_draft(project, create_payload(title="third", idempotencyKey="create-third"), actor="carol")
+    assert state(project)["projectionPendingIds"] == [second_id]
+    assert versions.list_versions(project, third["requirementId"])["workspaceVisibleVersionId"] == third["requirementVersionId"]
+    replay = versions.create_draft(project, request, actor="alice")
+    assert replay["replayed"] is True
+    assert replay["requirementVersionId"] == second["requirementVersionId"]
+    assert state(project)["projectionPendingIds"] == []
+    assert versions.list_versions(project, second_id)["workspaceVisibleVersionId"] == second["requirementVersionId"]
+    versions.create_draft(project, request, actor="alice")
+    ledger = yaml.safe_load(ledger_path.read_text(encoding="utf-8"))
+    assert len([item for item in ledger["changes"] if item["requirement_id"] == second_id]) == 1
+
+
+def test_projection_replay_after_final_receipt_failure_does_not_duplicate_change(project, monkeypatch):
+    original = versions._save_state
+    calls = 0
+    def fail_on_receipt(path, data):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("synthetic receipt failure")
+        return original(path, data)
+    monkeypatch.setattr(versions, "_save_state", fail_on_receipt)
+    request = create_payload(idempotencyKey="receipt-replay")
+    with pytest.raises(OSError):
+        versions.create_draft(project, request, actor="alice")
+    pending = state(project)["projectionPendingIds"]
+    assert len(pending) == 1
+    rid = pending[0]
+    ledger_path = project / "docs" / "requirements.yaml"
+    assert len([item for item in yaml.safe_load(ledger_path.read_text(encoding="utf-8"))["changes"] if item["requirement_id"] == rid]) == 1
+    replay = versions.create_draft(project, request, actor="alice")
+    assert replay["replayed"] is True
+    assert state(project)["projectionPendingIds"] == []
+    assert len([item for item in yaml.safe_load(ledger_path.read_text(encoding="utf-8"))["changes"] if item["requirement_id"] == rid]) == 1
+
+
 def test_content_hash_is_canonical_and_excludes_metadata():
     left = {
         "title": "标题\r\n第二行",
@@ -281,6 +368,29 @@ def test_approve_activate_and_new_draft_do_not_replace_active(project, monkeypat
     projected = yaml.safe_load((project / "docs" / "requirements.yaml").read_text(encoding="utf-8"))
     assert projected["requirements"][0]["title"] == "登录（新）"
     assert projected["requirements"][0]["status"] == "active"
+
+    # An active V1 and a pending V2 are distinct baselines. Revising V2 must not silently use V1.
+    later_id = later["requirementVersionId"]
+    state_before = state_path(project).read_bytes()
+    yaml_path = project / "docs" / "requirements.yaml"
+    yaml_before = yaml_path.read_bytes()
+    for base, error_code in [(None, "BASE_VERSION_REQUIRED"), (version_id, "CAS_CONFLICT")]:
+        request = {"requirementId": "DEMO-AUTH-001", "expectedRevision": 4, "idempotencyKey": f"base-{base}", "changes": {"priority": "P0"}}
+        if base is not None:
+            request["baseVersionId"] = base
+        with pytest.raises(WriteError) as caught:
+            versions.create_draft(project, request, actor="alice")
+        assert caught.value.code == error_code
+        assert state_path(project).read_bytes() == state_before
+        assert yaml_path.read_bytes() == yaml_before
+
+    revision = versions.create_draft(project, {"requirementId": "DEMO-AUTH-001", "baseVersionId": later_id,
+        "expectedRevision": 4, "idempotencyKey": "revise-v2", "changes": {"priority": "P0"}}, actor="alice")
+    assert revision["version"]["baseVersionId"] == later_id
+    assert revision["version"]["content"]["title"] == later["version"]["content"]["title"]
+    assert revision["version"]["content"]["priority"] == "P0"
+    assert state(project)["requirements"]["DEMO-AUTH-001"]["activeVersionId"] == version_id
+
 
 
 def test_superseded_version_cannot_be_reactivated(project, monkeypatch):
