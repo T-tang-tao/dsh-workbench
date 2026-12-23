@@ -1,0 +1,45 @@
+import React, { useState } from 'react'
+import type { BoardView, BoardTicketView } from '../../superagent/shared/api.js'
+import { Badge, Status, formatTime } from '../ui.js'
+import { projectAcceptanceMetrics } from './project-overview-metrics.js'
+
+const buckets = [
+  { key: 'accepted', label: '已验收' },
+  { key: 'eligible', label: '纳入验收' },
+  { key: 'pending', label: '待验收' },
+  { key: 'blocked', label: '阻塞 / 失败' },
+  { key: 'otherReview', label: '其他待评审' },
+] as const
+type Bucket = typeof buckets[number]['key']
+
+/** Keyed by exact project at the call site; filter state cannot leak between projects. */
+export function CurrentProjectOverview({ projectId, name, board, loading, readError, onOpen }: {
+  projectId: string; name: string; board?: BoardView; loading: boolean; readError: boolean
+  onOpen: (ticketId: string) => void
+}) {
+  const [bucket, setBucket] = useState<Bucket>('blocked')
+  const metrics = !readError ? projectAcceptanceMetrics(board, projectId) : null
+  const current = metrics?.[bucket]
+  const next = metrics?.next
+  const open = (row: BoardTicketView) => { if (row.ticket.projectId === projectId) onOpen(row.ticket.ticketId) }
+  return <section className="twb-card twb-project-current" aria-label="当前项目总览">
+    <div className="twb-section-head"><div><h2>当前项目：{name || projectId}</h2><p className="twb-muted">负责人：未设置　·　目标交付日：未设置</p></div>
+      <span className="twb-muted">{metrics && board ? '任务更新 ' + formatTime(board.updatedAt) : '任务数据未确认'}</span>
+    </div>
+    {!metrics ? <p role={readError ? 'alert' : 'status'} className="twb-muted">{readError ? '任务数据读取失败，暂不可用' : loading ? '正在读取项目任务…' : '暂无完整可核对的任务数据'}</p> : <>
+      <div className="twb-project-next">
+        <strong>下一项动作</strong>
+        {next ? <><span>{next.ticket.title}：{next.nextAction?.label || next.ticket.nextAction?.label || next.ticket.blockedReason || '查看任务详情'}</span><button onClick={() => open(next)}>查看任务</button></> : <span className="twb-muted">当前没有待人工处理的任务</span>}
+      </div>
+      <p className="twb-muted">验收口径：含验收标准的非取消任务；仅完成且全部标准达标计入已验收。待验收为交付阶段待评审（不含排队）；阻塞与失败合计。</p>
+      <div className="twb-project-metrics">
+        {buckets.map(item => <button key={item.key} type="button" aria-pressed={bucket === item.key} onClick={() => setBucket(item.key)}><span>{item.label}</span><strong>{metrics[item.key].length}</strong></button>)}
+      </div>
+      {metrics.eligible.length > 0 && <p className="twb-muted">已验收 / 纳入验收：{metrics.accepted.length} / {metrics.eligible.length}</p>}
+      <h3>{buckets.find(item => item.key === bucket)?.label}明细</h3>
+      {!current?.length ? <p className="twb-muted">当前没有对应任务</p> : <div className="twb-table-scroll"><table><thead><tr><th>任务</th><th>状态</th><th>验收</th><th>操作</th></tr></thead><tbody>
+        {current.map(row => <tr key={row.ticket.ticketId}><td>{row.ticket.title || row.ticket.ticketId}</td><td><Status value={row.ticket.status} namespace="ticket" /></td><td><Badge tone="gray">{row.ticket.acceptance.length ? row.ticket.acceptance.filter(ac => ac.status === 'met').length + ' / ' + row.ticket.acceptance.length : '未设置标准'}</Badge></td><td><button aria-label={'查看任务：'+(row.ticket.title || row.ticket.ticketId)} onClick={() => open(row)}>查看</button></td></tr>)}
+      </tbody></table></div>}
+    </>}
+  </section>
+}

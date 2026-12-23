@@ -266,3 +266,26 @@ it.skipIf(!browser)('searches only the current authorized project, discards late
     expect(result.queries).toContainEqual({projectId:'B',query:'同名',queryMode:'title-id',limit:20})
   }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
 },25000)
+
+it.skipIf(!browser)('drills project acceptance counts into exact tickets and rejects an old project board after switch', async () => {
+  const work=join(root,'packages/dev-workbench'),scratch=join(root,'..','tmp','workbench-overview-232','scratch')
+  await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'overview-'));const target=join(home,'fixture.html')
+  try {
+    const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
+      "import React from 'react';import {createRoot} from 'react-dom/client';import {CurrentProjectOverview} from './src/client/modules/CurrentProjectOverview.tsx';",
+      "let opened=[];const row=(p,id,status,stage='delivery')=>({ticket:{projectId:p,ticketId:p+'-'+id,title:p+'-'+id,status,stage,priority:'P1',acceptance:[{status:'met'}]}});const board=(p)=>({project:{id:p},stats:{total:4},tickets:[row(p,'accepted','COMPLETED'),row(p,'pending','REVIEW'),row(p,'blocked','FAILED'),row(p,'cancelled','CANCELLED')],updatedAt:'2026-12-24T00:00:00Z'});",
+      "const root=createRoot(document.querySelector('main'));const render=(p,board,loading=false)=>root.render(<CurrentProjectOverview key={p} projectId={p} name={'Project '+p} board={board} loading={loading} readError={false} onOpen={id=>opened.push(id)}/>);render('A',board('A'));",
+      "const buttons=()=>[...document.querySelectorAll('.twb-project-metrics button')];const rows=()=>[...document.querySelectorAll('tbody tr')].map(e=>e.textContent);const clickRow=()=>document.querySelector('tbody button').click();",
+      "const start=()=>{if(!buttons().length){setTimeout(start,20);return}const blocked=rows();clickRow();buttons()[2].click();setTimeout(()=>{const pending=rows();clickRow();render('B',board('A'),true);setTimeout(()=>{const stale=document.querySelector('main').textContent;render('B',board('B'));setTimeout(()=>{const fresh=rows();clickRow();document.querySelector('#result').textContent=JSON.stringify({blocked,pending,stale,fresh,opened});},50)},50)},50)};setTimeout(start,30);",
+    ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
+    const css=await readFile(join(root,'packages/dev-workbench/src/client/styles.css'),'utf8')
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><main class="twb"></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>','utf8')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--virtual-time-budget=1700','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+    const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy();const result=JSON.parse(raw!)
+    expect(result.blocked).toHaveLength(1);expect(result.blocked[0]).toContain('A-blocked')
+    expect(result.pending).toHaveLength(1);expect(result.pending[0]).toContain('A-pending')
+    expect(result.stale).toContain('Project B');expect(result.stale).not.toContain('A-')
+    expect(result.fresh).toHaveLength(1);expect(result.fresh[0]).toContain('B-blocked')
+    expect(result.opened).toEqual(['A-blocked','A-pending','B-blocked'])
+  }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
+},25000)

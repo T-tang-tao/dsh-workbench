@@ -5,6 +5,7 @@ import type { SectionId } from '../navigation.js'
 import { Badge, Empty, Hint, Loading, Metric, Priority, Status, formatTime, statusTone, type ModuleProps, type Tone } from '../ui.js'
 import { pendingTodos, TICKET_TODO_SOURCE } from './collab.js'
 import { createAgentCenterStore } from './agentCenter/agentCenterStore.js'
+import { CurrentProjectOverview } from './CurrentProjectOverview.js'
 import { runtimeOverviewCounts } from './agentCenter/runtime-canvas-model.js'
 
 /** 运行中的任务状态。 */
@@ -291,6 +292,9 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
   const running = counts?.running ?? null
   const transitioning = counts?.queued ?? 0
   const accessible = (projectId: string): boolean => !!state.workspace?.projects.some(project => project.id === projectId)
+  const current = projects.find(project => project.id === state.filters.projectId && accessible(project.id))
+  const runtimeRow = current && runtime.summaries.find(row => row.project.id === current.id)
+  const currentReadError = Boolean(runtime.overviewError || runtime.overviewStale || runtimeRow?.error || runtimeRow?.stale)
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase()
     if (!keyword) return projects
@@ -313,6 +317,13 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
 
   return <div className="twb-module twb-cockpit">
     {/* 页头已经有「项目总览」标题与说明，这里只保留数据时间与动作，避免重复标题。 */}
+    {current && <CurrentProjectOverview key={current.id} projectId={current.id} name={current.name}
+      board={runtime.overviewUpdatedAt && !currentReadError ? runtimeRow?.board : undefined}
+      loading={runtime.overviewLoading} readError={currentReadError} onOpen={ticketId => {
+        if (store.getSnapshot().filters.projectId !== current.id || !store.getSnapshot().workspace?.projects.some(project => project.id === current.id)) return
+        store.openAgentCenter(current.id, ticketId)
+        navigate('agent-center')
+      }} />}
     <section className="twb-project-overview" aria-label="项目总览">
       <div className="twb-overview-tools" aria-label="项目总览操作">
         <div className="twb-overview-refresh">

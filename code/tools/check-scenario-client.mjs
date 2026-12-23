@@ -92,6 +92,8 @@ const byOwner = {
     "modules/AgentTask.tsx",
     "modules/CapabilityCenter.tsx",
     "modules/Cockpit.tsx",
+    "modules/CurrentProjectOverview.tsx",
+    "modules/project-overview-metrics.ts",
     "modules/ConnectionSettings.tsx",
     "modules/ContinueWorkButton.tsx",
     "modules/Extensions.tsx",
