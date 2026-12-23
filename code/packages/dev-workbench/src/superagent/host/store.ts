@@ -188,6 +188,17 @@ export class Store {
     await this.eventsTable.put(eventId, record)
     this.changed(report.ticketId)
   }
+  async putActivationEventOnce(ticketId: string, receiptId: string, occurredAt: string, message: string): Promise<void> {
+    const eventId = `evt-${ticketId}-activation-${receiptId}`
+    const record = { eventId, ticketId, at: occurredAt, type: 'requirement.activated', message }
+    const existing = this.eventsTable.get(eventId)
+    if (existing) {
+      if (existing.ticketId !== ticketId || existing.at !== occurredAt || existing.type !== record.type || existing.message !== message) throw new Error('Requirement activation event receipt mismatch')
+      return
+    }
+    await this.eventsTable.put(eventId, record)
+    this.changed(ticketId)
+  }
   events(ticketId: string): EventRecord[] {
     return [...this.eventsTable.entries()]
       .map(([, value]) => value)

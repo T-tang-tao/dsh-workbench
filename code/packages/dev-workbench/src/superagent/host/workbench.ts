@@ -1,7 +1,7 @@
 import { readSourceRevision } from '../../shared/source-revision.ts'
 import type { ProjectOption } from '../shared/api.ts'
 import type { CapabilityView, ProjectContextRequest, ProjectContextView } from '../../shared/api.ts'
-import type { ContextCenterPort } from '../../shared/ports.ts'
+import type { RequirementActivationEvent, ContextCenterPort } from '../../shared/ports.ts'
 import type { RawWorkbench, WorkbenchAsset, WorkbenchPort, WorkbenchProject, WorkbenchRun } from '../../shared/ports.ts'
 
 export type { WorkbenchAsset, WorkbenchPort, WorkbenchProject, WorkbenchRun } from '../../shared/ports.ts'
@@ -142,6 +142,31 @@ export class WorkbenchAdapter implements WorkbenchPort {
   async context(request: ProjectContextRequest): Promise<ProjectContextView | undefined> {
     if (!this.contextCenter) return undefined
     return this.contextCenter.context(request)
+  }
+
+  async recoverActivationDeliveries(projectId: string): Promise<RequirementActivationEvent[]> {
+    const raw = await this.service?.recoverActivationDeliveries?.(projectId)
+    if (!raw || raw.ok !== true || !Array.isArray(raw.events)) return []
+    return raw.events.flatMap(value => {
+      if (!value || typeof value !== 'object') return []
+      const event = value as Partial<RequirementActivationEvent> & { type?: string; deliveryProvider?: string }
+      if (event.type !== 'activation.delivery_pending' || event.deliveryProvider !== 'superagent'
+        || typeof event.eventId !== 'string' || !/^RVE-\d{8}$/.test(event.eventId)
+        || typeof event.payloadHash !== 'string' || !/^[a-f0-9]{64}$/.test(event.payloadHash)
+        || typeof event.requirementId !== 'string' || !event.requirementId
+        || typeof event.requirementVersionId !== 'string' || !event.requirementVersionId
+        || !Number.isSafeInteger(event.requirementRevision) || Number(event.requirementRevision) < 1
+        || typeof event.contentHash !== 'string' || !/^[a-f0-9]{64}$/.test(event.contentHash)
+        || typeof event.occurredAt !== 'string' || !Number.isFinite(Date.parse(event.occurredAt))) return []
+      return [{ eventId: event.eventId, payloadHash: event.payloadHash, requirementId: event.requirementId,
+        requirementVersionId: event.requirementVersionId, requirementRevision: event.requirementRevision!,
+        contentHash: event.contentHash, occurredAt: event.occurredAt }]
+    })
+  }
+
+  async acknowledgeActivationDelivery(projectId: string, event: RequirementActivationEvent, receiptId: string): Promise<boolean> {
+    const raw = await this.service?.acknowledgeActivationDelivery?.(projectId, event, receiptId)
+    return raw?.ok === true && raw.eventId === event.eventId && raw.payloadHash === event.payloadHash && raw.receiptId === receiptId
   }
 
   async run(taskId: string): Promise<WorkbenchRun | undefined> {

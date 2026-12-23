@@ -969,6 +969,10 @@ export interface RequirementVersionActivation {
   activatedBy: string
   approvalId: string | null
   evidence: RequirementVersionActivationEvidence | null
+  deliveryPending?: boolean
+  deliveryEventId?: string
+  deliveryEventHash?: string
+  receiptId?: string | null
 }
 export interface RequirementVersion {
   requirementVersionId: string
@@ -1145,6 +1149,9 @@ export interface RequirementVersionActivationPreflightResult extends Requirement
 export interface RequirementVersionActivateResult extends RequirementVersionCreateDraftResult {
   previousVersionId?: string | null
   eventDeliveryPending?: boolean
+  deliveryEventId?: string
+  deliveryEventHash?: string
+  deliveryReceiptId?: string | null
 }
 
 /** 台账写工具：新建需求。台账写入唯一入口是 Python runtime 的写协议，Host 只转发不直接写文件。 */

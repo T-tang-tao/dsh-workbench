@@ -195,6 +195,8 @@ export function RequirementVersionDialogView(props: RequirementVersionDialogView
             <details><summary>验收标准（{version.content.acceptanceCriteria.length}）</summary><ul>{version.content.acceptanceCriteria.map(criterion => <li key={criterion.acId}><code>{criterion.acId}</code> {criterion.text}</li>)}</ul></details>
             <details><summary>人工审批记录（{version.approvals.length}）</summary>{version.approvals.length ? <ul>{version.approvals.map(approval => <li key={approval.approvalId}><strong>{approval.reviewer}</strong> · {formatTime(approval.approvedAt)}<p>{approval.reason}</p><code>{approval.approvalId}</code></li>)}</ul> : <p className="twb-muted">尚无人工审批记录。</p>}</details>
             {version.activation && <p className="twb-muted">启用记录：{formatTime(version.activation.activatedAt)} · {version.activation.activatedBy}</p>}
+            {version.activation?.deliveryPending === true && <p className="twb-ac-warn-text" role="status">启用事件待投递，宿主将自动重试。</p>}
+            {version.activation?.deliveryPending === false && <p className="twb-muted">启用事件已投递并收到回执。</p>}
           </article>
         })}
       </section>}
@@ -301,7 +303,7 @@ export function RequirementVersionDialog({ store, projectId, requirement, onClos
       if (activated.ok === false) { setError(resultError(activated) || '启用未完成'); return }
       setList(await value(store.api.requirementVersionList({ projectId, requirementId: requirement.id })))
       void store.loadAssets(true)
-      store.notify('需求版本已启用为基线。')
+      store.notify(activated.eventDeliveryPending ? '需求版本已启用；执行侧回执待恢复。' : '需求版本已启用为基线。')
     } finally { setBusy(false) }
   }
 

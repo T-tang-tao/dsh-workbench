@@ -1,3 +1,4 @@
+import type { RequirementActivationReceiverPort } from '../shared/ports.ts'
 import { sourceRevisionSchema } from '../shared/source-revision.ts'
 import { resolveScenarioHandoffTarget } from '../scenarios/asset-handoff.ts'
 import { scenarioRegistry } from '../scenarios/builtins.ts'
@@ -189,6 +190,11 @@ export class TestWorkbench extends TypertRemoteService {
           && typeof visibleVersionId === 'string' && visibleVersionId === receipt.latestVersionId ? visibleVersionId : undefined
       },
       task: (taskId) => this.task(taskId) as unknown as Promise<Record<string, unknown> | undefined>,
+      recoverActivationDeliveries: (projectId) => this.payload<Record<string, unknown>>('requirement-versions', projectId, {action:'recover-activation-deliveries'}),
+      acknowledgeActivationDelivery: (projectId, event, receiptId) => this.payload<Record<string, unknown>>('requirement-versions', projectId, {
+        action:'ack-activation-delivery',request:{eventId:event.eventId,payloadHash:event.payloadHash,
+          requirementId:event.requirementId,requirementVersionId:event.requirementVersionId,requirementRevision:event.requirementRevision,receiptId},
+      }),
       runArchive: async (projectId, runId, s = signal()) => {
         const view = await this.query<ArtifactView>('artifact', ['--project', projectId, '--run-id', runId, '--name', 'run-manifest.json'], s)
         return view.run as unknown as Record<string, unknown> | undefined
@@ -2167,7 +2173,18 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('requirementVersionActivate')
   async requirementVersionActivate(request:RequirementVersionActivateRequest):Promise<RequirementVersionActivateResult>{
     assertAgentRemoteCall('requirementVersionActivate',this.ctx)
-    if(callerSessionId())throw new Error('Only a human can activate a requirement version');const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'activate',requirementVersionId:request.requirementVersionId,request:losslessOf(request.request) as Record<string,unknown>});return requirementVersionResult<RequirementVersionActivateResult>(raw,'activate')}
+    if(callerSessionId())throw new Error('Only a human can activate a requirement version')
+    const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'activate',requirementVersionId:request.requirementVersionId,request:losslessOf(request.request) as Record<string,unknown>})
+    if(raw.ok===true&&raw.eventDeliveryPending===true&&typeof raw.deliveryEventId==='string'&&internalRegistry.has('requirement-activation-receiver')){
+      // A committed version is not a delivered event. Only the receiver's durable receipt and exact Python acknowledgement may clear pending.
+      const receiptId=await internalRegistry.require<RequirementActivationReceiverPort>('requirement-activation-receiver').deliver(request.projectId,raw.deliveryEventId).catch(()=>undefined)
+      if(receiptId){
+        raw.eventDeliveryPending=false
+        raw.deliveryReceiptId=receiptId
+        if(Array.isArray(raw.warnings))raw.warnings=raw.warnings.filter(item=>typeof item!=='string'||!item.startsWith('SuperAgent 执行绑定和事件投递')&&!item.startsWith('启用事件尚未收到 SuperAgent'))
+      }
+    }
+    return requirementVersionResult<RequirementVersionActivateResult>(raw,'activate')}
   @Remote('entityPatch')
   async entityPatch(request:EntityPatch):Promise<EntityWriteResult>{
     assertAgentRemoteCall('entityPatch',this.ctx)

@@ -1211,3 +1211,92 @@ def test_superagent_can_only_trust_a_draft_visible_in_the_project_catalog(projec
     row["title"] = "stale projection with the same revision"
     write_yaml(ledger, snapshot)
     assert versions.list_versions(project, rid)["workspaceVisibleVersionId"] is None
+
+
+def test_activation_delivery_receipt_is_durable_idempotent_and_bound_to_event(project, monkeypatch):
+    draft = versions.create_draft(project, update_payload(), actor="alice")
+    version_id = draft["requirementVersionId"]
+    versions.approve(project, version_id, {"decision": "approved", "reviewer": "reviewer", "reason": "pass",
+        "expectedRevision": 1, "idempotencyKey": "approve-delivery"}, actor="reviewer")
+    request = {"evidence": activate_evidence(draft["version"], 2), "expectedRevision": 2, "idempotencyKey": "activate-delivery"}
+    activated = versions.activate(project, version_id, request, actor="reviewer")
+    assert activated["eventDeliveryPending"] is True
+    pending = versions.recover_activation_deliveries(project)["events"]
+    assert len(pending) == 1 and pending[0]["eventId"] == activated["deliveryEventId"]
+    event = pending[0]
+    receipt = {key: event[key] for key in ("eventId", "payloadHash", "requirementId", "requirementVersionId", "requirementRevision")}
+    receipt["receiptId"] = "a" * 64
+    with pytest.raises(WriteError, match="不一致"):
+        versions.acknowledge_activation_delivery(project, {**receipt, "payloadHash": "b" * 64})
+    yaml_path = project / "docs" / "requirements.yaml"
+    before = yaml_path.read_bytes()
+    state_before = state_path(project).read_bytes()
+    original = versions._save_activation_receipts
+    calls = [0]
+    def interrupted(project_path, next_state):
+        original(project_path, next_state)
+        if not calls[0]:
+            calls[0] += 1
+            raise OSError("synthetic lost acknowledgement")
+    monkeypatch.setattr(versions, "_save_activation_receipts", interrupted)
+    with pytest.raises(OSError, match="synthetic"):
+        versions.acknowledge_activation_delivery(project, receipt)
+    monkeypatch.setattr(versions, "_save_activation_receipts", original)
+    replay = versions.acknowledge_activation_delivery(project, receipt)
+    assert replay["replayed"] is True
+    assert versions.recover_activation_deliveries(project)["events"] == []
+    with pytest.raises(WriteError, match="另一回执"):
+        versions.acknowledge_activation_delivery(project, {**receipt, "receiptId": "b" * 64})
+    assert len(versions._load_activation_receipts(project, state(project))) == 1
+    # Old version readers still see exactly the original lifecycle ledger.
+    assert state_path(project).read_bytes() == state_before
+    assert yaml_path.read_bytes() == before
+    assert versions.get_version(project, draft["requirementId"], version_id)["activation"]["deliveryPending"] is False
+    result = versions.activate(project, version_id, request, actor="reviewer")
+    assert result["replayed"] is True and result["eventDeliveryPending"] is False
+    assert result["deliveryReceiptId"] == receipt["receiptId"]
+    with pytest.raises(WriteError) as caught:
+        versions.activate(project, "some-other-version", request, actor="reviewer")
+    assert caught.value.code == "IDEMPOTENCY_CONFLICT"
+
+
+def test_activation_delivery_waits_for_projection_repair(project, monkeypatch):
+    draft = versions.create_draft(project, update_payload(), actor="alice")
+    version_id = draft["requirementVersionId"]
+    versions.approve(project, version_id, {"decision": "approved", "reviewer": "reviewer", "reason": "pass",
+        "expectedRevision": 1, "idempotencyKey": "approve-projection-delivery"}, actor="reviewer")
+    original = versions._project
+    monkeypatch.setattr(versions, "_project", lambda *args, **kwargs: "synthetic projection failure")
+    request = {"evidence": activate_evidence(draft["version"], 2), "expectedRevision": 2, "idempotencyKey": "activation-project-repair"}
+    activated = versions.activate(project, version_id, request, actor="reviewer")
+    assert activated["eventDeliveryPending"] is True
+    assert versions.recover_activation_deliveries(project)["events"] == []
+    assert draft["requirementId"] in state(project)["projectionPendingIds"]
+    event = next(item for item in state(project)["events"] if item["type"] == "activation.delivery_pending")
+    receipt = {key: event[key] for key in ("eventId", "payloadHash", "requirementId", "requirementVersionId", "requirementRevision")}
+    receipt["receiptId"] = "c" * 64
+    with pytest.raises(WriteError) as caught:
+        versions.acknowledge_activation_delivery(project, receipt)
+    assert caught.value.code == "PROJECTION_PENDING"
+    monkeypatch.setattr(versions, "_project", original)
+    pending = versions.recover_activation_deliveries(project)
+    assert pending["projectionPendingIds"] == []
+    assert [item["eventId"] for item in pending["events"]] == [event["eventId"]]
+    projected = yaml.safe_load((project / "docs" / "requirements.yaml").read_text(encoding="utf-8"))
+    assert projected["requirements"][0]["status"] == "active"
+    assert len([change for change in projected["changes"] if change.get("action") == "activated"]) == 1
+    assert versions.acknowledge_activation_delivery(project, receipt)["ok"] is True
+    assert versions.recover_activation_deliveries(project)["events"] == []
+    receipt_path = versions._activation_receipt_path(project)
+    damaged = json.loads(receipt_path.read_text(encoding="utf-8"))
+    damaged["receipts"][event["eventId"]]["receiptId"] = "d" * 64
+    receipt_path.write_text(json.dumps(damaged), encoding="utf-8")
+    with pytest.raises(WriteError) as caught:
+        versions.recover_activation_deliveries(project)
+    assert caught.value.code == "DELIVERY_RECEIPT_INVALID"
+
+
+def test_activation_recovery_does_not_initialize_unversioned_project(project):
+    assert versions.recover_activation_deliveries(project)["events"] == []
+    assert not state_path(project).exists()
+    assert not versions._activation_receipt_path(project).exists()

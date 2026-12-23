@@ -12,6 +12,25 @@ export interface WorkbenchProject {
 
 export interface FormalPassedCase { caseId: string; acceptanceCriteria: string[]; requirementIds: string[] }
 
+export interface RequirementActivationEvent {
+  eventId: string
+  payloadHash: string
+  requirementId: string
+  requirementVersionId: string
+  requirementRevision: number
+  contentHash: string
+  occurredAt: string
+}
+export interface RequirementActivationReceiverPort {
+  deliver(projectId: string, eventId: string): Promise<string | undefined>
+}
+export interface RequirementActivationAck {
+  ok: true
+  eventId: string
+  payloadHash: string
+  receiptId: string
+}
+
 export interface WorkbenchRun {
   taskId: string
   status?: string
@@ -56,6 +75,8 @@ export interface WorkbenchPort {
   state?(): Promise<{ workspaceRoot?: string; defaultProjectId?: string }>
   project(projectId: string): Promise<WorkbenchProject | undefined>
   assets(projectId: string): Promise<WorkbenchAsset | undefined>
+  recoverActivationDeliveries?(projectId: string): Promise<RequirementActivationEvent[]>
+  acknowledgeActivationDelivery?(projectId: string, event: RequirementActivationEvent, receiptId: string): Promise<boolean>
   registeredRequirement?(projectId: string, requirementId: string): Promise<string | undefined>
   context?(request: ProjectContextRequest): Promise<ProjectContextView | undefined>
   run(taskId: string): Promise<WorkbenchRun | undefined>
@@ -67,6 +88,8 @@ export interface RawWorkbench {
   workspace(signal?: AbortSignal): Promise<{ workspaceRoot?: string; defaultProjectId?: string; projects?: { id?: string; name?: string; path?: string; projectRoot?: string }[] }>
   project(projectId: string, signal?: AbortSignal): Promise<{ project?: { id?: string; name?: string; projectRoot?: string; path?: string }; sourceCheckoutPath?: string } | undefined>
   assets(projectId: string, signal?: AbortSignal): Promise<{ requirements?: Record<string, unknown>[]; proposals?: Record<string, unknown>[]; runs?: Record<string, unknown>[] } | undefined>
+  recoverActivationDeliveries?(projectId: string): Promise<Record<string, unknown> | undefined>
+  acknowledgeActivationDelivery?(projectId: string, event: RequirementActivationEvent, receiptId: string): Promise<Record<string, unknown> | undefined>
   registeredRequirement?(projectId: string, requirementId: string): Promise<string | undefined>
   task?(taskId: string, signal?: AbortSignal): Promise<Record<string, unknown> | undefined>
   /** Fresh Host archive verification for the exact project/run; never trusts cached task flags. */

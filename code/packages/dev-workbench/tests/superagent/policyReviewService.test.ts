@@ -11,6 +11,7 @@ import type { AssignmentRecord, PolicyRecord, TicketRecord } from '../../src/sup
 import { SuperagentService } from '../../src/superagent/host/service.ts'
 import { Store } from '../../src/superagent/host/store.ts'
 import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
+import type { RequirementActivationEvent } from '../../src/shared/ports.ts'
 import type { CreateTicketInput, PlanStep, ProjectPolicy } from '../../src/superagent/shared/api.ts'
 import type { WorkControlPort } from '../../src/shared/ports.ts'
 import { ScenarioCompositionService } from '../../src/scenarios/composition.ts'
@@ -83,6 +84,7 @@ function makeService(
   identities = new Map<string, SessionIdentity>(),
   workControl?: WorkControlPort,
   extraProject = false,
+  activation?: Pick<WorkbenchPort, 'recoverActivationDeliveries' | 'acknowledgeActivationDelivery'>,
 ): SuperagentService {
   const ensured: Array<{ sessionId: string; permission: string; preset: string }> = []
   const runtime = {
@@ -96,6 +98,7 @@ function makeService(
   } as unknown as Runtime
   const registeredRoot = store.ticket('SA-POLICY')?.projectRoot ?? 'F:/demo'
   const workbench = {
+    ...activation,
     available: () => true,
     projects: async () => [{ id: 'demo', name: 'Demo', projectRoot: registeredRoot }, ...(extraProject ? [{ id: 'other', name: 'Other', projectRoot: 'F:/other' }] : [])],
     project: async (id: string) => extraProject && id === 'other' ? { id: 'other', name: 'Other', projectRoot: 'F:/other' } : { id: 'demo', name: 'Demo', projectRoot: registeredRoot },
@@ -163,6 +166,38 @@ describe('review policy wiring', () => {
   async function seedAgents(repo: Store): Promise<void> {
     for (const agent of AGENT_SEEDS) await repo.putAgent(agent)
   }
+
+  it('recovers one requirement activation receipt across lost writes and ack, scoped to its project', async () => {
+    const repo = store()
+    await seedAgents(repo)
+    const event: RequirementActivationEvent = { eventId: 'RVE-00000001', payloadHash: 'a'.repeat(64),
+      requirementId: 'REQ-1', requirementVersionId: 'RV-1', requirementRevision: 3,
+      contentHash: 'b'.repeat(64), occurredAt: NOW }
+    await repo.putTicket(baseTicket({ links: [{ kind: 'requirement', id: 'REQ-1', title: 'demo requirement' }] }))
+    await repo.putTicket(baseTicket({ ticketId: 'SA-OTHER', projectId: 'other', projectRoot: 'F:/other',
+      links: [{ kind: 'requirement', id: 'REQ-1', title: 'other requirement' }] }))
+    const recoverActivationDeliveries = vi.fn().mockResolvedValue([event])
+    const acknowledgeActivationDelivery = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
+    const activation = { recoverActivationDeliveries, acknowledgeActivationDelivery }
+    const first = makeService(repo, undefined, undefined, undefined, true, activation)
+    const put = repo.putActivationEventOnce.bind(repo)
+    vi.spyOn(repo, 'putActivationEventOnce').mockImplementationOnce(async (...args) => {
+      await put(...args)
+      throw new Error('synthetic activation event write response lost')
+    })
+    await expect(first.deliverRequirementActivations('demo', event.eventId)).resolves.toBeUndefined()
+    expect(acknowledgeActivationDelivery).not.toHaveBeenCalled()
+    const restarted = makeService(repo, undefined, undefined, undefined, true, activation)
+    await expect(restarted.deliverRequirementActivations('demo', event.eventId)).resolves.toBeUndefined()
+    const originalReceipt = acknowledgeActivationDelivery.mock.calls[0][2]
+    await expect(restarted.deliverRequirementActivations('demo', event.eventId)).resolves.toBe(originalReceipt)
+    expect(acknowledgeActivationDelivery).toHaveBeenLastCalledWith('demo', event, originalReceipt)
+    expect(repo.events('SA-POLICY').filter(item => item.type === 'requirement.activated')).toHaveLength(1)
+    expect(repo.events('SA-OTHER').filter(item => item.type === 'requirement.activated')).toHaveLength(0)
+    const otherReceipt = await restarted.deliverRequirementActivations('other', event.eventId)
+    expect(otherReceipt).not.toBe(originalReceipt)
+    expect(repo.events('SA-OTHER').filter(item => item.type === 'requirement.activated')).toHaveLength(1)
+  })
 
   it('scopes create request keys to the project and serializes concurrent duplicate requests', async () => {
     const repo = store(); await seedAgents(repo)

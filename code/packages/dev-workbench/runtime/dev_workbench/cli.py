@@ -413,7 +413,7 @@ PROJECT_INIT_OPERATIONS = {
 
 # 数据治理 P0 写协议的 7 个 operation：与其他写操作共用项目租约，但需要排队重试。
 WRITE_PROTOCOL_OPERATIONS = frozenset({"requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "join-release-requirement"})
-REQUIREMENT_VERSION_WRITE_ACTIONS = frozenset({"create-draft", "restore-as-draft", "approve", "activate"})
+REQUIREMENT_VERSION_WRITE_ACTIONS = frozenset({"create-draft", "restore-as-draft", "approve", "activate", "recover-activation-deliveries", "ack-activation-delivery"})
 WRITE_LEASE_SECONDS = 5.0
 WRITE_LEASE_POLL_SECONDS = 0.05
 
@@ -530,6 +530,10 @@ def _write_protocol_result(operation: str, payload: dict, context, actor: str = 
         versions = writes.requirement_versions
         action = str(payload.get("action") or "").strip()
         request = payload.get("request") if isinstance(payload.get("request"), dict) else {}
+        if action == "recover-activation-deliveries":
+            return versions.recover_activation_deliveries(project)
+        if action == "ack-activation-delivery":
+            return versions.acknowledge_activation_delivery(project, request)
         if action == "get":
             return versions.get_version(
                 project,

@@ -1320,6 +1320,7 @@ def list_versions(
             if offset < 0 or offset > len(ordered):
                 raise WriteError("VALIDATION", "cursor 超出范围", {"field": "cursor", "value": cursor})
         page = ordered[offset : offset + limit]
+        receipts = _load_activation_receipts(project, state)
         next_offset = offset + len(page)
         return {
             "ok": True,
@@ -1330,7 +1331,7 @@ def list_versions(
             "workspaceVisibleVersionId": _workspace_visible_version(project, requirement_id, state, req_state),
             "legacyUnversioned": False,
             "versionUnconfirmed": False,
-            "versions": [_json_copy(item) for item in page],
+            "versions": [_activation_delivery_view(state, item, receipts) for item in page],
             "nextCursor": str(next_offset) if next_offset < len(ordered) else None,
         }
     if _yaml_row(project, requirement_id) is not None:
@@ -1371,7 +1372,7 @@ def get_version(project: Path | str, requirement_id: str, version_id: str) -> di
             {"requirementId": requirement_id, "requirementVersionId": version_id},
         )
     _assert_version_intact(version)
-    return _json_copy(version)
+    return _activation_delivery_view(state, version, _load_activation_receipts(project, state))
 
 
 def compare(project: Path | str, from_version_id: str, to_version_id: str) -> dict[str, Any]:
@@ -1786,6 +1787,130 @@ def activation_preflight(project: Path | str, version_id: str) -> dict[str, Any]
     }
 
 
+def _receipt_id_valid(value: Any) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
+
+
+def _activation_receipt_path(project: Path | str) -> Path:
+    # Additive sidecar deliberately leaves schema-v2 lifecycle events unchanged:
+    # older Workbench versions can still read the exact same requirement ledger.
+    return _state_path(project).with_name("requirement-activation-receipts.json")
+
+
+def _receipt_hash(record: dict[str, Any]) -> str:
+    body = {key: value for key, value in record.items() if key != "recordHash"}
+    return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _load_activation_receipts(project: Path | str, state: dict[str, Any]) -> dict[str, Any]:
+    path = _activation_receipt_path(project)
+    data = load_data(path, None)
+    if data is None:
+        return {}
+    pending = {event["eventId"]: event for event in state["events"] if event.get("type") == "activation.delivery_pending"}
+    if not isinstance(data, dict) or data.get("schemaVersion") != 1 or not isinstance(data.get("receipts"), dict):
+        raise WriteError("DELIVERY_RECEIPT_INVALID", "启用投递回执文件格式无效，请修复后重试", {"path": str(path)})
+    for event_id, receipt in data["receipts"].items():
+        event = pending.get(event_id)
+        if (not event or not isinstance(receipt, dict) or receipt.get("eventId") != event_id
+                or any(receipt.get(key) != event.get(key) for key in
+                       ("payloadHash", "requirementId", "requirementVersionId", "requirementRevision"))
+                or not _receipt_id_valid(receipt.get("receiptId"))
+                or receipt.get("recordHash") != _receipt_hash(receipt)):
+            raise WriteError("DELIVERY_RECEIPT_INVALID", "启用投递回执与事件链不一致，请修复后重试", {"eventId": event_id})
+    return data["receipts"]
+
+
+def _save_activation_receipts(project: Path | str, receipts: dict[str, Any]) -> None:
+    write_json(_activation_receipt_path(project), {"schemaVersion": 1, "receipts": receipts})
+
+
+def _activation_pending_events(state: dict[str, Any], receipts: dict[str, Any]) -> list[dict[str, Any]]:
+    return [event for event in state["events"] if event.get("type") == "activation.delivery_pending" and event["eventId"] not in receipts]
+
+
+def _activation_delivery_view(state: dict[str, Any], version: dict[str, Any], receipts: dict[str, Any]) -> dict[str, Any]:
+    view = _json_copy(version)
+    if not isinstance(view.get("activation"), dict):
+        return view
+    pending = next((event for event in state["events"] if event.get("type") == "activation.delivery_pending"
+                    and event.get("requirementId") == version.get("requirementId")
+                    and event.get("requirementVersionId") == version.get("requirementVersionId")), None)
+    if pending:
+        ack = receipts.get(pending["eventId"])
+        view["activation"].update(deliveryEventId=pending["eventId"], deliveryEventHash=pending["payloadHash"],
+                                  deliveryPending=ack is None, receiptId=ack.get("receiptId") if ack else None)
+    return view
+
+
+def _activation_result_delivery(project: Path | str, state: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    version = result.get("version")
+    if not isinstance(version, dict):
+        return result
+    version = _activation_delivery_view(state, version, _load_activation_receipts(project, state))
+    activation = version.get("activation")
+    if isinstance(activation, dict) and "deliveryPending" in activation:
+        result["version"] = version
+        result["eventDeliveryPending"] = activation["deliveryPending"]
+        result["deliveryEventId"] = activation["deliveryEventId"]
+        result["deliveryEventHash"] = activation["deliveryEventHash"]
+        result["deliveryReceiptId"] = activation["receiptId"]
+        if not activation["deliveryPending"]:
+            result["warnings"] = [warning for warning in result.get("warnings", [])
+                                  if not str(warning).startswith(("SuperAgent 执行绑定和事件投递", "启用事件尚未收到 SuperAgent"))]
+    return result
+
+
+def recover_activation_deliveries(project: Path | str) -> dict[str, Any]:
+    """Recover relevant projection writes, then return only ready events to the Host receiver."""
+    project_path = Path(project).resolve()
+    if not _state_path(project_path).exists():
+        return {"ok": True, "events": [], "projectionPendingIds": [], "warnings": []}
+    with write_lock(project_path):
+        state = _load_state(project_path)
+        pending = _activation_pending_events(state, _load_activation_receipts(project_path, state))
+        warnings: list[str] = []
+        for requirement_id in sorted({event["requirementId"] for event in pending}.intersection(_pending_projection_ids(state))):
+            try:
+                repaired = _repair_projection_for_replay(project_path, state, {"requirementId": requirement_id})
+                warnings.extend(repaired.get("warnings", []))
+            except WriteError as error:
+                warnings.append(f"{requirement_id} 投影待修复：{error.message}")
+        blocked = _pending_projection_ids(state)
+        ready = [event for event in pending if event["requirementId"] not in blocked]
+        return {"ok": True, "events": [_json_copy(event) for event in ready[:100]], "projectionPendingIds": sorted(blocked), "warnings": warnings}
+
+
+def acknowledge_activation_delivery(project: Path | str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Acknowledge only an exact event after the SuperAgent Host has durably recorded it."""
+    project_path = Path(project).resolve()
+    with write_lock(project_path):
+        state = _load_state(project_path)
+        receipts = _load_activation_receipts(project_path, state)
+        pending = next((event for event in state["events"] if event.get("type") == "activation.delivery_pending"
+                        and event.get("eventId") == payload.get("eventId")), None)
+        receipt_id = payload.get("receiptId")
+        if (not pending or payload.get("payloadHash") != pending["payloadHash"]
+                or payload.get("requirementId") != pending["requirementId"]
+                or payload.get("requirementVersionId") != pending["requirementVersionId"]
+                or payload.get("requirementRevision") != pending["requirementRevision"]
+                or not _receipt_id_valid(receipt_id)):
+            raise WriteError("DELIVERY_RECEIPT_CONFLICT", "启用回执与待投递事件不一致", {"eventId": payload.get("eventId")})
+        existing = receipts.get(pending["eventId"])
+        if existing:
+            if existing.get("receiptId") != receipt_id:
+                raise WriteError("DELIVERY_RECEIPT_CONFLICT", "同一启用事件不能绑定另一回执", {"eventId": pending["eventId"]})
+            return {"ok": True, "eventId": pending["eventId"], "payloadHash": pending["payloadHash"], "receiptId": receipt_id, "replayed": True}
+        if pending["requirementId"] in _pending_projection_ids(state):
+            raise WriteError("PROJECTION_PENDING", "需求投影未恢复，不能确认启用投递", {"requirementId": pending["requirementId"]})
+        record = {key: pending[key] for key in ("eventId", "payloadHash", "requirementId", "requirementVersionId", "requirementRevision")}
+        record.update(receiptId=receipt_id, receivedAt=utc_now())
+        record["recordHash"] = _receipt_hash(record)
+        receipts[pending["eventId"]] = record
+        _save_activation_receipts(project_path, receipts)
+        return {"ok": True, "eventId": pending["eventId"], "payloadHash": pending["payloadHash"], "receiptId": receipt_id, "replayed": False}
+
+
 def activate(
     project: Path | str,
     version_id: str,
@@ -1799,12 +1924,19 @@ def activate(
     project_path = Path(project).resolve()
     request = copy.deepcopy(payload) if isinstance(payload, dict) else {}
     key = _idempotency_key(request)
-    intent_hash = _intent_hash(request)
+    legacy_hash = _intent_hash(request)
+    intent_hash = _intent_hash({"action": "activate", "requirementVersionId": version_id, "request": request})
     with write_lock(project_path):
         state = _load_state(project_path)
-        replay = _idempotency_result(state, key, intent_hash)
+        entry = state["idempotency"].get(key)
+        if (isinstance(entry, dict) and entry.get("intentHash") == legacy_hash
+                and isinstance(entry.get("result"), dict) and "previousVersionId" in entry["result"]
+                and entry["result"].get("requirementVersionId") == version_id):
+            replay = _idempotency_result(state, key, legacy_hash)
+        else:
+            replay = _idempotency_result(state, key, intent_hash)
         if replay is not None:
-            return _repair_projection_for_replay(project_path, state, replay)
+            return _activation_result_delivery(project_path, state, _repair_projection_for_replay(project_path, state, replay))
         requirement_id, req_state, version = _find_version(state, version_id)
         current = int(req_state.get("revision") or 0)
         _check_revision(current, _expected_revision(request), requirement_id)
@@ -1863,7 +1995,7 @@ def activate(
             evidence=_json_copy(version["activation"]["evidence"]),
             tool=tool,
         )
-        _append_event(
+        delivery_event = _append_event(
             state,
             "activation.delivery_pending",
             requirement_id,
@@ -1883,8 +2015,10 @@ def activate(
             "replayed": False,
             "version": _json_copy(version),
             "eventDeliveryPending": True,
+            "deliveryEventId": delivery_event["eventId"],
+            "deliveryEventHash": delivery_event["payloadHash"],
             "warnings": [
-                "SuperAgent 执行绑定和事件投递属于 P1/P2；本版本只在无外部执行引用时允许启用"
+                "启用事件尚未收到 SuperAgent 持久回执，宿主将继续重试"
             ],
         }
         _remember_idempotency(state, key, intent_hash, result)

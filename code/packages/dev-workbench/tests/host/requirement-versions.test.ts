@@ -1,3 +1,4 @@
+import { internalRegistry } from '../../src/shared/registry.ts'
 import { describe, expect, it } from 'vitest'
 import { TestWorkbench } from '../../src/host/index.ts'
 import { withCallerSession } from '../../src/host/call-session.ts'
@@ -210,4 +211,31 @@ describe('requirement version descriptors and renderers', () => {
     expect(blocked).toContain('拒绝启用')
     expect(blocked).toContain('人工')
   })
+})
+
+
+it('returns pending until the exact SuperAgent acknowledgement is durable', async () => {
+  const eventId = 'RVE-00000004', receiptId = 'a'.repeat(64)
+  const request = { projectId: 'p', requirementVersionId: version.requirementVersionId,
+    request: { expectedRevision: 2, idempotencyKey: 'activation', evidence: {
+      complete: true, checkedAt: '2026-11-10T00:00:00Z', validUntil: '2999-01-01T00:00:00Z',
+      requirementRevision: 2, contentHash: version.contentHash, productAssetRevision: 'none@0', testCaseRevision: 'none@0',
+    } } }
+  const reply = () => ({ ok: true, requirementVersionId: version.requirementVersionId, requirementId: version.requirementId,
+    revision: 3, replayed: false, version: { ...version, status: 'active' }, eventDeliveryPending: true,
+    deliveryEventId: eventId, warnings: ['启用事件尚未收到 SuperAgent 持久回执，宿主将继续重试'] })
+  let received: string | undefined
+  const deliveries: string[][] = []
+  internalRegistry.set('requirement-activation-receiver', { deliver: async (projectId: string, id: string) => {
+    deliveries.push([projectId, id]); return received
+  } })
+  const pending = await service(reply()).target.requirementVersionActivate(request)
+  expect(pending.eventDeliveryPending).toBe(true)
+  expect(pending.deliveryReceiptId).toBeUndefined()
+  received = receiptId
+  const delivered = await service(reply()).target.requirementVersionActivate(request)
+  expect(delivered.eventDeliveryPending).toBe(false)
+  expect(delivered.deliveryReceiptId).toBe(receiptId)
+  expect(delivered.warnings).toEqual([])
+  expect(deliveries).toEqual([['p', eventId], ['p', eventId]])
 })

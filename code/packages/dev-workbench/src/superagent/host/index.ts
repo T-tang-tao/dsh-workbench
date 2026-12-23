@@ -1,3 +1,4 @@
+import type { RequirementActivationReceiverPort } from '../../shared/ports.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -98,6 +99,9 @@ export class Superagent extends TypertRemoteService {
         if (!snapshot) throw new Error('取消后找不到任务单：' + ticketId)
         return snapshot
       },
+    })
+    internalRegistry.set<RequirementActivationReceiverPort>('requirement-activation-receiver', {
+      deliver: async (projectId,eventId) => { await this.ready(); if(this.closing)return undefined;return this.service?.deliverRequirementActivations(projectId,eventId) },
     })
     void this.ready().catch(() => {})
     ctx.effect(() => () => this.close())

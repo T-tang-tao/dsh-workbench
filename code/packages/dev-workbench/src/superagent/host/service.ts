@@ -1,3 +1,4 @@
+import type { RequirementActivationEvent } from '../../shared/ports.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { buildAgentExtensions } from './extensions.ts'
@@ -280,6 +281,70 @@ export class SuperagentService {
     this.monitor.noteSessionEvent(sessionId, event)
   }
 
+  private activationRecoveryTail: Promise<void> = Promise.resolve()
+  private lastActivationRecoveryAt = 0
+  private activationRecoveryRunning = false
+
+  private queueActivationRecovery(): void {
+    if (!this.workbench.recoverActivationDeliveries || !this.workbench.acknowledgeActivationDelivery
+      || this.activationRecoveryRunning || Date.now() - this.lastActivationRecoveryAt < 60_000) return
+    this.lastActivationRecoveryAt = Date.now()
+    this.activationRecoveryRunning = true
+    void this.workbench.projects().then(async projects => {
+      for (const project of projects) await this.deliverRequirementActivations(project.id).catch(() => undefined)
+    }).catch(() => undefined).finally(() => { this.activationRecoveryRunning = false })
+  }
+
+  async deliverRequirementActivations(projectId: string, requestedEventId?: string): Promise<string | undefined> {
+    const previous = this.activationRecoveryTail
+    let release!: () => void
+    this.activationRecoveryTail = new Promise<void>(resolve => { release = resolve })
+    await previous
+    try {
+      if (!this.workbench.recoverActivationDeliveries || !this.workbench.acknowledgeActivationDelivery) return undefined
+      const project = await this.requireProject(projectId)
+      let requestedReceipt: string | undefined
+      for (const event of await this.workbench.recoverActivationDeliveries(projectId)) {
+        if (requestedEventId && event.eventId !== requestedEventId) continue
+        try {
+          const receiptId = await this.recordActivationDelivery(projectId, project.projectRoot, event)
+          if (await this.workbench.acknowledgeActivationDelivery(projectId, event, receiptId)) {
+            if (event.eventId === requestedEventId) requestedReceipt = receiptId
+          }
+        } catch { /* unacknowledged event remains pending and retryable */ }
+      }
+      return requestedReceipt
+    } finally { release() }
+  }
+
+  private async recordActivationDelivery(projectId: string, projectRoot: string, event: RequirementActivationEvent): Promise<string> {
+    // Project scope is part of the key: RVE-00000001 is only unique within one project ledger.
+    const key = 'requirement-activation:' + createHash('sha256').update(JSON.stringify([projectId, projectRoot, event.eventId])).digest('hex')
+    const receiptId = createHash('sha256').update(JSON.stringify([key, event.payloadHash])).digest('hex')
+    type Receipt = { receiptId: string; event: RequirementActivationEvent; ticketIds: string[]; complete: boolean }
+    const stored = this.store.config(key)
+    const receipt: Receipt = stored ? JSON.parse(stored) as Receipt : {
+      receiptId, event, complete: false,
+      ticketIds: this.store.tickets().filter(ticket => ticket.projectId === projectId
+        && relative(ticket.projectRoot, projectRoot) === ''
+        && (ticket.links.some(link => link.kind === 'requirement' && link.id === event.requirementId)
+          || ticket.origin?.kind === 'requirement' && ticket.origin.id === event.requirementId
+          || ticket.scenarioComposition?.source?.assetType === 'requirement' && ticket.scenarioComposition.source.assetId === event.requirementId))
+        .map(ticket => ticket.ticketId).sort(),
+    }
+    if (receipt.receiptId !== receiptId || JSON.stringify(receipt.event) !== JSON.stringify(event)) throw new Error('Requirement activation receipt conflict')
+    if (receipt.complete) return receiptId
+    if (!stored) await this.store.putConfig(key, JSON.stringify(receipt))
+    for (const ticketId of receipt.ticketIds) {
+      const ticket = this.store.ticket(ticketId)
+      if (!ticket || ticket.projectId !== projectId || relative(ticket.projectRoot, projectRoot) !== '') throw new Error('Requirement activation ticket scope changed')
+      await this.store.putActivationEventOnce(ticketId, receiptId, event.occurredAt,
+        `需求 ${event.requirementId} 版本 ${event.requirementVersionId} 已启用；原任务证据保持不变，后续执行须复核需求版本。`)
+    }
+    await this.store.putConfig(key, JSON.stringify({ ...receipt, complete: true }))
+    return receiptId
+  }
+
   async initialize(): Promise<void> {
     for (const agent of [...AGENT_SEEDS, ...(this.deps.workControl?.testAsset ? [TEST_DEVELOPMENT_AGENT] : [])]) {
       if (!this.store.agent(agent.agentId)) await this.store.putAgent(agent)
@@ -305,6 +370,7 @@ export class SuperagentService {
     this.queueTimer = setInterval(() => {
       // expireAssignments 成功路径内部已 drain；清理失败时它会跳过 drain，
       // 这里不能再无条件补一次，否则会把状态未收口的 Ticket 当成可派发项。
+      this.queueActivationRecovery()
       void this.recoverReportReceipts().then(() => this.expireAssignments()).catch(() => undefined)
     }, 15000)
     this.queueTimer.unref?.()
@@ -314,6 +380,7 @@ export class SuperagentService {
     await this.executionIsolation.reconcile(new Set(this.store.allSessions().filter(item => ['STARTING', 'RUNNING'].includes(item.status)).map(item => item.sessionId)))
     await this.reconcileWorkspaces()
     await this.effects.drain().catch(() => undefined)
+    this.queueActivationRecovery()
   }
 
   close(): void {
