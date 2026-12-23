@@ -3048,3 +3048,14 @@ html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; i
 .twb-ac-handoff-form label input:not([type="checkbox"]) { width:100%; min-width:0; }
 .twb-ac-handoff-form .twb-ac-handoff-check { display:flex; align-items:flex-start; gap:6px; }
 .twb-ac-handoff-form .twb-ac-handoff-check input { flex:0 0 auto; margin-top:2px; }
+
+/* Delivery trace is a reading surface, not the two-column version approval controls. */
+.twb-requirement-trace { display: block; min-width: 0; max-width: 100%; }
+.twb-requirement-trace > summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
+.twb-requirement-trace > label { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 12px; min-width: 0; }
+.twb-requirement-trace > label select { width: 100%; min-width: 0; max-width: 100%; }
+.twb-requirement-trace p { margin: 8px 0; }
+.twb-requirement-trace .twb-req-version { min-width: 0; max-width: 100%; margin: 10px 0; overflow-wrap: anywhere; }
+.twb-requirement-trace .twb-inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.twb-requirement-trace .twb-inline-actions > button { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.twb-requirement-trace code { white-space: normal; overflow-wrap: anywhere; }

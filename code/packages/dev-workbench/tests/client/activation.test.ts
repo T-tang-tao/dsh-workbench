@@ -68,6 +68,11 @@ function render(overrides: Partial<React.ComponentProps<typeof RequirementVersio
 }
 
 describe('需求版本记录', () => {
+  it('direct delivery trace is a read-only view without unrelated approval gates',()=>{
+    const html=render({traceOnly:true,tracePanel:React.createElement('p',null,'Trace evidence'),docGate:{blocked:true,warning:false,reason:'Module docs missing'}})
+    expect(html).toContain('交付追溯');expect(html).toContain('Trace evidence');expect(html).not.toContain('Module docs missing');expect(html).not.toContain('审核人')
+  })
+
   it('同时标出 Active、Latest、Draft 与 Superseded', () => {
     const html = render({
       list: list({ versions: [

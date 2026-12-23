@@ -41,7 +41,7 @@ export function RequirementTracePanel({store,projectId,requirementId,versions,in
     return()=>{live=false}
   },[store,projectId,requirementId,open,cursor,attempt])
   function navigate(id:string){if(store.getSnapshot().filters.projectId!==projectId)return;onOpenTicket(id)}
-  return <details className="twb-req-version-tools" open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
+  return <details className="twb-requirement-trace" open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary>交付追溯（任务、验收、正式测试、PR）</summary>
     {open&&<>
       <label>查看需求版本 <select aria-label="追溯需求版本" value={selected} onChange={event=>setSelected(event.target.value)}>{!versions.length&&<option value="">尚无版本记录</option>}{versions.map(row=><option key={row.requirementVersionId} value={row.requirementVersionId}>{row.requirementVersionId} · {VERSION_STATUS[row.status]||row.status}</option>)}</select></label>

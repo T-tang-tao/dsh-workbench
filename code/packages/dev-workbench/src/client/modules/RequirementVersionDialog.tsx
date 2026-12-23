@@ -28,6 +28,7 @@ export interface RequirementVersionDialogViewProps {
   requirementId: string
   requirementTitle: string
   tracePanel?: React.ReactNode
+  traceOnly?: boolean
   list?: RequirementVersionListResult
   loading?: boolean
   preflight?: RequirementVersionActivationPreflightResult
@@ -172,6 +173,17 @@ export function RequirementVersionDialogView(props: RequirementVersionDialogView
     catch (error) { setLocalError(errorText(error)) }
     finally { setLocalBusy(false) }
   }
+
+  if(props.traceOnly)return <div className="twb-project-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)close()}}>
+    <div ref={element} tabIndex={-1} className="twb-project-dialog twb-req-version-dialog" role="dialog" aria-modal="true" aria-label={`交付追溯 ${props.requirementId}`} onKeyDown={dialogKeys(element,close)}>
+      <div className="twb-project-heading"><div><h2><History size={18} />交付追溯</h2><p><code>{props.requirementId}</code> {props.requirementTitle}</p></div><button onClick={close} aria-label="关闭交付追溯"><X size={16}/></button></div>
+      {props.loading&&<p role="status">正在读取需求版本…</p>}
+      {props.actionError&&<p role="alert">版本记录读取失败：{props.actionError}</p>}
+      {props.list?.legacyUnversioned&&<p className="twb-tone-amber">历史需求尚无可核对的不可变版本，不推断历史版本归属。</p>}
+      {props.tracePanel}
+      <div className="twb-project-actions"><button onClick={close}>关闭</button></div>
+    </div>
+  </div>
 
   return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
     <div ref={element} tabIndex={-1} className="twb-project-dialog twb-req-version-dialog" role="dialog" aria-modal="true" aria-label={`版本记录 ${props.requirementId}`} onKeyDown={dialogKeys(element, close)}>
@@ -329,6 +341,7 @@ export function RequirementVersionDialog({ store, projectId, requirement, onClos
   return <RequirementVersionDialogView
     requirementId={requirement.id}
     requirementTitle={requirement.title}
+    traceOnly={traceInitiallyOpen}
     tracePanel={onOpenTicket&&<RequirementTracePanel key={`${projectId}:${requirement.id}`} store={store} projectId={projectId} requirementId={requirement.id} versions={list?.versions||[]} initiallyOpen={traceInitiallyOpen} onOpenTicket={onOpenTicket}/>}
     onRefine={onRefine}
     docGate={docGate}
