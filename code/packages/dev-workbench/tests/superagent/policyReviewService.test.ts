@@ -82,6 +82,7 @@ function makeService(
   maxConcurrentWorkers = DEFAULT_CONFIG.maxConcurrentWorkers,
   identities = new Map<string, SessionIdentity>(),
   workControl?: WorkControlPort,
+  extraProject = false,
 ): SuperagentService {
   const ensured: Array<{ sessionId: string; permission: string; preset: string }> = []
   const runtime = {
@@ -95,8 +96,8 @@ function makeService(
   } as unknown as Runtime
   const workbench = {
     available: () => true,
-    projects: async () => [{ id: 'demo', name: 'Demo', projectRoot: 'F:/demo' }],
-    project: async () => ({ id: 'demo', name: 'Demo', projectRoot: 'F:/demo' }),
+    projects: async () => [{ id: 'demo', name: 'Demo', projectRoot: 'F:/demo' }, ...(extraProject ? [{ id: 'other', name: 'Other', projectRoot: 'F:/other' }] : [])],
+    project: async (id: string) => extraProject && id === 'other' ? { id: 'other', name: 'Other', projectRoot: 'F:/other' } : { id: 'demo', name: 'Demo', projectRoot: 'F:/demo' },
     assets: async () => ({}),
     run: async () => undefined,
   } as unknown as WorkbenchPort
@@ -161,6 +162,28 @@ describe('review policy wiring', () => {
   async function seedAgents(repo: Store): Promise<void> {
     for (const agent of AGENT_SEEDS) await repo.putAgent(agent)
   }
+
+  it('scopes create request keys to the project and serializes concurrent duplicate requests', async () => {
+    const repo = store(); await seedAgents(repo)
+    const service = makeService(repo, undefined, undefined, undefined, true)
+    const input: CreateTicketInput = { projectId: 'demo', title: 'First project', goal: 'Create standalone analysis', kind: 'analysis', autonomy: 'confirm', requestId: 'same-request-key' }
+    const a = await service.createTicket(input, 'ui')
+    const b = await service.createTicket({ ...input, projectId: 'other', title: 'Second project' }, 'ui')
+    expect(b.projectId).toBe('other')
+    expect(b.ticketId).not.toBe(a.ticketId)
+    expect((await service.createTicket(input, 'ui')).ticketId).toBe(a.ticketId)
+    const duplicate = { ...input, requestId: 'concurrent-key' }
+    const [one, two] = await Promise.all([service.createTicket(duplicate, 'ui'), service.createTicket(duplicate, 'ui')])
+    expect(one.ticketId).toBe(two.ticketId)
+    expect(repo.tickets()).toHaveLength(3)
+    await expect(service.createTicket({ ...input, goal: 'different intent' }, 'ui')).rejects.toThrow(/请求内容不一致/)
+    await repo.putIdempotency('create:legacy-key', a.ticketId)
+    expect((await service.createTicket({ ...input, requestId: 'legacy-key' }, 'ui')).ticketId).toBe(a.ticketId)
+    const legacyOther = await service.createTicket({ ...input, projectId: 'other', requestId: 'legacy-key' }, 'ui')
+    expect(legacyOther.projectId).toBe('other')
+    expect(legacyOther.ticketId).not.toBe(a.ticketId)
+    expect(repo.tickets()).toHaveLength(4)
+  })
 
   it('uses the same Host preview and create plan, then blocks a stale first start', async () => {
     const repo = store()

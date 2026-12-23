@@ -1298,10 +1298,37 @@ export class SuperagentService {
     return this.persistTicket(input, createdBy)
   }
 
+  private ticketCreationTail: Promise<void> = Promise.resolve()
+
   private async persistTicket(input: CreateTicketInput, createdBy: string, confirmedWork?: WorkControlContext): Promise<TicketView> {
-    if (input.requestId) {
-      const existing = this.store.idempotency(`create:${input.requestId}`)
-      if (existing) return this.view(this.mustTicket(existing))
+    // Ticket IDs and create keys share one durable namespace. Serialize the local writer
+    // until the creation receipt is committed so simultaneous requests cannot reuse IDs.
+    const previous = this.ticketCreationTail
+    let release!: () => void
+    this.ticketCreationTail = new Promise<void>(resolve => { release = resolve })
+    await previous
+    try { return await this.persistTicketLocked(input, createdBy, confirmedWork) }
+    finally { release() }
+  }
+
+  private async persistTicketLocked(input: CreateTicketInput, createdBy: string, confirmedWork?: WorkControlContext): Promise<TicketView> {
+    const createKey = input.requestId ? 'create:project:v2:' + createHash('sha256').update(JSON.stringify([input.projectId, input.requestId])).digest('hex') : undefined
+    const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable)
+      : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, item]) => [key, stable(item)])) : value
+    const intentHash = createKey ? createHash('sha256').update(JSON.stringify(stable({ input, workId: confirmedWork?.workId }))).digest('hex') : undefined
+    if (createKey) {
+      const scoped = this.store.idempotency(createKey)
+      const legacyId = this.store.idempotency(`create:${input.requestId}`)
+      const receipt = scoped ? JSON.parse(scoped) as { ticketId: string; intentHash: string } : undefined
+      const existing = receipt ? this.store.ticket(receipt.ticketId) : legacyId ? this.store.ticket(legacyId) : undefined
+      if (receipt && (!existing || existing.projectId !== input.projectId || receipt.intentHash !== intentHash)) throw new Error('同一项目请求标识与已保存任务或请求内容不一致')
+      if (existing?.projectId === input.projectId) {
+        const project = await this.requireProject(input.projectId)
+        const caller = callerSessionId()
+        const workId = confirmedWork?.workId ?? (caller ? Runtime.workIdFromSession(caller) : undefined)
+        if (relative(project.projectRoot, existing.projectRoot) !== '' || (workId && !existing.links.some(link => link.kind === 'work' && link.id === workId))) throw new Error('已保存任务不属于当前项目或工作上下文')
+        return this.view(existing)
+      }
     }
     const {
       title, goal, project, dependsOn, workContext, source, sourceFingerprint, entry, kind, technicalAudit, workflowRisk,
@@ -1414,7 +1441,7 @@ export class SuperagentService {
       await this.store.appendEvent(ticketId, 'context.attached', '已带入本次 Work 的需求背景，不计入阶段完成')
     } else if (origin) await this.store.appendEvent(ticketId, 'context.imported', `继承 ${origin.kind} ${origin.id}：${origin.title}`)
     if (!context.canContinue) await this.store.appendEvent(ticketId, 'context.missing', `缺少上下文：${[...context.missing, ...context.stale].join('；')}`)
-    if (input.requestId) await this.store.putIdempotency(`create:${input.requestId}`, ticketId)
+    if (createKey) await this.store.putIdempotency(createKey, JSON.stringify({ ticketId, intentHash }))
     if (ticket.status === 'READY' && ticket.autonomy === 'auto') {
       await this.drainWorkerQueue().catch(() => undefined)
     }

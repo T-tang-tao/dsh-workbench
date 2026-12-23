@@ -328,7 +328,7 @@ messages, notifications, effects, events, idempotency
 
 - 版本保持 1：新增 `reviews`、`effects` 表与可选字段不升版本。`ctx.storageDomain` 的存储后端在打开单元时严格比较已存版本号，不识别 `compatibleVersions`，升版本会让既有项目直接 `version-mismatch` 打不开；因此 schema 演进限制为“只加可选字段、只加表”，需要改已有字段时必须先提供手工迁移方案再升版本。
 - 所有写操作带 `revision` CAS；冲突返回 `conflict/revision`。
-- 建单、`report`、`decide`、`approve` 带 `requestId`；`idempotency` 键包含 Ticket ID，重复请求直接返回上次结果，不产生第二条 Report/决策/授权。
+- 建单按 projectId 与 requestId 隔离幂等键，记录请求指纹并串行提交；同一项目同键不同请求拒绝，历史全局键只允许同项目重放。`report`、`decide`、`approve` 带 `requestId`，键包含 Ticket ID；重复请求不应产生第二条 Report/决策/授权。建单与汇报各写入点的崩溃恢复继续以持久回执核验。
 - `messages` 记录每次投递意图（`messageId` 为去重键）；`notifications` 记录待投递项与 `deliveredAt`，投递失败由 `effects` 重试。
 - `effects` 是持久副作用队列：`{kind, key, payload, status: pending|running|done|failed, attempts, dueAt, lastError}`。同一 `kind + key` 只保留一行；重复入队替换 payload 并立即到期，不改变队列顺序。失败按 2s/5s/15s/30s/60s 退避，6 次后置 `failed` 并计入健康项。
 - `mandates.basis` 记录授权依据：`{kind:'approval'|'manual'|'policy', reason?, approvalId?, at}`。恢复或续跑前按当前 Policy 版本复核，依据失效则撤销并留事件。
