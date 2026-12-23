@@ -214,3 +214,31 @@ it.skipIf(!browser)('never syncs Issues with an unsaved repository selection', a
     expect(JSON.parse(measured!)).toEqual({ initial: true, blocked: true, savedEnabled: true, calls: [['qa-project', 'qa/new']] })
   } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
 }, 25_000)
+
+
+it.skipIf(!browser)('keeps workspace header and context controls from colliding at 520/720/1100 actual content widths', async () => {
+  const scratch = join(root,'..','tmp','workbench-layout-230','scratch')
+  await mkdir(scratch,{recursive:true})
+  const home = await mkdtemp(join(scratch,'nav-'))
+  const css = await readFile(join(root,'packages/dev-workbench/src/client/styles.css'),'utf8')
+  const primary = ['概览','我的工作','版本','需求','文档','研发','测试','Git 管理'].map((text,index)=>`<button role="tab" aria-selected="${index===0}">${text}</button>`).join('')
+  const controls = `<div class="twb-page-project-context"><label class="twb-project-select"><span>当前项目</span><select aria-label="当前项目"><option>一个较长的项目名称用于测试</option></select></label><div class="twb-project-menu"><button>新建 / 接入项目</button></div></div><label class="twb-scenario-select">研发场景<select><option>全部场景</option></select></label><button>刷新</button>`
+  const fixture = (width:number) => `<div class="twb-viewport" style="width:${width}px"><main class="twb twb-page"><div class="twb-shell">
+    <header class="twb-header twb-workspace-page-header twb-inline-workspace-tabs"><h1 class="twb-overview-sr-title">项目总览</h1><nav class="twb-primary-nav"><div class="twb-nav-scroll"><div class="twb-nav-tabs">${primary}</div></div></nav><div class="twb-header-actions">${controls}</div></header>
+    <div class="twb-section-bar"><div class="twb-section-tabs"><button aria-selected="true">功能用例</button><button>自动化</button><button>执行记录</button></div><div class="twb-section-meta"><label class="twb-project-select"><span>当前项目</span><select><option>项目 A</option></select></label><label class="twb-environment-select"><span>当前环境</span><select><option>测试环境</option></select></label><button class="twb-nav-end">环境管理</button></div></div>
+    <section class="twb-card" style="height:100px">内容</section></div></main></div>`
+  const html=join(home,'nav.html')
+  await writeFile(html,`<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${[520,720,1100].map(fixture).join('')}<pre id="nav-results"></pre><script>
+    const rows=[...document.querySelectorAll('.twb-page')].map(p=>{const h=p.querySelector('.twb-header'),b=p.querySelector('.twb-section-bar');const box=e=>e.getBoundingClientRect();const controls=[...p.querySelectorAll('.twb-header-actions button,.twb-header-actions select,.twb-section-meta button,.twb-section-meta select')];const headerBox=box(h),barBox=box(b),pageBox=box(p);const headerOverflow=Math.max(0,...[...h.querySelectorAll('.twb-header-actions button,.twb-header-actions select,.twb-primary-nav')].map(e=>box(e).bottom-headerBox.bottom));const sectionOverflow=Math.max(0,...[...b.querySelectorAll('.twb-section-meta button,.twb-section-meta select')].map(e=>box(e).bottom-barBox.bottom));return {headerOverflow,sectionOverflow,overlap:Math.max(0,headerBox.bottom-barBox.top),controlsReachable:controls.every(e=>box(e).width>0&&box(e).left>=pageBox.left-1&&box(e).right<=pageBox.right+1),pageOverflow:p.scrollWidth-p.clientWidth,offenders:[...p.querySelectorAll('*')].filter(e=>{const r=box(e),s=getComputedStyle(e);return r.right>pageBox.right+1||(s.overflowX==='visible'&&e.scrollWidth>e.clientWidth+1)}).map(e=>({cls:e.className||e.tagName,right:box(e).right-pageBox.right,scroll:e.scrollWidth,client:e.clientWidth,overflow:getComputedStyle(e).overflowX})).slice(0,15)};});document.querySelector('#nav-results').textContent=JSON.stringify(rows);
+    </script></body></html>`,'utf8')
+  const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--no-first-run','--window-size=1400,1000','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(html).href],{encoding:'utf8',timeout:20_000,maxBuffer:4_000_000,windowsHide:true}).finally(()=>rm(home,{recursive:true,force:true,maxRetries:3}))
+  const raw=stdout.match(/<pre id="nav-results">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy()
+  const rows=JSON.parse(raw!)
+  for(const [index,row] of rows.entries()){
+    expect(row.headerOverflow,`header overflow at ${[520,720,1100][index]}`).toBeLessThanOrEqual(1)
+    expect(row.sectionOverflow).toBeLessThanOrEqual(1)
+    expect(row.overlap).toBeLessThanOrEqual(1)
+    expect(row.controlsReachable).toBe(true)
+    expect(row.pageOverflow, `page overflow at ${[520,720,1100][index]}: ${JSON.stringify(row.offenders)}`).toBeLessThanOrEqual(1)
+  }
+},25000)

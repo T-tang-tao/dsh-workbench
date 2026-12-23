@@ -14,9 +14,11 @@ const workCenter = readFileSync(new URL('../../src/client/WorkCenter.tsx', impor
 describe('fixed page frame contract', () => {
   it('defines the page frame tokens once', () => {
     for (const token of ['--twb-page-pad-x', '--twb-page-pad-y', '--twb-header-h', '--twb-nav-h', '--twb-section-h', '--twb-control-gap', '--twb-card-gap']) expect(css).toContain(`${token}:`)
-    expect(declarations('.twb-header', 'height')).toEqual(['var(--twb-header-h)'])
+    expect(declarations('.twb-header', 'height')).toEqual(['auto'])
+    expect(declarations('.twb-header', 'min-height')).toEqual(['var(--twb-header-h)'])
     expect(declarations('.twb-primary-nav', 'height')).toEqual(['var(--twb-nav-h)'])
-    expect(declarations('.twb-section-bar', 'height')).toEqual(['var(--twb-section-h)'])
+    expect(declarations('.twb-section-bar', 'height')).toEqual(['auto'])
+    expect(declarations('.twb-section-bar', 'min-height')).toEqual(['var(--twb-section-h)'])
   })
 
   it('keeps the frame heights fixed inside split layouts', () => {

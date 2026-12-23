@@ -744,6 +744,23 @@ describe('domain navigation', () => {
     }
   })
 
+  it('restores compact navigation using native pickers without losing the current page', async () => {
+    const { store } = await fixture()
+    store.setSection('work-center')
+    const original = globalThis.localStorage
+    vi.stubGlobal('localStorage',{ getItem:(key:string)=>key==='dsh.workbench.navigation.compact.v1'?'true':null,setItem:()=>undefined,removeItem:()=>undefined })
+    try {
+      const html = render(store,'workspace')
+      expect(html).toContain('aria-label="当前位置"')
+      expect(html).toContain('aria-current="page">任务</strong>')
+      expect(html).toContain('选择分区')
+      expect(html).toContain('选择分区页面')
+      expect(html).toContain('aria-expanded="false"')
+      expect(html).not.toContain('class="twb-section-tabs"')
+      expect(store.getSnapshot().sections.workspace).toBe('work-center')
+    } finally { vi.stubGlobal('localStorage',original) }
+  })
+
   it('renders no navigation row for the single-page settings domain', async () => {
     const { store } = await fixture()
     expect(render(store, 'settings')).not.toContain('twb-primary-nav')

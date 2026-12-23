@@ -1,11 +1,11 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ArrowLeft, Check, FolderInput, Plus, RefreshCw, Settings2, TriangleAlert, X } from 'lucide-react'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { AgentContext, AgentServices } from './agent.js'
 import type { WorkbenchStore } from './store.js'
 import { FirstRunSetup, firstRunSetupSeen, type WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { RuntimeSetup } from './modules/RuntimeSetup.js'
-import { domainDefinition, needsEnvironment, needsProject, navigationTabTarget, resolveSectionId, scenarioNavigationView, primarySectionTarget, sectionDefinition, type DomainId, type SectionId } from './navigation.js'
+import { domainDefinition, firstSection, needsEnvironment, needsProject, navigationTabTarget, resolveSectionId, scenarioNavigationView, primarySectionTarget, sectionDefinition, type DomainId, type SectionId } from './navigation.js'
 import { ProjectModal, Projects } from './Projects.js'
 import { AgentTask } from './modules/AgentTask.js'
 import { AgentRecords } from './modules/AgentRecords.js'
@@ -64,6 +64,9 @@ const assetPollingSections = new Set<SectionId>(['overview', 'assets', 'policy']
 export function Workbench({ store, domain, section, openEnvironment, navigate, form, agentServices, immersive }: { immersive?: boolean; store: WorkbenchStore; domain: DomainId; section?: SectionId; openEnvironment?: boolean; navigate: (target: SectionId | DomainId) => void; form: ConfigForm<WorkbenchConfig>; agentServices: AgentServices }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const activeDomain = domainDefinition(domain)
+  const navId = useId()
+  const [navigationCompact, setNavigationCompact] = useState(() => { try { return globalThis.localStorage?.getItem('dsh.workbench.navigation.compact.v1') === 'true' } catch { return false } })
+  useEffect(() => { try { globalThis.localStorage?.setItem('dsh.workbench.navigation.compact.v1', String(navigationCompact)) } catch { /* optional preference */ } }, [navigationCompact])
   const [pinned, setPinned] = useState<SectionId | undefined>(section ? resolveSectionId(section) : undefined)
   const activeSection = pinned ?? resolveSectionId(state.sections[activeDomain.id])
   const assetReadErrors = activeSection === 'projects' ? splitAssetErrors(state.assets?.errors ?? []).readErrors : []
@@ -180,9 +183,10 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     : domainTabs.map(item => ({ id: item.id, label: item.label }))
   const activePrimary = blockedScenario ? undefined : grouped ? activeGroup : activeTab
   const primaryTabStop = primaryTabs.find(item => item.id === activePrimary)?.id ?? primaryTabs[0]?.id
-  const showNavRow = primaryTabs.length > 1
   const sectionTabs = grouped && !blockedScenario ? groupSections : []
-  const showSectionTabs = sectionTabs.length > 1
+  const canCompact = primaryTabs.length > 1 || sectionTabs.length > 1
+  const showNavRow = primaryTabs.length > 1 || (navigationCompact && sectionTabs.length > 1)
+  const showSectionTabs = sectionTabs.length > 1 && !navigationCompact
   const selectPrimary = (id: string): void => {
     const target = primarySectionTarget(navigationView, activeSection, id)
     if (target) store.setSection(target)
@@ -197,10 +201,13 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     const target = navigationTabTarget(tabs, focusedId, event.key)
     if (!target) return
     event.preventDefault()
-    const list = event.currentTarget.closest('[role="tablist"]')
+    const label = event.currentTarget.closest('[role="tablist"]')?.getAttribute('aria-label')
     select(target.id)
     window.requestAnimationFrame(() => {
-      Array.from(list?.querySelectorAll<HTMLButtonElement>('button[role="tab"]') ?? [])
+      // Inline overview and regular headings mount different navigation elements.
+      // Locate the newly rendered list instead of trying to focus a detached tab.
+      const nextList = Array.from(pageScroll.current?.querySelectorAll('[role="tablist"]') ?? []).find(list => list.getAttribute('aria-label') === label)
+      Array.from(nextList?.querySelectorAll<HTMLButtonElement>('button[role="tab"]') ?? [])
         .find(button => button.dataset.twbTab === target.id)?.focus()
     })
   }
@@ -212,7 +219,20 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const contextVisible = (showProject && !projectInHeader) || showTestEnvironment
   // 二级页签条只在有内容时渲染：分区内多个页面、档案页页名，或项目/环境上下文。
   const showSectionBar = showSectionTabs || (archive && !workspacePageHeading) || contextVisible
-  const primaryNavigation = showNavRow ? <nav className="twb-primary-nav" aria-label="页面导航">
+  const group = groups?.find(item => item.id === activeGroup)
+  const groupStart = groupSections[0]?.id
+  const domainStart = firstSection(activeDomain.id)
+  const breadcrumb = <nav className="twb-breadcrumb" aria-label="当前位置">
+    <span>开发工作台</span><span aria-hidden> / </span>
+    {domainStart === activeSection ? <span>{activeDomain.label}</span> : <button type="button" className="twb-link" onClick={() => navigate(domainStart)}>{activeDomain.label}</button>}
+    {group && group.label !== definition.label && <><span aria-hidden> / </span>{groupStart && groupStart !== activeSection ? <button type="button" className="twb-link" onClick={() => store.setSection(groupStart)}>{group.label}</button> : <span>{group.label}</span>}</>}
+    <span aria-hidden> / </span><strong aria-current={blockedScenario ? undefined : 'page'}>{definition.label}</strong>
+    {canCompact && <button className="twb-nav-density" type="button" aria-expanded={!navigationCompact} aria-controls={navId} onClick={() => setNavigationCompact(value => !value)}>{navigationCompact ? '展开导航' : '收起导航'}</button>}
+  </nav>
+  const primaryNavigation = showNavRow && navigationCompact ? <nav id={navId} className="twb-primary-nav twb-nav-compact" aria-label="页面导航">
+    {primaryTabs.length > 1 && <label><span>{grouped ? '分区' : '页面'}</span><select aria-label={grouped ? '选择分区' : '选择页面'} value={activePrimary ?? ''} onChange={event => selectPrimary(event.target.value)}>{!activePrimary && <option value="" disabled>选择可用分区</option>}{primaryTabs.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
+    {sectionTabs.length > 1 && <label><span>页面</span><select aria-label="选择分区页面" value={activeSection} onChange={event => store.setSection(event.target.value as SectionId)}>{sectionTabs.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
+  </nav> : showNavRow ? <nav id={navId} className="twb-primary-nav" aria-label="页面导航">
       <div className="twb-nav-scroll">
         <div className="twb-nav-tabs" role="tablist" aria-label={grouped ? '工作空间分区' : `${activeDomain.label}页面`}>
           {primaryTabs.map(item => <button key={item.id} type="button" role="tab" data-twb-primary-tab={item.id} data-twb-tab={item.id} tabIndex={primaryTabStop === item.id ? 0 : -1} aria-selected={activePrimary === item.id} aria-current={activePrimary === item.id ? 'page' : undefined} onKeyDown={event => onNavigationTabKey(event, primaryTabs, item.id, selectPrimary)} onClick={() => selectPrimary(item.id)}>{item.label}</button>)}
@@ -224,6 +244,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     projectId: scenarioProjectId,
     enabled: composition.phase === 'idle' && !composition.error ? composition.view?.enabled ?? [] : [],
   }}><div className="twb-viewport"><main ref={pageScroll} className="twb twb-page"><div className="twb-shell">
+    {breadcrumb}
     {/* 页头两簇：左簇只有标题与说明提示（说明不再内联），右簇只放就地动作。 */}
     <header className={inlineWorkspaceTabs ? "twb-header twb-workspace-page-header twb-inline-workspace-tabs" : workspacePageHeading ? "twb-header twb-workspace-page-header" : "twb-header"}>
       {inlineWorkspaceTabs ? <><h1 className="twb-overview-sr-title">{definition.label}</h1>{primaryNavigation}</> : <div className="twb-header-lead">
