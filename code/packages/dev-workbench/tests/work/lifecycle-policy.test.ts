@@ -30,6 +30,12 @@ describe('Work archive and delete policy', () => {
     expect(workArchiveBlockers({ status: 'blocked', runs: [run('succeeded')] })).toEqual([])
   })
 
+  it('fails closed for unknown Work or Run status', () => {
+    expect(workArchiveBlockers({status: 'future_status' as never, runs: []})).not.toEqual([])
+    expect(workDeleteBlockers({...empty, status:'future_status' as never})).not.toEqual([])
+    expect(workArchiveBlockers({status:'draft',runs:[run('future_run' as never)]})).not.toEqual([])
+  })
+
   it('blocks deleting active statuses and any execution evidence', () => {
     for (const status of ['in_progress', 'waiting_human', 'blocked'] as const) {
       expect(workDeleteBlockers({ ...empty, status })[0]).toContain('先取消')

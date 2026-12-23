@@ -58,7 +58,7 @@ export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionEr
   return <div className="twb-ac-tab-overview">
     <Block title="状态">
       <div className="twb-ac-inline twb-ac-overview-status">
-        <StatusTag status={ticket.status} text={STATUS_LABEL[ticket.status]} />
+        <StatusTag status={pod.bucket === 'unknown' ? undefined : ticket.status} text={pod.statusLabel} />
         <span>阶段 {STAGE_LABEL[ticket.stage]}</span>
         <span className="twb-ac-muted">{pod.typeLabel}</span>
         {ticket.priority && <Badge tone={ticket.priority === 'P0' ? 'red' : ticket.priority === 'P1' ? 'amber' : 'gray'}>{ticket.priority}</Badge>}

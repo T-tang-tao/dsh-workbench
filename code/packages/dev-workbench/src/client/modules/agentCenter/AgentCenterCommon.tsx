@@ -58,7 +58,7 @@ export function HealthTag({ level }: { level: ProjectHealthLevel }): React.React
 }
 
 export function StatusTag({ status, text }: { status: string | undefined; text: string }): React.ReactElement {
-  return <Badge tone={toneOf(status)}>{text}</Badge>
+  return <Badge tone={text ? toneOf(status) : 'gray'}>{text || '状态待核实'}</Badge>
 }
 
 /** 项目根目录只展示末尾两段，完整路径放 title；空值不伪造。 */

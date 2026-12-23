@@ -4,6 +4,8 @@ import type { Work, WorkStatus } from './api.js'
 const ACTIVE_WORK_STATUSES: readonly WorkStatus[] = ['in_progress', 'waiting_human']
 const UNDELETABLE_WORK_STATUSES: readonly WorkStatus[] = ['in_progress', 'waiting_human', 'blocked']
 const ACTIVE_RUN_STATUSES: readonly string[] = ['queued', 'starting', 'running']
+const KNOWN_WORK_STATUSES: readonly string[] = ['draft','ready','in_progress','waiting_human','blocked','completed','canceled','failed']
+const KNOWN_RUN_STATUSES: readonly string[] = [...ACTIVE_RUN_STATUSES,'succeeded','failed','timed_out','canceled','interrupted','rejected']
 
 type ArchiveCandidate = Pick<Work, 'status' | 'runs'>
 type DeleteCandidate = Pick<Work, 'status' | 'plans' | 'steps' | 'planDecisions' | 'runs' | 'artifacts' | 'artifactDecisions' | 'artifactPromotions'>
@@ -15,6 +17,7 @@ function count(value: number): string {
 /** 归档会隐藏 Work 并冻结写入；进行中的工作和活动 Run 必须先结束。 */
 export function workArchiveBlockers(work: ArchiveCandidate): string[] {
   const blockers: string[] = []
+  if (!KNOWN_WORK_STATUSES.includes(work.status) || (work.runs ?? []).some(run => !KNOWN_RUN_STATUSES.includes(run.status))) blockers.push('Work 或执行记录状态未知，核实后才能归档。')
   if (ACTIVE_WORK_STATUSES.includes(work.status)) blockers.push('Work 正在推进，请先取消或完成后再归档。')
   const activeRuns = (work.runs ?? []).filter(run => ACTIVE_RUN_STATUSES.includes(run.status)).length
   if (activeRuns) blockers.push(`还有 ${count(activeRuns)}执行记录正在运行，请先停止或等待结束后再归档。`)
@@ -24,6 +27,7 @@ export function workArchiveBlockers(work: ArchiveCandidate): string[] {
 /** 永久删除只适用于没有任何执行证据、也不处于活动状态的 Work。 */
 export function workDeleteBlockers(work: DeleteCandidate): string[] {
   const blockers: string[] = []
+  if (!KNOWN_WORK_STATUSES.includes(work.status)) blockers.push('Work 状态未知，核实后才能删除。')
   if (UNDELETABLE_WORK_STATUSES.includes(work.status)) blockers.push('Work 正在进行、待处理或已阻塞，请先取消后再删除。')
   const plans = (work.plans ?? []).length
   const steps = (work.steps ?? []).length

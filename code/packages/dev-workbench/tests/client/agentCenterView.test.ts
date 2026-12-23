@@ -214,13 +214,23 @@ describe('activity buckets and groups', () => {
     expect(activityBucket(ticket({ ticketId: 'G', title: 'g', status: 'CANCELLED' }))).toBe('history')
   })
 
+  it('separates unknown, pre-dispatch, assigned and executing tickets', () => {
+    expect(activityBucket(ticket({ ticketId:'unknown', title:'u', status:'FUTURE_STATE' as never }))).toBe('unknown')
+    expect(activityBucket(ticket({ ticketId:'created', title:'c',status:'CREATED' }))).toBe('planning')
+    expect(activityBucket(ticket({ ticketId:'assigned', title:'a',status:'ASSIGNED' }))).toBe('queued')
+    expect(activityBucket(ticket({ ticketId:'no-worker',title:'n',status:'IN_PROGRESS' }))).toBe('unknown')
+    expect(activityBucket(ticket({ ticketId:'active',title:'x',status:'IN_PROGRESS',activeAssignmentId:'asg' }))).toBe('running')
+    const pod = buildPod(task({ ticket: ticket({ ticketId:'unknown',title:'u',status:'FUTURE_STATE' as never }) }))
+    expect(pod.statusLabel).toContain('状态待核实')
+  })
+
   it('keeps completed/cancelled out of the canvas, keeps failed in attention and folds READY', () => {
     const tasks = [
       task({ ticket: ticket({ ticketId: 'done', title: '完成', status: 'COMPLETED' }) }),
       task({ ticket: ticket({ ticketId: 'cancel', title: '取消', status: 'CANCELLED' }) }),
       task({ ticket: ticket({ ticketId: 'fail', title: '失败', status: 'FAILED' }) }),
       task({ ticket: ticket({ ticketId: 'ready', title: '待启动', status: 'READY' }) }),
-      task({ ticket: ticket({ ticketId: 'run', title: '进行中', status: 'IN_PROGRESS' }) }),
+      task({ ticket: ticket({ ticketId: 'run', title: '进行中', status: 'IN_PROGRESS', activeAssignmentId: 'asg-run' }) }),
     ]
     const groups = activityGroups(tasks)
     expect(groups.map(group => group.bucket)).toEqual(['attention', 'running', 'ready'])

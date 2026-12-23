@@ -9,6 +9,7 @@ export function runtimeNodeTone(node: {
 }, fresh: boolean): FlowTone {
   if (['PASSED', 'COMPLETED', 'SUCCEEDED', 'IMPORTED'].includes(node.status)) return 'done'
   if (['FAILED', 'BLOCKED', 'PAUSED'].includes(node.status)) return 'attention'
+  if (!['PENDING','READY','RUNNING','REVIEW','SKIPPED','CANCELLED','ASSIGNED','DISPATCHING','WAITING'].includes(node.status)) return 'unknown'
   const active = node.attempts?.some(attempt => attempt.status === 'RUNNING' && !!attempt.sessionId && !attempt.endedAt)
   if (active) return fresh ? 'running' : 'unknown'
   if (node.status === 'REVIEW') return 'attention'
@@ -18,9 +19,11 @@ export function runtimeNodeTone(node: {
 export function runtimeBucket(ticket: Pick<TicketView, 'status' | 'waitingOn' | 'queuedAt'>, running: boolean): RuntimeBucket {
   if (['COMPLETED', 'CANCELLED'].includes(ticket.status)) return 'ended'
   if (['FAILED', 'BLOCKED', 'PAUSED'].includes(ticket.status)) return 'attention'
+  if (!['CREATED','PLANNING','READY','ASSIGNED','IN_PROGRESS','REVIEW'].includes(ticket.status)) return 'unknown'
+  if (ticket.waitingOn === 'approval' || ticket.waitingOn === 'human') return 'attention'
   if (ticket.queuedAt || ticket.waitingOn === 'queue') return 'queued'
-  if (running) return 'running'
-  if (ticket.status === 'REVIEW' || ticket.waitingOn === 'approval' || ticket.waitingOn === 'human') return 'attention'
+  if (running) return ['ASSIGNED','IN_PROGRESS','REVIEW'].includes(ticket.status) ? 'running' : 'unknown'
+  if (ticket.status === 'REVIEW') return 'attention'
   if (ticket.status === 'ASSIGNED') return 'queued'
   if (ticket.status === 'IN_PROGRESS') return 'unknown'
   return 'ready'

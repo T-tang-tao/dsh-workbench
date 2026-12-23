@@ -83,7 +83,7 @@ export function ProjectFleetCanvas({ projectId, projectName, projectRoot, projec
   const scenarioIds = [...new Set(allTasks.flatMap(task => ticketScenarioIds(task.ticket)))].sort()
   const counts = activityCounts(tasks)
   const history = historyCounts(tasks)
-  const activityTotal = counts.attention + counts.running + counts.queued + counts.paused + counts.ready
+  const activityTotal = counts.attention + counts.running + counts.queued + counts.paused + counts.ready + counts.planning + counts.unknown
   const historyTotal = history.COMPLETED + history.CANCELLED + history.FAILED
   const groups = useMemo(() => activityGroups(tasks, filter), [tasks, filter])
   const stageGroups = useMemo(() => activityStageGroups(tasks, filter), [tasks, filter])
@@ -126,6 +126,7 @@ export function ProjectFleetCanvas({ projectId, projectName, projectRoot, projec
         <span>执行中 <strong>{counts.running}</strong></span>
         <span>排队 <strong>{counts.queued}</strong></span>
         <span>待人工 <strong>{counts.attention}</strong></span>
+        {counts.unknown > 0 && <span>待核实 <strong>{counts.unknown}</strong></span>}
         <span>阻塞 <strong>{board ? board.stats.blocked : '未知'}</strong></span>
         <span>完成 <strong>{history.COMPLETED}</strong></span>
         <span className="twb-ac-worker">Worker <strong>{worker ?? '未上报'}</strong>{worker ? <small>全局槽位</small> : null}</span>

@@ -159,7 +159,7 @@ const STATUS_PHRASE: Record<TicketStatus, (stage: string, attempt: number) => st
  * 不让用户从状态码和颜色里自己推。
  */
 export function statusPhrase(status: TicketStatus, stageLabel: string, attempt: number): string {
-  return STATUS_PHRASE[status](stageLabel, attempt)
+  return STATUS_PHRASE[status]?.(stageLabel, attempt) ?? '状态待核实，请刷新任务记录。'
 }
 
 /**
@@ -224,5 +224,6 @@ export function advanceHint(task: TaskWorkflow): string {
   if (status === 'PAUSED') return '任务已暂停。恢复后从当前阶段继续，不会重头再来。'
   if (status === 'FAILED') return '执行失败。可以重试当前阶段，或终止任务并保留执行记录。'
   if (status === 'COMPLETED') return '任务已验收完成。可以打开完整记录查看每次执行会话的成果与证据。'
-  return '任务已取消，执行记录仍保留可查。'
+  if (status === 'CANCELLED') return '任务已取消，执行记录仍保留可查。'
+  return '当前状态尚未确认，请刷新任务记录。'
 }

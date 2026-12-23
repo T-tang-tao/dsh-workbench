@@ -108,7 +108,7 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
       </div>
     }
     if (!showTab) return null
-    if (detail.ticket.ticketId !== task.ticket.ticketId) return <LoadingBlock text="正在切换需求…" />
+    if (detail.ticket.ticketId !== task.ticket.ticketId || detail.ticket.projectId !== task.ticket.projectId) return detailLoading ? <LoadingBlock text="正在切换需求…" /> : <Banner tone="error" title="任务详情与当前选择不一致" detail="已隐藏不属于当前任务的记录；请原位重试。" retry="重试" onRetry={onRefresh} />
     switch (tab) {
       case 'overview':
         return <TicketOverviewTab

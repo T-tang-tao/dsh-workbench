@@ -93,10 +93,10 @@ function searchableText(work: Work): string {
   return [work.title, work.goal, work.description, work.workId, work.owner || '', ...work.labels, ...work.projectLinks.map(link => link.projectId)].join(' ').toLocaleLowerCase()
 }
 function WorkStatusBadge({ status }: { status: WorkStatus }) {
-  return <Badge tone={statusTones[status]}>{statusLabels[status]}</Badge>
+  return <Badge tone={statusTones[status] ?? 'gray'}>{statusLabels[status] ?? '未知状态'}</Badge>
 }
 function WorkPriorityBadge({ priority }: { priority: WorkPriority }) {
-  return <Badge tone={priorityTones[priority]}>{priorityLabels[priority]}优先级</Badge>
+  return <Badge tone={priorityTones[priority] ?? 'gray'}>{priorityLabels[priority] ?? '未知'}优先级</Badge>
 }
 function ArchivedBadge() {
   return <Badge tone="gray">已归档</Badge>
@@ -131,7 +131,8 @@ export function workListGroups(works: readonly Work[]) {
     { label: '进行中', statuses: ['in_progress'], expanded: true },
     { label: '未开始', statuses: ['draft', 'ready'], expanded: showUnstarted },
     { label: '已结束', statuses: ['completed', 'canceled'], expanded: false },
-  ].map(group => ({ ...group, works: works.filter(work => group.statuses.includes(work.status)) }))
+    { label: '状态待核实', statuses: [], expanded: true },
+  ].map(group => ({ ...group, works: works.filter(work => group.label === '状态待核实' ? !statusOptions.includes(work.status) : group.statuses.includes(work.status)) }))
     .filter(group => group.works.length > 0)
 }
 
@@ -188,6 +189,8 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
   const detailRequest = useRef(0)
   const loadedRef = useRef(false)
   const selected = selectedId || ''
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
 
   // 搜索、状态与优先级全部交给服务端：列表超过一页时，旧记录也能被搜到。
   const loadWorks = useCallback(async (silent = false, append = false) => {
@@ -244,7 +247,9 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
     setDetailError('')
     setDetailLoading(true)
     void value(api.getWork(selected)).then(result => {
-      if (request === detailRequest.current) setDetail(result)
+      if (request !== detailRequest.current) return
+      if (result && result.workId !== selected) throw new Error('返回的工作任务与当前选择不一致')
+      setDetail(result)
     }).catch(error => {
       if (request === detailRequest.current) setDetailError(errorText(error))
     }).finally(() => {
@@ -430,7 +435,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
   </>
 
   if (selected) {
-    const detailWork = detail
+    const detailWork = detail?.workId === selected ? detail : undefined
     const deletable = detailWork ? workDeletable(detailWork) : false
     const deleteReason = detailWork ? workDeleteBlockers(detailWork)[0] : ''
     return <div className="twb-work-center">
@@ -451,25 +456,30 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
       {detailLoading && !detail && <section className="twb-card"><Loading label="正在读取工作任务详情…" /></section>}
       {detailError && <div className="twb-alert" role="alert"><strong>详情读取失败</strong><span>{detailError}</span><button onClick={() => setDetailReload(value => value + 1)}>重试</button></div>}
       {!detailLoading && !detailError && detail === null && <section className="twb-card"><Empty title="没有找到这个工作任务"><p>它可能已被移除，或当前账号无权查看。</p></Empty></section>}
-      {detail && <WorkDetail
+      {detailWork && <WorkDetail
+        key={detailWork.workId}
         api={api}
         services={services}
-        work={detail}
+        work={detailWork}
         projects={projects}
         onWorkUpdated={updated => {
-          setDetail(updated)
+          if (updated.workId !== detailWork.workId) return
+          if (selectedRef.current === updated.workId) setDetail(updated)
           replaceWork(updated)
         }}
         onTransition={async (to, reason) => {
           const updated = await value(api.transitionWork({
-            workId: detail.workId,
-            expectedRevision: detail.revision,
+            workId: detailWork.workId,
+            expectedRevision: detailWork.revision,
             to,
             reason,
           }))
-          setDetail(updated)
+          if (updated.workId !== detailWork.workId) throw new Error('返回工作任务与当前选择不一致')
           replaceWork(updated)
-          setNotice(`任务状态已更新为「${statusLabels[updated.status]}」。`)
+          if (selectedRef.current === updated.workId) {
+            setDetail(updated)
+            setNotice(`任务状态已更新为「${statusLabels[updated.status] ?? '未知状态'}」。`)
+          }
         }}
       />}
       {dialogs}
@@ -602,7 +612,7 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
     })
     return () => { current = false }
   }, [api, work.workId, ticketRefresh])
-  const actions = transitionTargets[work.status]
+  const actions = transitionTargets[work.status] ?? []
   const goal = goalText(work)
   const openControl = async (): Promise<void> => {
     if (!services?.superagentWorkControl || controlBusy) return
@@ -611,7 +621,8 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
     try {
       await services.superagentWorkControl.open(work.workId)
       const updated = await value(api.getWork(work.workId))
-      if (updated) onWorkUpdated(updated)
+      if (updated?.workId === work.workId) onWorkUpdated(updated)
+      else if (updated) throw new Error('主控返回的工作任务与当前任务不一致')
     } catch (error) {
       setControlError(errorText(error))
     } finally {

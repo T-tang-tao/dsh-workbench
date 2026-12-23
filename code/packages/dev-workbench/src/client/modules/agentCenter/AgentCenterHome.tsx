@@ -50,7 +50,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
     setNodeFocus(undefined)
     setReadOnly(false)
     void store.openProject(target.projectId).then(() => {
-      if (target.ticketId) void store.selectTicket(target.ticketId)
+      if (target.ticketId && store.snapshot().projectId === target.projectId) void store.selectTicket(target.ticketId)
     })
   }, [workbench, store])
 
@@ -198,7 +198,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
   const selectRunProject = useCallback((target: string) => {
     if (!target) return
     if (snapshot.projectId === target) { void store.loadRunCenter(); return }
-    void store.openProject(target).then(() => store.loadRunCenter())
+    void store.openProject(target).then(() => { if (store.snapshot().projectId === target) void store.loadRunCenter() })
   }, [snapshot.projectId, store])
 
   // 画布内的项目切换器：保持活动态、清空当前选中 Ticket 与节点焦点，再读新项目。

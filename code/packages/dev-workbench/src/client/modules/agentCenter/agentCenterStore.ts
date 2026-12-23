@@ -70,6 +70,7 @@ export class AgentCenterStore {
   private projectEpoch = 0
   private detailEpoch = 0
   private runEpoch = 0
+  private actionEpoch = 0
   private noticeTimer?: ReturnType<typeof setTimeout>
   /** 总览投影缓存：轮询只改 loading/stale 等标志时，不重复计算整页项目卡与健康合计。 */
   private summariesMemo?: { rows: ProjectFleetSummary[]; views: ProjectSummaryView[] }
@@ -200,16 +201,23 @@ export class AgentCenterStore {
     if (!this.service) return
     if (!force && this.projectInFlight?.projectId === projectId) return this.projectInFlight.promise
     const switching = this.snapshotValue.projectId !== projectId
+    if (clearDetail || switching) this.detailEpoch += 1
+    if (switching) {
+      this.runEpoch += 1; this.actionEpoch += 1
+      if (this.noticeTimer) clearTimeout(this.noticeTimer)
+      this.noticeTimer = undefined
+    }
     const token = ++this.projectEpoch
     this.update({
       projectId,
       projectLoading: true,
       projectError: undefined,
-      ...(clearDetail ? { detail: undefined, detailTicketId: undefined, detailError: undefined, detailLoading: false } : {}),
+      ...(clearDetail || switching ? { detail: undefined, detailTicketId: undefined, detailError: undefined, detailLoading: false } : {}),
       ...(switching
         ? {
             board: undefined, workflow: undefined, projectStale: false, projectUpdatedAt: undefined,
             runCenter: undefined, runCenterProjectId: undefined, runCenterError: undefined, runCenterLoading: false,
+            actionBusy: undefined, actionError: undefined, notice: undefined,
           }
         : {}),
     })
@@ -219,8 +227,10 @@ export class AgentCenterStore {
       const boardResult = await Promise.allSettled([this.service!.board(projectId)])
       if (token !== this.projectEpoch || this.snapshotValue.projectId !== projectId) return
       const previousBoard = switching ? undefined : this.snapshotValue.board
-      const board = boardResult[0].status === 'fulfilled' ? boardResult[0].value : this.snapshotValue.board
-      const failed = boardResult[0].status === 'rejected' ? boardResult[0].reason : undefined
+      const returned = boardResult[0].status === 'fulfilled' ? boardResult[0].value : undefined
+      const wrongScope = returned && returned.project.id !== projectId
+      const board = returned && !wrongScope ? returned : previousBoard
+      const failed = boardResult[0].status === 'rejected' ? boardResult[0].reason : wrongScope ? new Error('返回的项目看板与当前项目不一致') : undefined
       this.update({
         ...(board ? { board } : {}),
         projectLoading: false,
@@ -239,18 +249,21 @@ export class AgentCenterStore {
     this.projectEpoch += 1
     this.detailEpoch += 1
     this.runEpoch += 1
+    this.actionEpoch += 1
     this.update({
       projectId: undefined, board: undefined, workflow: undefined, projectLoading: false, projectError: undefined,
       projectStale: false, projectUpdatedAt: undefined, detail: undefined, detailTicketId: undefined, detailError: undefined,
       detailLoading: false, runCenter: undefined, runCenterProjectId: undefined, runCenterError: undefined, runCenterLoading: false,
+      actionBusy: undefined, actionError: undefined, notice: undefined,
     })
   }
 
   async selectTicket(ticketId: string): Promise<void> {
     if (!this.service || !ticketId) return
+    const projectId = this.snapshotValue.projectId
     const token = ++this.detailEpoch
     const previous = this.snapshotValue.detail
-    const switching = previous?.ticket.ticketId !== ticketId
+    const switching = previous?.ticket.ticketId !== ticketId || (projectId && previous?.ticket.projectId !== projectId)
     this.update({
       detailLoading: true,
       detailError: undefined,
@@ -259,11 +272,12 @@ export class AgentCenterStore {
     })
     try {
       const detail = await this.service.ticket(ticketId)
-      if (token !== this.detailEpoch) return
+      if (token !== this.detailEpoch || this.snapshotValue.projectId !== projectId) return
+      if (detail.ticket.ticketId !== ticketId || (projectId && detail.ticket.projectId !== projectId)) throw new Error('返回的任务详情与当前任务或项目不一致')
       this.update({ detail, detailLoading: false, detailError: undefined })
     } catch (error) {
-      if (token !== this.detailEpoch) return
-      const keep = previous?.ticket.ticketId === ticketId ? { detail: previous } : { detail: undefined }
+      if (token !== this.detailEpoch || this.snapshotValue.projectId !== projectId) return
+      const keep = !switching && previous ? { detail: previous } : { detail: undefined }
       this.update({ ...keep, detailLoading: false, detailError: messageOf(error) })
     }
   }
@@ -286,10 +300,11 @@ export class AgentCenterStore {
     })
     try {
       const runCenter = await this.service.runCenter(projectId)
-      if (token !== this.runEpoch) return
+      if (token !== this.runEpoch || this.snapshotValue.projectId !== projectId) return
+      if (runCenter.project.id !== projectId) throw new Error('返回的运行中心与当前项目不一致')
       this.update({ runCenter, runCenterLoading: false, runCenterError: undefined })
     } catch (error) {
-      if (token !== this.runEpoch) return
+      if (token !== this.runEpoch || this.snapshotValue.projectId !== projectId) return
       const keep = this.snapshotValue.runCenterProjectId === projectId && this.snapshotValue.runCenter
         ? { runCenter: this.snapshotValue.runCenter }
         : { runCenter: undefined }
@@ -297,23 +312,27 @@ export class AgentCenterStore {
     }
   }
 
-  private async reloadAfterAction(ticketId?: string): Promise<void> {
+  private async reloadAfterAction(ticketId: string | undefined, current: () => boolean): Promise<void> {
     await this.refreshProject(true).catch(() => undefined)
-    if (ticketId && this.snapshotValue.detailTicketId === ticketId) {
+    if (current() && ticketId && this.snapshotValue.detailTicketId === ticketId) {
       await this.selectTicket(ticketId).catch(() => undefined)
     }
   }
 
   private async runAction(key: string, action: () => Promise<void>, success: string, ticketId?: string): Promise<void> {
+    const projectId = this.snapshotValue.projectId
+    const token = ++this.actionEpoch
+    const current = () => token === this.actionEpoch && this.snapshotValue.projectId === projectId
     this.update({ actionBusy: key, actionError: undefined })
     try {
       await action()
+      if (!current()) return
       this.notify(success)
-      await this.reloadAfterAction(ticketId)
+      await this.reloadAfterAction(ticketId, current)
     } catch (error) {
-      this.update({ actionError: messageOf(error) })
+      if (current()) this.update({ actionError: messageOf(error) })
     } finally {
-      this.update({ actionBusy: undefined })
+      if (current()) this.update({ actionBusy: undefined })
     }
   }
 
@@ -364,6 +383,7 @@ export class AgentCenterStore {
     this.projectEpoch += 1
     this.detailEpoch += 1
     this.runEpoch += 1
+    this.actionEpoch += 1
     if (this.noticeTimer) clearTimeout(this.noticeTimer)
     this.noticeTimer = undefined
     this.listeners.clear()

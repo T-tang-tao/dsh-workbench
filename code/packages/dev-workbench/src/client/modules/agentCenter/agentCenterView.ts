@@ -20,7 +20,7 @@ import {
  */
 
 export type AgentCenterView = 'overview' | 'scenarios' | 'canvas' | 'run-center'
-export type ActivityBucket = 'attention' | 'running' | 'queued' | 'paused' | 'ready' | 'history'
+export type ActivityBucket = 'attention' | 'running' | 'queued' | 'paused' | 'ready' | 'planning' | 'unknown' | 'history'
 export type HistoryStatus = Extract<TicketStatus, 'COMPLETED' | 'CANCELLED' | 'FAILED'>
 
 export interface ProjectFleetSummary {
@@ -174,7 +174,7 @@ function currentWorkOfBoard(board: BoardView): ProjectCurrentWork | undefined {
   return {
     ticketId: ticket.ticketId,
     title: ticket.title,
-    statusLabel: STATUS_LABEL[ticket.status],
+    statusLabel: STATUS_LABEL[ticket.status] ?? '状态待核实',
     stageLabel: STAGE_LABEL[ticket.stage],
     updatedAt: ticket.updatedAt,
     ...(item.activeAgent ? { agentName: item.activeAgent.name, sessionId: item.activeAgent.sessionId } : {}),
@@ -302,7 +302,7 @@ export function mergeWorkspaceHealth(views: readonly ProjectSummaryView[]): Work
 
 /* ---------- 活动画布 ---------- */
 
-export const ACTIVITY_GROUP_ORDER: readonly ActivityBucket[] = ['attention', 'running', 'queued', 'paused', 'ready']
+export const ACTIVITY_GROUP_ORDER: readonly ActivityBucket[] = ['attention', 'unknown', 'running', 'queued', 'paused', 'planning', 'ready']
 
 export const ACTIVITY_GROUP_LABEL: Record<ActivityBucket, string> = {
   attention: '待处理与异常',
@@ -310,6 +310,8 @@ export const ACTIVITY_GROUP_LABEL: Record<ActivityBucket, string> = {
   queued: '排队中',
   paused: '已暂停',
   ready: '待启动',
+  planning: '未派工 / 规划中',
+  unknown: '状态待核实',
   history: '历史记录',
 }
 
@@ -320,8 +322,10 @@ export function activityBucket(ticket: TicketView): ActivityBucket {
   if (ticket.status === 'READY') return 'ready'
   if (ticket.status === 'PAUSED') return 'paused'
   if (ticket.status === 'REVIEW' || ticket.status === 'BLOCKED' || ticket.status === 'FAILED') return 'attention'
-  // ASSIGNED / IN_PROGRESS / CREATED / PLANNING：主控或 Worker 正在推进，组名是「进行中」而不是「正在执行 Worker」。
-  return 'running'
+  if (ticket.status === 'ASSIGNED') return 'queued'
+  if (ticket.status === 'CREATED' || ticket.status === 'PLANNING') return 'planning'
+  if (ticket.status === 'IN_PROGRESS') return ticket.activeAssignmentId ? 'running' : 'unknown'
+  return 'unknown'
 }
 
 export interface PodParticipant {
@@ -562,13 +566,14 @@ function podNodeOf(item: FleetNode, task: TaskWorkflow): PodNodeView {
 
 export function buildPod(task: TaskWorkflow, boardTicket?: BoardTicketView): TicketPodView {
   const executor = executorOf(task, boardTicket)
+  const bucket = activityBucket(task.ticket)
   return {
     ticket: task.ticket,
     task,
-    bucket: activityBucket(task.ticket),
+    bucket,
     typeLabel: taskTypeLabel(task),
-    statusLabel: STATUS_LABEL[task.ticket.status],
-    statusPhrase: statusPhrase(task.ticket.status, STAGE_LABEL[task.ticket.stage], task.ticket.attempt),
+    statusLabel: bucket === 'unknown' ? '状态待核实' : STATUS_LABEL[task.ticket.status],
+    statusPhrase: bucket === 'unknown' ? '暂未确认当前执行状态，刷新后核对任务与执行记录。' : statusPhrase(task.ticket.status, STAGE_LABEL[task.ticket.stage], task.ticket.attempt),
     ...(task.ticket.waitingOn ? { waitingLabel: WAITING_ON_LABEL[task.ticket.waitingOn] } : {}),
     ...(boardTicket?.queuePosition !== undefined ? { queuePosition: boardTicket.queuePosition } : task.queuePosition !== undefined ? { queuePosition: task.queuePosition } : {}),
     pendingApprovals: task.pendingApprovals,
@@ -649,7 +654,7 @@ export function activityGroups(tasks: readonly TaskWorkflow[], filter: ActivityF
 }
 
 export function activityCounts(tasks: readonly TaskWorkflow[]): Record<ActivityBucket, number> {
-  const counts: Record<ActivityBucket, number> = { attention: 0, running: 0, queued: 0, paused: 0, ready: 0, history: 0 }
+  const counts: Record<ActivityBucket, number> = { attention: 0, running: 0, queued: 0, paused: 0, ready: 0, planning: 0, unknown: 0, history: 0 }
   for (const task of tasks) counts[activityBucket(task.ticket)] += 1
   return counts
 }

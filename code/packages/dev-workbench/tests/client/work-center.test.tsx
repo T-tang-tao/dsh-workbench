@@ -48,6 +48,12 @@ describe('work list group defaults', () => {
       .toEqual([['未开始', true], ['已结束', false]])
   })
 
+  it('retains unknown future statuses explicitly instead of hiding records or displaying a blank badge', () => {
+    const unknown = work({ status: 'future_status' as never })
+    expect(workListGroups([unknown]).map(group => group.label)).toEqual(['状态待核实'])
+    expect(render(unknown)).toContain('未知状态')
+  })
+
   it('keeps waiting and in-progress work ahead of a folded backlog', () => {
     expect(workListGroups([work(), work({ status: 'in_progress' }), work({ status: 'waiting_human' })]).map(({ label, expanded }) => [label, expanded]))
       .toEqual([['待处理', true], ['进行中', true], ['未开始', false]])

@@ -35,7 +35,7 @@ export function RuntimeOverviewCanvas({ rows, stale, updatedAt, loadBoard, onTic
       const current = task && activeNode(task)
       return { summary, task, current, bucket: runtimeTaskBucket(summary, task, fresh) }
     })
-    const isOpen = opened[id] ?? entries.some(item => item.bucket === 'running' || item.bucket === 'attention')
+    const isOpen = opened[id] ?? entries.some(item => item.bucket === 'running' || item.bucket === 'attention' || item.bucket === 'unknown')
     return { row, fresh, entries, signature, detail, isOpen }
   })
   const q = query.trim().toLocaleLowerCase()
@@ -100,7 +100,7 @@ export function RuntimeOverviewCanvas({ rows, stale, updatedAt, loadBoard, onTic
       const items = visible.filter(item => item.bucket === bucket)
       if (!items.length) continue
       const groupKey = key(id, 'group', bucket)
-      const expanded = openedGroups[groupKey] ?? (bucket === 'running' || bucket === 'attention' || !!q)
+      const expanded = openedGroups[groupKey] ?? (bucket === 'running' || bucket === 'attention' || bucket === 'unknown' || !!q)
       add({ id: groupKey, title: label, status: items.length + ' 项', tone: bucketTone(bucket), expanded }, projectKey,
         () => setOpenedGroups(previous => ({ ...previous, [groupKey]: !expanded })))
       if (!expanded) continue

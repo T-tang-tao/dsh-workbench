@@ -42,9 +42,9 @@ function board(projectId: string, patch: { stats?: BoardStats; workers?: number;
   }
 }
 
-function detail(ticketId: string): TicketDetailView {
+function detail(ticketId: string, projectId = 'p1'): TicketDetailView {
   return {
-    ticket: { ticketId, title: ticketId } as TicketDetailView['ticket'],
+    ticket: { ticketId, projectId, title: ticketId } as TicketDetailView['ticket'],
     assignments: [], sessions: [], reports: [], reviews: [], mandates: [], approvals: [], deliverables: [],
     events: [], messages: [], notifications: [],
   }
@@ -181,6 +181,44 @@ describe('Agent Center store details and actions', () => {
     await selectA
     expect(store.snapshot().detailTicketId).toBe('B')
     expect(store.snapshot().detail?.ticket.ticketId).toBe('B')
+  })
+
+  it('discards late project A detail and run replies on switching to B', async () => {
+    const slowDetail = deferred<TicketDetailView>()
+    const slowRun = deferred<RunCenterView>()
+    const store = createAgentCenterStore(service({ ticket: async () => slowDetail.promise, runCenter: async () => slowRun.promise }))
+    await store.openProject('p1')
+    const loading = store.selectTicket('A'); const runs = store.loadRunCenter()
+    await store.openProject('p2')
+    slowDetail.resolve(detail('A','p1')); slowRun.resolve(runCenter('p1'))
+    await Promise.all([loading,runs])
+    expect(store.snapshot()).toMatchObject({ projectId: 'p2', detailLoading: false, runCenterLoading: false })
+    expect(store.snapshot().detail).toBeUndefined(); expect(store.snapshot().runCenter).toBeUndefined()
+  })
+
+  it('rejects wrong ticket/project response and allows retry in place', async () => {
+    let current = detail('WRONG','p2')
+    const store = createAgentCenterStore(service({ ticket: async () => current }))
+    await store.openProject('p1'); await store.selectTicket('A')
+    expect(store.snapshot().detail).toBeUndefined(); expect(store.snapshot().detailLoading).toBe(false)
+    expect(store.snapshot().detailTicketId).toBe('A'); expect(store.snapshot().detailError).toBeTruthy()
+    current = detail('A','p1'); await store.selectTicket('A')
+    expect(store.snapshot().detail?.ticket).toMatchObject({ ticketId:'A', projectId:'p1' }); expect(store.snapshot().detailError).toBeUndefined()
+  })
+
+  it('does not accept a board or run response for the wrong project', async () => {
+    const store = createAgentCenterStore(service({ board: async () => board('p2'), runCenter: async () => runCenter('p2') }))
+    await store.openProject('p1'); await store.loadRunCenter()
+    expect(store.snapshot().board).toBeUndefined(); expect(store.snapshot().projectError).toBeTruthy()
+    expect(store.snapshot().runCenter).toBeUndefined(); expect(store.snapshot().runCenterError).toBeTruthy()
+  })
+
+  it('does not surface a late action failure from the previous project', async () => {
+    const slow = deferred<void>()
+    const store = createAgentCenterStore(service({ action: async () => slow.promise }))
+    await store.openProject('p1'); const action = store.action('A','start'); await store.openProject('p2')
+    slow.reject(new Error('project A only')); await action
+    expect(store.snapshot().actionError).toBeUndefined(); expect(store.snapshot().actionBusy).toBeUndefined()
   })
 
   it('shows action failures instead of pretending the ticket changed', async () => {

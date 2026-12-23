@@ -15,6 +15,14 @@ describe('runtime canvas projection', () => {
     expect(runtimeNodeTone({ status: 'REVIEW', attempts: [{ status: 'RUNNING', sessionId: 'review' }] }, true)).toBe('running')
     expect(runtimeNodeTone({ status: 'REVIEW', attempts: [] }, true)).toBe('attention')
   })
+  it('never labels an unknown or contradictory state as ready or running', () => {
+    expect(runtimeBucket({ status: 'FUTURE_STATUS' as never }, false)).toBe('unknown')
+    expect(runtimeBucket({ status: 'FUTURE_STATUS' as never }, true)).toBe('unknown')
+    expect(runtimeBucket({ status: 'READY' }, true)).toBe('unknown')
+    expect(runtimeBucket({ status: 'IN_PROGRESS', waitingOn:'approval' }, true)).toBe('attention')
+    expect(runtimeNodeTone({ status: 'FUTURE_STATUS', attempts: [{ status:'RUNNING',sessionId:'s' }] }, true)).toBe('unknown')
+  })
+
   it('puts each task in one operational group', () => {
     expect(runtimeBucket({ status: 'IN_PROGRESS' }, false)).toBe('unknown')
     expect(runtimeBucket({ status: 'ASSIGNED' }, false)).toBe('queued')

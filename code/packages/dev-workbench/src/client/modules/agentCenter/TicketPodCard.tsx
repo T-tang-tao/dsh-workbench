@@ -51,7 +51,7 @@ export function TicketPodCard({ pod, selected, onSelect, onOpenNode, onOpenSessi
         <span className="twb-ac-muted"><code>{ticket.ticketId}</code>{pod.typeLabel ? ` · ${pod.typeLabel}` : ''}</span>
         <span className="twb-ac-muted">{scenes.length ? scenes.map(id => scenarioRegistry.get(id)?.label ?? id).join('、') : '场景未记录'}</span>
       </div>
-      <StatusTag status={ticket.status} text={pod.statusLabel} />
+      <StatusTag status={pod.bucket === 'unknown' ? undefined : ticket.status} text={pod.statusLabel} />
     </header>
 
     {/* ② 状态句与等待 */}
