@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { commitTask, diffTask, ensureTaskBranch, fetchRepo, logRepo, mergeTask, pullTask, pushTask, rebaseTask, repoStatus, reviewTask, taskBranch } from '../../src/superagent/host/git.ts'
+import { acceptVersionTaskHandoff, commitTask, diffTask, ensureTaskBranch, fetchRepo, logRepo, mergeTask, pullTask, pushTask, rebaseTask, repoStatus, reviewTask, taskBranch } from '../../src/superagent/host/git.ts'
 
 // Git startup on Windows is slow; keep a generous budget for the temp repositories.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 30_000 })
@@ -51,6 +51,49 @@ describe('git workflow', () => {
     // Re-entering the same ticket is idempotent.
     const again = await ensureTaskBranch(root, 'SA-1')
     expect(again.branch).toBe('sa/sa-1')
+  })
+
+  it('uses the remote task branch as upstream, never the version integration base', async () => {
+    remote=await mkdtemp(join(tmpdir(),'sa-git-tracking-'))
+    git(remote,['init','--bare','-b','main'])
+    git(root,['remote','add','origin',remote]);git(root,['push','-u','origin','main'])
+    await ensureTaskBranch(root,'SA-TRACK',{base:'main'})
+    expect(()=>git(root,['rev-parse','--abbrev-ref','@{upstream}'])).toThrow()
+    await writeFile(join(root,'task.txt'),'task')
+    await commitTask(root,'SA-TRACK',{message:'task commit'})
+    await pushTask(root,'SA-TRACK')
+    expect(git(root,['rev-parse','--abbrev-ref','@{upstream}'])).toBe('origin/sa/sa-track')
+    expect(git(remote,['rev-parse','refs/heads/sa/sa-track'])).toBe(git(root,['rev-parse','HEAD']))
+    expect(git(remote,['rev-parse','refs/heads/main'])).not.toBe(git(root,['rev-parse','HEAD']))
+    git(root,['switch','main'])
+    await ensureTaskBranch(root,'SA-TRACK',{base:'main'})
+    expect(git(root,['rev-parse','--abbrev-ref','@{upstream}'])).toBe('origin/sa/sa-track')
+  })
+
+  it('requires explicit stopped-writer confirmation and exact fresh remote commit for a handoff without switching the checkout', async () => {
+    remote=await mkdtemp(join(tmpdir(),'sa-git-handoff-'))
+    git(remote,['init','--bare','-b','main'])
+    git(root,['remote','add','origin',remote]);git(root,['push','-u','origin','main'])
+    const initialBaseCommit=git(root,['rev-parse','HEAD'])
+    await ensureTaskBranch(root,'SA-HANDOFF',{base:'main'})
+    await writeFile(join(root,'task.txt'),'handoff')
+    await commitTask(root,'SA-HANDOFF',{message:'checkpoint'})
+    const checkpoint=git(root,['rev-parse','HEAD'])
+    await pushTask(root,'SA-HANDOFF')
+    git(root,['switch','main']);git(root,['branch','-D','sa/sa-handoff'])
+    await expect(ensureTaskBranch(root,'SA-HANDOFF',{base:'main'})).rejects.toThrow(/explicit handoff/)
+    const input={checkpoint,initialBaseCommit,previousWriter:'old-device',receivingHost:'new-device',previousWriterStopped:true}
+    await expect(acceptVersionTaskHandoff(root,'SA-HANDOFF',{...input,previousWriterStopped:false})).rejects.toThrow(/stopped|确认|停止/i)
+    await expect(acceptVersionTaskHandoff(root,'SA-HANDOFF',{...input,checkpoint:'f'.repeat(40)})).rejects.toThrow(/checkpoint|commit|检查点/i)
+    expect(git(root,['branch','--list','sa/sa-handoff'])).toBe('')
+    const accepted=await acceptVersionTaskHandoff(root,'SA-HANDOFF',input)
+    expect(accepted).toMatchObject({branch:'sa/sa-handoff',checkpoint,previousWriter:'old-device',receivingHost:'new-device'})
+    expect(git(root,['branch','--show-current'])).toBe('main')
+    expect(git(root,['rev-parse','HEAD'])).toBe(initialBaseCommit)
+    expect(git(root,['rev-parse','refs/heads/sa/sa-handoff'])).toBe(checkpoint)
+    expect(git(root,['for-each-ref','--format=%(upstream:short)','refs/heads/sa/sa-handoff'])).toBe('origin/sa/sa-handoff')
+    expect(git(root,['status','--porcelain'])).toBe('')
+    await expect(acceptVersionTaskHandoff(root,'SA-HANDOFF',input)).resolves.toMatchObject({checkpoint})
   })
 
   it('refuses to switch branches with a dirty working tree', async () => {

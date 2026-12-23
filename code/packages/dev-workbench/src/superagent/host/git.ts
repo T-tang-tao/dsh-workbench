@@ -205,6 +205,61 @@ export async function versionSeedCommit(cwd: string, ticketId: string, integrati
   return base
 }
 
+export interface VersionTaskHandoffInput {
+  checkpoint: string
+  initialBaseCommit: string
+  previousWriter: string
+  receivingHost: string
+  previousWriterStopped: boolean
+}
+
+/** Internal Host primitive: accepts an explicitly confirmed handoff, never a worker
+ * request. It changes only the local task ref/tracking config, not any checkout,
+ * integration branch or remote branch. The caller must enforce human authority,
+ * the bound version/repository and persist the receipt before dispatch.
+ */
+export async function acceptVersionTaskHandoff(cwd: string, ticketId: string, input: VersionTaskHandoffInput) {
+  const previousWriter = input.previousWriter.trim(), receivingHost = input.receivingHost.trim()
+  if (input.previousWriterStopped !== true || !previousWriter || !receivingHost || previousWriter === receivingHost ||
+    previousWriter.length > 256 || receivingHost.length > 256) {
+    throw new Error('Explicit stopped-writer and receiving-host confirmation required')
+  }
+  const hash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
+  if (!hash.test(input.checkpoint) || !hash.test(input.initialBaseCommit) || input.checkpoint.length !== input.initialBaseCommit.length) {
+    throw new Error('Invalid full checkpoint commit')
+  }
+  const root = await repositoryRoot(cwd)
+  const branch = validateRef(taskBranch(ticketId),'task branch')
+  const ref = 'refs/heads/' + branch, tracking = 'refs/remotes/origin/' + branch
+  if ((await run(root,['check-ref-format',ref])).code !== 0) throw new Error('Invalid task branch')
+  const local = await optional(root,['rev-parse','--verify',ref+'^{commit}'])
+  if (local && local !== input.checkpoint) throw new Error('Existing local task checkpoint differs; refusing overwrite')
+  const remoteCheckpoint = async (): Promise<string> => {
+    const result = await run(root,['ls-remote','--exit-code','--heads','origin',ref])
+    const matches = result.stdout.trim().split(/\r?\n/).filter(Boolean).map(line=>line.split('\t'))
+    if (result.code !== 0 || matches.length !== 1 || matches[0][1] !== ref || !hash.test(matches[0][0])) {
+      throw new Error('Remote task checkpoint cannot be verified')
+    }
+    return matches[0][0]
+  }
+  if (await remoteCheckpoint() !== input.checkpoint) throw new Error('Remote task checkpoint changed; handoff denied')
+  const fetched = await run(root,['fetch','--no-tags','--no-write-fetch-head','origin',ref+':'+tracking])
+  if (fetched.code !== 0) throw new Error('Remote task checkpoint fetch failed; local task ref unchanged')
+  if (await optional(root,['rev-parse','--verify',tracking+'^{commit}']) !== input.checkpoint ||
+    await remoteCheckpoint() !== input.checkpoint) throw new Error('Remote task checkpoint changed during handoff')
+  if ((await run(root,['merge-base','--is-ancestor',input.initialBaseCommit,input.checkpoint])).code !== 0) {
+    throw new Error('Remote checkpoint is not descended from the bound version commit')
+  }
+  if (!local) {
+    // Compare-and-set creation: do not overwrite a branch created concurrently.
+    await must(root,['update-ref',ref,input.checkpoint,'0'.repeat(input.checkpoint.length)])
+  } else if (await optional(root,['rev-parse','--verify',ref+'^{commit}']) !== input.checkpoint) {
+    throw new Error('Local task checkpoint changed during handoff')
+  }
+  await must(root,['branch','--set-upstream-to','origin/'+branch,branch])
+  return { branch, checkpoint:input.checkpoint, initialBaseCommit:input.initialBaseCommit, previousWriter, receivingHost, confirmedAt:new Date().toISOString() }
+}
+
 async function detectBase(root: string, branch: string): Promise<string> {
   const originHead = await optional(root, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])
   if (originHead) return originHead.replace(/^origin\//, '')
@@ -279,21 +334,29 @@ export async function ensureTaskBranch(cwd: string, ticketId: string, input: Git
   const repo = await repositoryRoot(cwd)
   const status = await repoStatus(repo, input.base)
   const branch = taskBranch(ticketId)
-  if (status.branch === branch) return status
-  if (status.branch.startsWith('sa/') && status.branch !== branch) {
-    throw new Error(`当前在另一条任务分支 ${status.branch}，请先切回基线分支再开始本任务单`)
-  }
-  if (status.dirty) throw new Error('工作区有未提交改动，不能切换分支；请先提交或清理当前改动')
-  if (await refExists(repo, `refs/heads/${branch}`)) {
-    await must(repo, ['switch', branch])
-  } else {
-    const base = validateRef(input.base ?? status.base, '基线分支')
-    if (!await refExists(repo, base) && !await refExists(repo, `refs/remotes/origin/${base}`)) {
-      throw new Error(`基线分支 ${base} 不存在`)
+  const remoteTask = await refExists(repo, 'refs/remotes/origin/' + branch)
+  if (status.branch !== branch) {
+    if (status.branch.startsWith('sa/')) {
+      throw new Error(`当前在另一条任务分支 ${status.branch}，请先切回基线分支再开始本任务单`)
     }
-    await must(repo, ['switch', '-c', branch, base])
+    if (status.dirty) throw new Error('工作区有未提交改动，不能切换分支；请先提交或清理当前改动')
+    if (await refExists(repo, `refs/heads/${branch}`)) {
+      await must(repo, ['switch', branch])
+    } else {
+      if (remoteTask) throw new Error('Remote task branch exists without a verified local checkpoint; explicit handoff required')
+      const base = validateRef(input.base ?? status.base, '基线分支')
+      if (!await refExists(repo, base) && !await refExists(repo, `refs/remotes/origin/${base}`)) {
+        throw new Error(`基线分支 ${base} 不存在`)
+      }
+      await must(repo, ['switch', '-c', branch, base])
+    }
   }
-  await must(repo, ['branch', '--set-upstream-to', `origin/${status.base}`, branch]).catch(() => undefined)
+  // Integration base is a review target, not the task branch's upstream.
+  if (remoteTask) await must(repo, ['branch', '--set-upstream-to', 'origin/' + branch, branch])
+  else {
+    const upstream = await optional(repo, ['for-each-ref','--format=%(upstream:short)','refs/heads/' + branch])
+    if (upstream && upstream !== 'origin/' + branch) await must(repo, ['branch','--unset-upstream',branch])
+  }
   return repoStatus(repo, input.base ?? status.base)
 }
 
@@ -564,7 +627,7 @@ export async function pushTask(cwd: string, ticketId: string, input: GitInput = 
   const branch = taskBranch(ticketId)
   if (status.branch !== branch) throw new Error(`请先切到任务分支 ${branch} 再推送，当前是 ${status.branch}`)
   const remote = validateRef(input.remote ?? 'origin', '远端名称')
-  const result = await run(repo, ['push', '-u', remote, branch])
+  const result = await run(repo, ['push', '-u', remote, `refs/heads/${branch}:refs/heads/${branch}`])
   if (result.code !== 0) throw new Error(`git push 失败：${(result.stderr || result.stdout).trim().slice(0, 1200)}`)
   return { branch, remote, output: (result.stderr || result.stdout).trim() }
 }
