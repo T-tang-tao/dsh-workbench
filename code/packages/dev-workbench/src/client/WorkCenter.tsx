@@ -13,34 +13,15 @@ import { WorkPlanSection } from './WorkPlanSection.js'
 import { WorkRunSection } from './WorkRunSection.js'
 import { WorkArtifactSection } from './WorkArtifactSection.js'
 import { WorkUiDesignSection } from './WorkUiDesignSection.js'
-import { Badge, Card, Empty, Hint, Loading, formatTime, statusName, type Tone } from './ui.js'
+import { WORK_STATUS_LABELS, Status, Badge, Card, Empty, Hint, Loading, formatTime, statusName, type Tone } from './ui.js'
 import { ticketStageLabel, ticketStatusLabel, ticketWaitingLabel } from '../shared/task-labels.js'
 
-const statusLabels: Record<WorkStatus, string> = {
-  draft: '草稿',
-  ready: '待开始',
-  in_progress: '进行中',
-  waiting_human: '待我处理',
-  blocked: '已阻塞',
-  completed: '已完成',
-  canceled: '已取消',
-  failed: '执行失败',
-}
+const statusLabels = WORK_STATUS_LABELS
 const priorityLabels: Record<WorkPriority, string> = {
   low: '低',
   normal: '普通',
   high: '高',
   urgent: '紧急',
-}
-const statusTones: Record<WorkStatus, Tone> = {
-  draft: 'gray',
-  ready: 'blue',
-  in_progress: 'blue',
-  waiting_human: 'amber',
-  blocked: 'red',
-  completed: 'green',
-  canceled: 'gray',
-  failed: 'red',
 }
 const priorityTones: Record<WorkPriority, Tone> = {
   low: 'gray',
@@ -94,7 +75,7 @@ function searchableText(work: Work): string {
   return [work.title, work.goal, work.description, work.workId, work.owner || '', ...work.labels, ...work.projectLinks.map(link => link.projectId)].join(' ').toLocaleLowerCase()
 }
 export function WorkStatusBadge({ status }: { status: WorkStatus }) {
-  return <Badge tone={statusTones[status] ?? 'gray'}>{statusLabels[status] ?? '未知状态'}</Badge>
+  return <Status value={status} namespace="work" />
 }
 function WorkPriorityBadge({ priority }: { priority: WorkPriority }) {
   return <Badge tone={priorityTones[priority] ?? 'gray'}>{priorityLabels[priority] ?? '未知'}优先级</Badge>
@@ -722,7 +703,7 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
     <WorkArtifactSection api={api} work={work} readOnly={readOnly} onWorkUpdated={onWorkUpdated} />
     <WorkUiDesignSection api={api} work={work} readOnly={readOnly} onWorkUpdated={onWorkUpdated} />
     {!readOnly && <section className="twb-work-lifecycle">
-      <div className="twb-work-lifecycle-heading"><div><h3>状态操作</h3><p>状态变更需要填写原因；完成和取消后不能回退。</p></div><Badge tone={statusTones[work.status]}>{statusLabels[work.status]}</Badge></div>
+      <div className="twb-work-lifecycle-heading"><div><h3>状态操作</h3><p>状态变更需要填写原因；完成和取消后不能回退。</p></div><WorkStatusBadge status={work.status} /></div>
       {actions.length
         ? <div className="twb-work-transition-actions">{actions.map(next => <button key={next} className={next === 'canceled' || next === 'failed' ? 'twb-danger' : next === 'ready' || next === 'in_progress' ? 'twb-primary' : ''} onClick={() => { setTarget(next); setReason(''); setTransitionError('') }}>{transitionActionLabels[next] || `转为${transitionLabels[next]}`}</button>)}</div>
         : <p className="twb-work-no-actions">{work.status === 'completed' ? '此工作任务已完成，状态不可再次修改。' : work.status === 'canceled' ? '此工作任务已取消，状态不可再次修改。' : '当前状态没有可执行的状态动作。'}</p>}

@@ -42,6 +42,9 @@ export function label(map: Record<string, string>, key: string | undefined, fall
 
 /** labels.statusClass → ui.tsx 的 Tone；全页同一条映射。 */
 export function toneOf(status: string | undefined): Tone {
+  if (status === 'SUCCEEDED' || status === 'succeeded') return 'blue'
+  if (['CANCELLED','cancelled','canceled'].includes(status ?? '')) return 'gray'
+  if (['BLOCKED','blocked'].includes(status ?? '')) return 'red'
   const tone = statusClass(status ?? '')
   if (tone === 'ok') return 'green'
   if (tone === 'bad') return 'red'

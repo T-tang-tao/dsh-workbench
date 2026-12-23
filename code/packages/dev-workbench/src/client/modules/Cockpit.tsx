@@ -232,7 +232,7 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
                 <ul className="twb-action-list">{waiting.map(todo => <li key={`${todo.projectId}:${todo.id}`}>
                   <div className="twb-action-main">
                     <div className="twb-action-title"><button className="twb-link" onClick={() => openTodo(todo)}>{todo.title || '未命名事项'}</button><Badge tone="gray">{todo.sourceLabel || todo.source}</Badge>{todo.priority ? <Priority value={todo.priority} /> : null}</div>
-                    <div className="twb-action-meta"><span>{projectName(todo.projectId)}</span>{todo.module && <span>{todo.module}</span>}<span><Badge tone={statusTone(todo.status)}>{todoStatus(todo.status)}</Badge></span>{todo.at && <span className="twb-source">{todo.atLabel ? `${todo.atLabel} ` : ''}{todo.at}</span>}</div>
+                    <div className="twb-action-meta"><span>{projectName(todo.projectId)}</span>{todo.module && <span>{todo.module}</span>}<span>{String(todo.source) === TICKET_TODO_SOURCE ? <Status value={todo.status} namespace="ticket" /> : <Badge tone={statusTone(todo.status)}>{todoStatus(todo.status)}</Badge>}</span>{todo.at && <span className="twb-source">{todo.atLabel ? `${todo.atLabel} ` : ''}{todo.at}</span>}</div>
                   </div>
                   {String(todo.source) === TICKET_TODO_SOURCE
                     ? <TicketTodoButton todo={todo} accessible={accessible(todo.projectId)} onOpen={() => openTodo(todo)} />
@@ -254,7 +254,7 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
               : <div className="twb-table-scroll"><table><thead><tr><th>任务</th><th>项目</th><th>状态</th><th>操作</th></tr></thead><tbody>{running.map((task: TaskView) => <tr key={task.taskId}>
                 <td><strong>{task.suite || 'Agent 任务'}</strong><small className="twb-muted">{task.env}</small></td>
                 <td>{projectName(task.projectId)}</td>
-                <td><Status value={task.status} /></td>
+                <td><Status value={task.status} namespace="execution" /></td>
                 <td><button aria-label={`查看执行记录：${task.suite || task.taskId}`} onClick={() => navigate('records')}>查看</button></td>
               </tr>)}</tbody></table></div>}
         </section>

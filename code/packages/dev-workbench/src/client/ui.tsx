@@ -27,7 +27,25 @@ export function statusTone(value: string): Tone {
   if (['queued', 'draft', 'pending', 'pending-agent', 'pending-review', 'warn', 'warning', 'stopping', 'cancelling', 'interrupted', 'orphaned', 'incomplete', 'delayed'].includes(status)) return 'amber'
   return 'gray'
 }
-export function Status({ value, tone }: { value: string; tone?: Tone }) { return <Badge tone={tone || statusTone(value)}>{names[value.trim().toLowerCase()] || value || '未知'}</Badge> }
+export type StatusNamespace = 'work' | 'execution' | 'acceptance' | 'ticket'
+export interface StatusPresentation { label: string; tone: Tone }
+const s = (label: string, tone: Tone): StatusPresentation => ({ label,tone })
+const WORK_STATES = { draft:s('草稿','gray'), ready:s('待开始','blue'), in_progress:s('进行中','blue'), waiting_human:s('待我处理','amber'), blocked:s('已阻塞','red'), completed:s('已完成','green'), canceled:s('已取消','gray'), failed:s('执行失败','red') }
+export const WORK_STATUS_LABELS = Object.fromEntries(Object.entries(WORK_STATES).map(([key,entry])=>[key,entry.label])) as Record<keyof typeof WORK_STATES,string>
+const executionStates = { queued:s('排队中','amber'), starting:s('启动中','blue'), running:s('运行中','blue'), succeeded:s('执行成功','blue'), completed:s('执行完成','blue'), passed:s('测试通过','green'), failed:s('执行失败','red'), error:s('执行错误','red'), blocked:s('已阻塞','red'), cancelled:s('已取消','gray'), canceled:s('已取消','gray'), stopping:s('正在停止','amber'), cancelling:s('正在取消','amber'), 'cleanup-failed':s('清理失败 · 可重试停止','red'), interrupted:s('已中断','amber'), orphaned:s('已中断','amber'), timed_out:s('执行超时','red'), skipped:s('跳过','gray'), rejected:s('已拒绝','red') }
+const acceptanceStates = { pass:s('已验收','green'), passed:s('已验收','green'), pending:s('待验收','amber'), review:s('待评审','amber'), needs_review:s('待重新评审','amber'), incomplete:s('证据未齐','amber'), failed:s('验收未通过','red'), fail:s('验收未通过','red'), skipped:s('未验收（跳过）','gray') }
+const ticketStates = { created:s('未派工','gray'), planning:s('规划中','amber'), ready:s('待启动','gray'), assigned:s('已分派，等待执行','amber'), in_progress:s('进行中','blue'), review:s('待评审或验收','amber'), blocked:s('已阻塞','red'), paused:s('已暂停','gray'), failed:s('执行失败','red'), completed:s('已完成','green'), cancelled:s('已取消','gray'), canceled:s('已取消','gray') }
+const stateTables: Record<StatusNamespace,Record<string,StatusPresentation>> = { work:WORK_STATES, execution:executionStates, acceptance:acceptanceStates, ticket:ticketStates }
+/** Explicit provenance: execution success is not a formal acceptance decision. */
+export function presentStatus(value: string, namespace: StatusNamespace): StatusPresentation {
+  const table = stateTables[namespace]
+  const key = (value || '').trim().toLowerCase()
+  return Object.hasOwn(table,key) ? table[key] : s('未知状态','gray')
+}
+export function Status({ value, tone, namespace }: { value: string; tone?: Tone; namespace?: StatusNamespace }) {
+  const presentation = namespace ? presentStatus(value,namespace) : {label:names[value.trim().toLowerCase()] || value || '未知',tone:statusTone(value)}
+  return <Badge tone={tone || presentation.tone}>{presentation.label}</Badge>
+}
 /** 宿主回报的状态与消息常常是裸英文枚举（如 `completed`），表格里要按同一张表翻成中文。 */
 export function statusName(value: string): string { return names[(value || '').trim().toLowerCase()] || '' }
 /** 宿主时间字段是 ISO 字符串，直接渲染会露出毫秒与时区；统一按本地时间显示到分钟。 */
