@@ -36,6 +36,11 @@ describe('project task cards', () => {
     expect(cards.map(card => card.ticketId)).toEqual(['new', 'old', 'done'])
   })
 
+  it('keeps authoritative ticket status in the cockpit workflow projection', async () => {
+    const service = createProjectService({ workflow: async () => ({ ok: true, value: { tasks: [{ ticket: { ...ticket('paused', 'PAUSED'), waitingOn: 'human' }, pendingApprovals: 0 }] } }) } as never, {} as never, {} as never)
+    expect(await service.workflow('p')).toMatchObject([{ ticketId: 'paused', status: 'PAUSED', waitingOn: 'human' }])
+  })
+
   it('loads cards through the read-only API and surfaces failures', async () => {
     const service = createProjectService(
       { tickets: async () => ({ ok: true, value: [ticket('t1', 'READY'), ticket('t2', 'COMPLETED')] }) } as never,

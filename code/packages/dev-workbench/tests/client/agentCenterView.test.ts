@@ -255,6 +255,11 @@ describe('activity buckets and groups', () => {
     expect(filterActivityTasks([withAgent, needsContext], { ...EMPTY_ACTIVITY_FILTER, onlyMine: true }).map(item => item.ticket.ticketId)).toEqual(['B'])
   })
 
+  it('keeps paused and explicitly waiting-to-start tickets in the human filter without queued/history tickets', () => {
+    const items = [task({ticket:ticket({ticketId:'p',title:'paused',status:'PAUSED',waitingOn:'human'})}),task({ticket:ticket({ticketId:'r',title:'ready',status:'READY',waitingOn:'start'})}),task({ticket:ticket({ticketId:'q',title:'queued',status:'READY',waitingOn:'queue',queuedAt:'2026-01-01'})}),task({ticket:ticket({ticketId:'h',title:'done',status:'COMPLETED',waitingOn:'human'})})]
+    expect(filterActivityTasks(items, { ...EMPTY_ACTIVITY_FILTER, onlyMine: true }).map(item => item.ticket.ticketId)).toEqual(['p','r'])
+  })
+
   it('offers a stage grouping layout over the same activity set', () => {
     const tasks = [
       task({ ticket: ticket({ ticketId: 'dev', title: '开发中', status: 'IN_PROGRESS', stage: 'development' }) }),

@@ -617,7 +617,9 @@ function matchesQuery(task: TaskWorkflow, keyword: string): boolean {
 }
 
 function needsHuman(task: TaskWorkflow): boolean {
-  if (activityBucket(task.ticket) === 'attention') return true
+  const bucket = activityBucket(task.ticket)
+  if (bucket === 'attention' || bucket === 'paused') return true
+  if (['start', 'approval', 'review', 'human'].includes(task.ticket.waitingOn ?? '')) return true
   if (task.pendingApprovals > 0) return true
   return task.context.status === 'missing' || task.context.status === 'stale'
 }

@@ -1,11 +1,13 @@
 /** REQ-006 驾驶舱待决投影，只读；不新增后端接口。 */
 import type { CockpitTodo } from '../../shared/api.js'
+import type { TicketView } from '../../superagent/shared/api.ts'
 import { isPendingTicket, waitingInfo } from '../../superagent/client/collab.ts'
 
 export interface PendingTicketInput {
   ticketId: string
   projectId: string
   title: string
+  status?: TicketView['status']
   waitingOn?: string
   pendingApprovals: number
   updatedAt: string
@@ -26,7 +28,7 @@ export function pendingTodos(inputs: readonly PendingTicketInput[], now: number,
     ))
     .map(item => {
       const wait = waitingInfo({ updatedAt: item.updatedAt } as never, now)
-      const label = WAITING_LABEL[item.waitingOn ?? ''] ?? '等你处理'
+      const label = item.status === 'PAUSED' ? '等你恢复' : item.pendingApprovals > 0 ? '等你审批' : WAITING_LABEL[item.waitingOn ?? ''] ?? '等你处理'
       const waitText = wait.minutes === null ? '按最近更新时间：—'
         : wait.overdue ? `按最近更新时间：已等待 ${wait.hours} 小时 · 超时` : `按最近更新时间：${wait.minutes} 分钟`
       return {
@@ -37,7 +39,7 @@ export function pendingTodos(inputs: readonly PendingTicketInput[], now: number,
         projectId: item.projectId,
         projectName: projectName(item.projectId),
         module: `${label}${item.pendingApprovals > 0 ? ` · ${item.pendingApprovals} 项待审批` : ''}`,
-        status: label,
+        status: item.status ?? '',
         priority: '',
         at: item.updatedAt,
         atLabel: waitText,

@@ -118,10 +118,17 @@ describe('REQ-005 交付卡投影', () => {
 describe('REQ-006 待决纳入判定', () => {
   const base = { ticketId: 't1', projectId: 'p1', title: '任务', pendingApprovals: 0, updatedAt: '2026-01-01T00:00:00Z' }
   it('AC-001 review 纳入且来源标签为任务', () => {
-    const rows = pendingTodos([{ ...base, waitingOn: 'review' }], Date.parse('2026-01-01T00:00:00Z'), () => 'P1')
+    const rows = pendingTodos([{ ...base, status: 'REVIEW', waitingOn: 'review' }], Date.parse('2026-01-01T00:00:00Z'), () => 'P1')
     expect(rows).toHaveLength(1)
     expect(rows[0].sourceLabel).toBe('任务')
-    expect(rows[0].status).toBe('等你验收')
+    expect(rows[0].status).toBe('REVIEW')
+    expect(rows[0].module).toBe('等你验收')
+  })
+  it('projects lifecycle status separately from wait reason', () => {
+    const row = pendingTodos([{ ...base, status: 'PAUSED', waitingOn: 'human' }], 0, () => 'P1')[0]
+    expect(row.status).toBe('PAUSED')
+    expect(row.module).toBe('等你恢复')
+    expect(pendingTodos([{ ...base, waitingOn: 'human' }], 0, () => 'P1')[0].status).toBe('')
   })
   it('AC-002 worker 不纳入', () => {
     expect(pendingTodos([{ ...base, waitingOn: 'worker' }], 0, () => 'P1')).toEqual([])

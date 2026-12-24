@@ -1728,15 +1728,18 @@ export class SuperagentService {
     const context = contextOf(ticket)
     if (!context.canContinue) {
       const reason = [...context.missing, ...context.stale].join('；')
-      await this.store.updateTicket(ticketId, current => ({
-        ...current,
-        status: 'BLOCKED',
-        blockedReason: `缺少上下文：${reason}`,
-        contextStatus: context.status,
-        contextMissing: context.missing,
-        revision: current.revision + 1,
-        updatedAt: new Date().toISOString(),
-      }))
+      await this.store.updateTicket(ticketId, current => {
+        if (current.status !== 'READY' || current.revision !== ticket.revision) throw new Error('任务启动期间状态已变化，请刷新')
+        return {
+          ...current,
+          status: 'BLOCKED',
+          blockedReason: `缺少上下文：${reason}`,
+          contextStatus: context.status,
+          contextMissing: context.missing,
+          revision: current.revision + 1,
+          updatedAt: new Date().toISOString(),
+        }
+      })
       await this.store.appendEvent(ticketId, 'context.missing', `缺少上下文：${reason}`)
       throw new Error(`缺少上下文，不能启动：${reason}。请先补充上下文`)
     }
@@ -1749,6 +1752,7 @@ export class SuperagentService {
     try {
       await this.slots.reserve(ticketId, 'start', () => {
         const latest = this.mustTicket(ticketId)
+        if (latest.status !== 'READY') throw new Error('任务不再待启动，请刷新后处理')
         if (ticket.scenarioComposition && latest.revision !== ticket.revision) {
           throw new Error('场景计划已变化，请刷新后重新启动')
         }
@@ -2154,6 +2158,23 @@ export class SuperagentService {
 
   async pauseTicket(ticketId: string, reason?: string): Promise<TicketView> {
     const ticket = this.mustTicket(ticketId)
+    if (ticket.status === 'READY') {
+      // Idle READY can be paused without touching past execution receipts or acquiring a Worker slot.
+      return this.slots.exclusive(async () => {
+        this.assertReportSettled(ticketId)
+        const updated = await this.store.updateTicket(ticketId, current => {
+          if (current.status !== 'READY' || current.revision !== ticket.revision || current.queuedAt || current.queuedRetry || current.reviewDispatchRequestedAt
+            || this.store.assignments(ticketId).some(row => row.status !== 'ENDED' || row.stop?.state === 'stop-pending' || row.stop?.state === 'quarantined')
+            || this.store.sessions(ticketId).some(row => row.status === 'STARTING' || row.status === 'RUNNING')
+            || this.store.isolations(ticketId).some(row => row.status !== 'released')) {
+            throw new Error('任务不再处于安全待启动状态，请刷新后处理')
+          }
+          return { ...current, status: 'PAUSED', revision: current.revision + 1, updatedAt: new Date().toISOString() }
+        })
+        await this.store.appendEvent(ticketId, 'ticket.paused', reason ? `待启动任务被暂停：${reason}` : '待启动任务被暂停（未派发）')
+        return this.view(updated)
+      })
+    }
     if (!ACTIVE_STATUSES.includes(ticket.status)) throw new Error(`Ticket 当前状态 ${ticket.status}，不能暂停`)
     const assignment = ticket.activeAssignmentId ? this.store.assignment(ticket.activeAssignmentId) : undefined
     if (assignment) {
@@ -2575,6 +2596,7 @@ export class SuperagentService {
     const now = new Date().toISOString()
     await this.store.updateTicket(ticketId, current => {
       if (expectedRevision !== undefined && current.revision !== expectedRevision) throw new Error('场景计划已变化，请刷新后重新启动')
+      if (current.status !== 'READY' && !(entrypoint === 'review' && current.status === 'REVIEW')) throw new Error('任务不再允许排队，请刷新后处理')
       return {
         ...current,
         queuedAt: current.queuedAt ?? now,

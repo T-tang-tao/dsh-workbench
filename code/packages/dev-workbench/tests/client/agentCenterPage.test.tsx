@@ -178,6 +178,12 @@ describe('Agent Center canvas', () => {
     expect(html).toContain('最近交付')
   })
 
+  it('counts the paused ticket in the human headline', () => {
+    const paused = task({ ticket: ticket({ ticketId: 'paused', title: 'paused', status: 'PAUSED', waitingOn:'human' }) })
+    const html = renderToStaticMarkup(React.createElement(ProjectFleetCanvas, {projectId:'p1',projectName:'p1',projectRoot:'H:/p1',projects:[project()],workflow:workflow([paused]),board:board([boardTicket(paused.ticket)]),loading:false,stale:false,mode:'activity',busy:undefined,...okHandlers}))
+    expect(html).toContain('待人工 <strong>1</strong>')
+  })
+
   it('does not label a Ticket without a real Assignment as executing', () => {
     const noAssignment = task({ ticket: ticket({ ticketId: 'idle', title: '无执行者', status: 'IN_PROGRESS' }) })
     const pod = buildPod(noAssignment)
@@ -216,6 +222,12 @@ describe('Agent Center detail drawer', () => {
     expect(html).toContain('备注（选择「不完整」或「不通过」时必填）')
     expect(html).toContain('AC-1')
     expect(html).not.toContain('项目主控会话')
+  })
+
+  it('offers idle READY pause but not on queued tickets', () => {
+    const render = (queuedAt?: string) => { const ready = task({ticket:ticket({ticketId:'ready-pause',title:'ready-pause',status:'READY',queuedAt})}); return renderToStaticMarkup(React.createElement(TicketDetailDrawer,{detail:detailOf(ready),task:ready,pod:buildPod(ready),tab:'overview',onTab:vi.fn(),onClose:vi.fn(),isHistory:false,onOpenSession:vi.fn(),onAction:vi.fn(),onRetry:vi.fn(),onStartReview:vi.fn(),onDecide:vi.fn(),onApprove:vi.fn(),onRefresh:vi.fn(),onReadOnlyHistory:vi.fn()})) }
+    expect(render()).toContain('暂停待启动')
+    expect(render('2026-01-01')).not.toContain('暂停待启动')
   })
 
   it('hides write controls for history records', () => {

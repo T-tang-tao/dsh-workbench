@@ -4,7 +4,7 @@ import { ArrowLeft, Bot, FolderKanban, Plus, RefreshCw } from 'lucide-react'
 import { time } from '../../../superagent/client/labels.js'
 import type { BoardView, ProjectOption, ProjectWorkflow } from '../../../superagent/shared/api.js'
 import {
-  EMPTY_ACTIVITY_FILTER, EMPTY_HISTORY_FILTER, activityBucket, activityCounts, activityGroups, activityStageGroups,
+  EMPTY_ACTIVITY_FILTER, EMPTY_HISTORY_FILTER, activityBucket, activityCounts, activityGroups, activityStageGroups, filterActivityTasks,
   buildDependencies, historyCounts, historyRows, orchestratorSessionOf, scenarioTaskScope, tasksOf, ticketScenarioIds, updatedAtOf,
   type ActivityFilter, type HistoryFilter, type HistoryRow,
 } from './agentCenterView.js'
@@ -127,7 +127,7 @@ export function ProjectFleetCanvas({ projectId, workspaceRoot, projectName, proj
         <span>活动 <strong>{activityTotal}</strong></span>
         <span>执行中 <strong>{counts.running}</strong></span>
         <span>排队 <strong>{counts.queued}</strong></span>
-        <span>待人工 <strong>{counts.attention}</strong></span>
+        <span>待人工 <strong>{filterActivityTasks(tasks, { ...EMPTY_ACTIVITY_FILTER, onlyMine: true }).length}</strong></span>
         {counts.unknown > 0 && <span>待核实 <strong>{counts.unknown}</strong></span>}
         <span>阻塞 <strong>{board ? board.stats.blocked : '未知'}</strong></span>
         <span>完成 <strong>{history.COMPLETED}</strong></span>

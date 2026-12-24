@@ -164,6 +164,34 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
 
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
+  it('pauses an idle READY ticket after resume without rewriting historical attempts or dispatching', async () => {
+    const id = 'SA-IDLE-RESUME'
+    await store.putTicket(ticketOf(id, { status: 'PAUSED', activeAssignmentId: 'asg-old', attempt: 3 }))
+    const assignment = { ...assignmentOf(id, 'asg-old', 'session-old'), status: 'ENDED' as const, endReason: 'INTERRUPTED' as const, endedAt: NOW }
+    const session = { ...sessionOf(id, 'asg-old', 'session-old'), status: 'INTERRUPTED' as const, endedAt: NOW }
+    await store.putAssignment(assignment); await store.putSession(session)
+    await service.resumeTicket(id)
+    expect(store.ticket(id)?.status).toBe('READY')
+    const before = store.ticket(id)!
+    expect(await service.pauseTicket(id)).toMatchObject({ status: 'PAUSED', attempt: 3, revision: before.revision + 1 })
+    expect(store.assignment('asg-old')).toEqual(assignment)
+    expect(store.session('session-old')).toEqual(session)
+    expect(store.ticket(id)?.queuedAt).toBeUndefined()
+    expect(prompts).toEqual([]); expect(cancelled).toEqual([])
+    expect(store.events(id).map(e => e.type)).toContain('ticket.paused')
+  })
+
+  it('rejects idle READY pause when queued or an assignment is not ended', async () => {
+    await store.putTicket(ticketOf('SA-QUEUED-PAUSE', { queuedAt: NOW }))
+    await expect(service.pauseTicket('SA-QUEUED-PAUSE')).rejects.toThrow()
+    expect(store.ticket('SA-QUEUED-PAUSE')?.queuedAt).toBe(NOW)
+    await store.putTicket(ticketOf('SA-ACTIVE-PAUSE'))
+    await store.putAssignment(assignmentOf('SA-ACTIVE-PAUSE','asg-active','session-active'))
+    await expect(service.pauseTicket('SA-ACTIVE-PAUSE')).rejects.toThrow()
+    expect(store.assignment('asg-active')?.status).toBe('RUNNING')
+    expect(prompts).toEqual([]); expect(cancelled).toEqual([])
+  })
+
   it('READY 未排队时等启动，排队后等槽位', async () => {
     await store.putTicket(ticketOf('SA-WAIT'))
     expect(service.ticket('SA-WAIT').ticket.waitingOn).toBe('start')

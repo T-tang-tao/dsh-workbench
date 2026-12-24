@@ -65,6 +65,7 @@ export interface PendingTicketCard {
   ticketId: string
   projectId: string
   title: string
+  status?: TicketView['status']
   waitingOn?: string
   pendingApprovals: number
   updatedAt: string
@@ -140,6 +141,7 @@ export function createProjectService(
         ticketId: task.ticket.ticketId,
         projectId: task.ticket.projectId,
         title: task.ticket.title,
+        status: task.ticket.status,
         waitingOn: task.ticket.waitingOn,
         pendingApprovals: task.pendingApprovals,
         updatedAt: task.ticket.updatedAt,
