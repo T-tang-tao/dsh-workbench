@@ -359,3 +359,46 @@ it.skipIf(!browser)('requires explicit stop and replacement confirmation before 
     expect(JSON.parse(raw!)).toEqual({initial:true,replaced:true,stillBlocked:true,enabled:true,calls:[{ticketId:'SA-FIX',expectedRevision:7,checkpoint:'b'.repeat(40),previousWriter:'old',receivingHost:'new',previousWriterStopped:true,replacePending:true}]})
   }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
 },25000)
+
+it.skipIf(!browser)('keeps real-length requirement and case IDs selectable without squeezing titles or pushing the page horizontally', async () => {
+  const task = process.env.DSH_TASK_ID || 'workbench-long-asset-ids'
+  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(task)) throw new Error('Invalid DSH_TASK_ID')
+  const scratch = join(root, '..', 'tmp', task, 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'long-id-'))
+  const css = await readFile(join(root, 'packages/dev-workbench/src/client/styles.css'), 'utf8')
+  const req = 'SMOKELONG-' + 'VERY-LONG-REQUIREMENT-DOMAIN-'.repeat(5) + '001'
+  const cid = 'smokelong_demo_' + 'long_functional_case_identifier_'.repeat(5) + '01'
+  const fixture = (width: number) => `<div style="width:${width}px"><main class="twb twb-page"><div class="twb-shell"><section class="twb-card">
+    <div class="twb-object-list"><details class="twb-object" open><summary><div class="twb-object-heading"><strong>Long ID functional title</strong><small>demo</small></div><div class="twb-flags"><span class="twb-badge twb-tone-amber">待评审</span><span class="twb-badge twb-tone-blue">需求 ${req}</span><span class="twb-badge">P1</span></div></summary>
+      <div class="twb-object-body"><details class="twb-identity" open><summary>用例信息</summary><code>${cid}</code></details>
+      <div class="twb-ac-list"><div><span>验收要求</span><code>${req}</code><small>${cid}</small></div></div>
+      <pre><code>line 1&#10;  line 2</code></pre><div class="twb-trace-list"><div class="twb-trace-row"><div><strong>功能用例</strong><code>${cid}</code><p>测试步骤</p></div><div><p>已有实现 <code>${req}</code></p></div></div></div></div></details></div>
+      <details class="twb-req-history" open><summary>最近变更（1）</summary><div class="twb-req-history-list"><div class="twb-req-history-row"><span>2026-12-24</span><code>${req}</code><span>新建</span><span>保留可读变更摘要</span></div></div></details>
+      <div class="twb-table-scroll"><table style="min-width:760px"><tr><th>编号</th><th>结果</th></tr><tr><td><code>${cid}</code></td><td>真实值</td></tr></table></div>
+    </section></div></main></div>`
+  const html = join(home, 'long-ids.html')
+  try {
+    await writeFile(html, `<!doctype html><meta charset="utf-8"><style>${css}</style>${[1100, 520, 420].map(fixture).join('')}<pre id="long-results"></pre><script>
+    const rows=[...document.querySelectorAll('.twb-page')].map(p=>{const obj=p.querySelector('.twb-object'),heading=obj.querySelector('.twb-object-heading strong'),id=obj.querySelector('.twb-identity code'),history=p.querySelector('.twb-req-history-row'),table=p.querySelector('.twb-table-scroll'),region=p.getBoundingClientRect();const range=document.createRange(),selection=window.getSelection();range.selectNodeContents(id);selection.removeAllRanges();selection.addRange(range);const selectable=selection.toString()===id.textContent&&getComputedStyle(id).userSelect!=='none';selection.removeAllRanges();return {width:Math.round(region.width),pageOverflow:p.scrollWidth-p.clientWidth,objectOverflow:obj.scrollWidth-obj.clientWidth,historyOverflow:history.scrollWidth-history.clientWidth,historyTracks:getComputedStyle(history).gridTemplateColumns.split(" ").length,acTracks:getComputedStyle(obj.querySelector(".twb-ac-list > div")).gridTemplateColumns.split(" ").length,titleWidth:Math.round(heading.getBoundingClientRect().width),selectable,preSpace:getComputedStyle(obj.querySelector("pre code")).whiteSpace,idFits:id.getBoundingClientRect().right<=obj.getBoundingClientRect().right+1,tableFits:table.getBoundingClientRect().right<=region.right+1,tableScroll:table.scrollWidth-table.clientWidth}});document.querySelector('#long-results').textContent=JSON.stringify(rows);
+    </script>`, 'utf8')
+    const { stdout } = await renderFile(browser!, ['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--no-first-run','--window-size=1400,1000','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(html).href], { encoding: 'utf8', timeout: 20_000, maxBuffer: 4_000_000, windowsHide: true })
+    const raw = stdout.match(/<pre id="long-results">(.*?)<\/pre>/)?.[1]
+    expect(raw).toBeTruthy()
+    const rows = JSON.parse(raw!)
+    for (const row of rows) {
+      expect(row.pageOverflow, JSON.stringify(row)).toBeLessThanOrEqual(1)
+      expect(row.objectOverflow, JSON.stringify(row)).toBeLessThanOrEqual(1)
+      expect(row.historyOverflow, JSON.stringify(row)).toBeLessThanOrEqual(1)
+      expect(row.titleWidth, JSON.stringify(row)).toBeGreaterThanOrEqual(90)
+      expect(row.idFits).toBe(true)
+      expect(row.selectable).toBe(true)
+      expect(['pre','pre-wrap','break-spaces']).toContain(row.preSpace)
+      expect(row.tableFits).toBe(true)
+    }
+    expect([rows[1].historyTracks, rows[2].historyTracks]).toEqual([2, 2])
+    expect([rows[1].acTracks, rows[2].acTracks]).toEqual([1, 1])
+    expect(rows[2].tableScroll).toBeGreaterThan(0)
+    expect(rows[1].tableScroll).toBeGreaterThan(0)
+  } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
+}, 25_000)

@@ -35,6 +35,8 @@ status: active
 | 3 | 工作台配置 | `dev-workbench-settings` | 项目配置 |
 
 旧 key `dev-workbench-work`、`dev-workbench-project-space`、`dev-workbench-cockpit`、`dev-workbench-work-center`、`dev-workbench-requirements`、`dev-workbench-plan`、`dev-workbench-testing`、`dev-workbench-delivery`、`dev-workbench-agents`、`dev-workbench-run-center`、`dev-workbench-config` 必须通过 `legacyPanels` 映射到新入口；不能删除历史深链。`dev-workbench-work` 落到「我的工作 · 工作入口」，`dev-workbench-project-space` 落到「概览 · 项目总览」，其余项目专业 key 落到对应分区页。旧 section 值 `fleet-board` 与旧「工作 · 看板」深链解析到 Agent 中心 · 运行总览（`agent-center`）；`main` 槽位按 key 唯一注册：域已占用的 key 不再由 `legacyPanels` 重复注册（`registeredLegacyPanels`），但 `legacyTarget` 仍解析该旧 key，历史深链不失效。
+**长编号与窄屏资产布局**：需求、功能用例、验收标准与变更流水完整展示并允许选择复制稳定 ID；长 ID 与关联徽标可折行但不得挤压标题或造成整页横滚。窄屏下变更流水改为可阅读的两列／独立行，数据表在自身容器横向滚动，不能以裁掉 ID 或整页隐藏溢出代替可读布局。
+
 **两段式导航（2026-11-23）**：页头 56px；一级导航 48px，只放域或项目分区页签，单行横向滚动、不换行；二级工具栏 52px，放当前分区子页签或档案页页名，项目选择器、当前环境与环境管理固定在工具栏右侧；没有内容的一行不渲染（单页域不出现空导航条）。切换分区/子页时内容起点保持稳定；不得把项目/环境控件放回一级导航，否则 1366/1024 宽度下页签会换行、把内容整体挤下去。回归防线是 `tests/client/layout-contract.test.ts` 与 `tests/client/modules.test.ts` 的域导航断言。
 
 ## 工作空间 · 我的工作（2026-11-25）
