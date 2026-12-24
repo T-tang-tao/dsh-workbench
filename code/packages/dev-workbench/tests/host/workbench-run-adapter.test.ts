@@ -208,10 +208,16 @@ describe('TestWorkbench Work Run adapter', () => {
       },
     }
     let launches = 0
+    let runtimeReady = false
+    let managedResolutions = 0
     Object.assign(host, {
       manager,
-      snapshot: () => ({ workspaceRoot: '/workspace', pythonExecutable: 'python', runtimeRoot: '/runtime' }),
-      query: async (action: string) => action === 'project' ? { environments: [{ id: 'test' }] } : history,
+      snapshot: () => ({ workspaceRoot: '/workspace', pythonExecutable: '', runtimeRoot: '/runtime' }),
+      pythonExecutable: async () => { managedResolutions++; if (!runtimeReady) throw new Error('managed runtime not ready'); return '/managed/python' },
+      query: async (action: string, _args: string[], _signal: AbortSignal, config: { pythonExecutable: string }) => {
+        if (action === 'project') { expect(config.pythonExecutable).toBe('/managed/python'); return { environments: [{ id: 'test' }] } }
+        return history
+      },
       projectContext: async ({ projectId }: { projectId: string }) => ({
         projectId, access: { decision: 'allowed', scope: 'workspace_registered_project' },
         assembledAt: '2026-11-18T10:00:00.000Z',
@@ -235,7 +241,12 @@ describe('TestWorkbench Work Run adapter', () => {
         selection: 'all' as const, caseIds: [], nodeids: [], report: 'json' as const,
       },
     }
+    await expect(host.startWorkTestRun(startRequest)).rejects.toThrow('managed runtime not ready')
+    expect((await host.getWork(work.workId))?.runs).toEqual([])
+    expect(launches).toBe(0)
+    runtimeReady = true
     const started = await host.startWorkTestRun(startRequest)
+    expect(managedResolutions).toBe(2)
     expect(started).toMatchObject({
       executorType: 'test_engine', status: 'running',
       taskId: 'task-python-1', pythonRunId: 'python-run-1',

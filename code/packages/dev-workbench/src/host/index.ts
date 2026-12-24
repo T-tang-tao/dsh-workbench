@@ -1516,6 +1516,7 @@ export class TestWorkbench extends TypertRemoteService {
         throw new Error('Test project must be linked to this Work before starting a test Run')
       }
       const config = this.snapshot()
+      if (!config.pythonExecutable.trim()) config.pythonExecutable = await this.pythonExecutable()
       runCommand(config, input.testRequest, 'work-run-preflight')
       const project = await this.query<ProjectView>('project', ['--project', input.testRequest.projectId], new AbortController().signal, config)
       let originalEnv = input.testRequest.env
