@@ -421,3 +421,31 @@ it.skipIf(!browser)('keeps first-run configuration keyboard focus inside and Esc
     expect(JSON.parse(raw!)).toEqual({initial:true,forward:false,wrapForward:true,back:false,wrapBack:true,closed:true,restored:true,disposition:false,writes:0})
   }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
 },25000)
+
+it.skipIf(!browser)('enters the empty project canvas directly from the Agent Center overview without opening a ticket or session', async () => {
+  const scratch = join(root, '..', 'tmp', 'workbench-project-entry', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'entry-'))
+  const work = join(root, 'packages/dev-workbench')
+  const target = join(home, 'fixture.html')
+  try {
+    const built = await build({
+      stdin: { loader: 'jsx', resolveDir: work, contents: [
+        "import React from 'react';import {createRoot} from 'react-dom/client';",
+        "import {AgentCenterHome} from './src/client/modules/agentCenter/AgentCenterHome.tsx';",
+        "const projects=[{id:'empty',name:'Empty project',projectRoot:'fixture/empty'},{id:'other',name:'Other project',projectRoot:'fixture/other'}];const reads=[],mutations=[];",
+        "const board=p=>({project:p,autonomy:'confirm',tickets:[],tasks:[],stats:{total:0,running:0,queued:0,review:0,blocked:0,paused:0,completed:0,attention:0},health:{workers:0,maxWorkers:1,queue:0,effectsPending:0,effectsFailed:0},revision:1,updatedAt:'2026-12-24T00:00:00Z',orchestratorSessionId:''});",
+        "const service={boards:async()=>projects.map(project=>({project,board:board(project)})),board:async id=>{reads.push(id);return board(projects.find(p=>p.id===id))},ticket:async id=>{mutations.push('ticket:'+id);throw Error('unexpected ticket')},openOrchestrator:async id=>{mutations.push('session:'+id)},action:async id=>{mutations.push('action:'+id)}};",
+        "const store={consumeAgentCenterTarget:()=>undefined,fail:message=>mutations.push(message)};createRoot(document.querySelector('main')).render(<AgentCenterHome store={store} state={{filters:{projectId:'other'},workspace:{workspaceRoot:'fixture',configured:true}}} navigate={()=>{}} services={{agentCenter:service,uiWorkspace:{openSession:id=>mutations.push('session:'+id)}}}/>);",
+        "const selector=()=>document.querySelector('select[aria-label=\"Agent 中心项目\"]');const label=()=>document.querySelector('section[aria-label=\"项目身份\"] h2')?.textContent;const btn=t=>[...document.querySelectorAll('button')].find(x=>x.textContent.trim()===t);const out=document.querySelector('#result');",
+        "const ready=()=>{if(!btn('项目画布')){setTimeout(ready,25);return}const sel=selector();if(!sel){out.textContent=JSON.stringify({selector:false});return}const before={options:[...sel.options].map(o=>o.value),readCount:reads.length,canvasDisabled:btn('项目画布').disabled};sel.value='empty';sel.dispatchEvent(new Event('change',{bubbles:true}));setTimeout(()=>{const selected={label:label(),value:selector()?.value,canvasEnabled:!btn('项目画布').disabled,runCenterEnabled:!btn('运行中心').disabled,scenariosEnabled:!btn('场景与团队').disabled};out.textContent=JSON.stringify({selector:true,before,selected,reads,mutations});},150)};setTimeout(ready,30);",
+      ].join('\n') },
+      platform: 'browser', bundle: true, format: 'iife', write: false,
+    })
+    await writeFile(target, '<!doctype html><meta charset="utf-8"><main></main><pre id="result"></pre><script>' + built.outputFiles[0].text + '</script>', 'utf8')
+    const { stdout } = await renderFile(browser!, ['--headless', '--disable-gpu', '--disable-background-networking', '--disable-extensions', '--virtual-time-budget=2000', '--user-data-dir=' + join(home, 'profile'), '--dump-dom', pathToFileURL(target).href], { encoding: 'utf8', timeout: 20_000, maxBuffer: 4_000_000, windowsHide: true })
+    const measured = stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1]
+    expect(measured).toBeTruthy()
+    expect(JSON.parse(measured!)).toEqual({ selector: true, before: { options: ['', 'empty', 'other'], readCount: 0, canvasDisabled: true }, selected: { label: 'Empty project', value: 'empty', canvasEnabled: true, runCenterEnabled: true, scenariosEnabled: true }, reads: ['empty'], mutations: [] })
+  } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
+}, 25_000)

@@ -309,12 +309,14 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
         </div>
       </div>
       <div className="twb-ac-head-actions">
-        {view !== 'overview' && <label className="twb-ac-project-switch"><span>项目</span>
-          <select aria-label="Agent 中心项目" value={projectId ?? ''} onChange={event => switchCanvasProject(event.target.value)}>
-            {!(snapshot.workspace?.projects ?? []).some(item => item.id === projectId) && <option value={projectId ?? ''}>{projectName || '请选择项目'}</option>}
+        <label className="twb-ac-project-switch"><span>项目</span>
+          <select aria-label="Agent 中心项目" value={view === 'overview' ? '' : projectId ?? ''} disabled={!snapshot.workspace?.projects.length}
+            onChange={event => { const target = event.target.value; if (!snapshot.workspace?.projects.some(item => item.id === target)) return; if (view === 'overview') openProject(target); else switchCanvasProject(target) }}>
+            {view === 'overview' ? <option value="" disabled>{snapshot.workspace?.projects.length ? '选择项目进入画布' : '暂无可访问项目'}</option>
+              : !(snapshot.workspace?.projects ?? []).some(item => item.id === projectId) && <option value={projectId ?? ''}>{projectName || '请选择项目'}</option>}
             {snapshot.workspace?.projects.map(item => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
           </select>
-        </label>}
+        </label>
         {view === 'overview' && <>
           <button type="button" disabled={!workbenchProjectId} title={workbenchProjectId ? undefined : '当前没有工作面项目；先进入工作空间选择项目。'} onClick={() => openOrchestrator(workbenchProjectId)}><Bot size={14} />打开主控会话</button>
           <button type="button" disabled={snapshot.overviewLoading} aria-busy={snapshot.overviewLoading || undefined} onClick={() => { void store.loadOverview() }}><RefreshCw size={14} className={snapshot.overviewLoading ? 'twb-spin' : ''} />{snapshot.overviewLoading ? '正在刷新…' : '刷新'}</button>
