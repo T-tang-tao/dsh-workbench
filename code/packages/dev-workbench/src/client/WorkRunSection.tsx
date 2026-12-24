@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, ChevronDown, ChevronRight, ExternalLink, RefreshCw, XCircle } from 'lucide-react'
-import type { LogView, Run, RunStatus, StepAcceptRequest, Work } from '../shared/api.js'
+import type { LogView, ProjectView, Run, RunStatus, Step, StepAcceptRequest, Work } from '../shared/api.js'
 import { errorText, listWorkRunRows, value, type WorkbenchRemote } from './api.js'
-import { Badge, Empty, Loading, WorkReasonDialog, formatTime, type Tone } from './ui.js'
+import { Badge, Empty, Field, Loading, WorkReasonDialog, formatTime, type Tone } from './ui.js'
 
 const statusLabels: Record<RunStatus, string> = {
   queued: '排队中', starting: '准备启动', running: '执行中', succeeded: '执行成功',
@@ -43,6 +43,48 @@ export function redactLogText(text: string): string {
     .replace(/\beyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\b/g, '[REDACTED_JWT]')
 }
 
+function WorkTestStart({ api, work, steps, blocked, onDone, onClose }: { api: WorkbenchRemote; work: Work; steps: Step[]; blocked: boolean; onDone: (work: Work, run: Run) => void; onClose: () => void }) {
+  const [revision] = useState(work.revision)
+  const [stepId,setStep] = useState(steps.length===1 ? steps[0].stepId : '')
+  const [projectId,setProject] = useState(work.projectLinks.length===1 ? work.projectLinks[0].projectId : '')
+  const [project,setCatalog] = useState<ProjectView>()
+  const [env,setEnv] = useState(''), [caseId,setCase] = useState('')
+  const [error,setError] = useState(''), [saving,setSaving] = useState(false)
+  const key = useMemo(() => 'work-test:'+(globalThis.crypto?.randomUUID?.()??Date.now()+'-'+Math.random()), [projectId,stepId,env,caseId])
+  useEffect(() => {
+    let current=true
+    setCatalog(undefined); setError(''); setEnv(''); setCase('')
+    if(projectId) void value(api.project(projectId)).then(p=>{if(current){if(p.project.id===projectId)setCatalog(p);else setError('项目范围已变化')}},e=>{if(current)setError(errorText(e))})
+    return ()=>{current=false}
+  },[api,projectId])
+  const cases=useMemo(()=>{const rows=project?.cases??[],seen=new Set<string>(),duplicates=new Set<string>();for(const c of rows){if(seen.has(c.caseId))duplicates.add(c.caseId);seen.add(c.caseId)}return rows.filter(c=>c.implemented&&!duplicates.has(c.caseId))},[project])
+  const ready=!blocked&&project?.project.id===projectId&&work.revision===revision&&steps.some(s=>s.stepId===stepId)&&work.projectLinks.some(l=>l.projectId===projectId)&&project?.environments.some(e=>e.id===env)&&cases.some(c=>c.caseId===caseId)
+  const start=async(event:React.FormEvent)=>{
+    event.preventDefault()
+    if(!ready||saving)return
+    setSaving(true);setError('')
+    try{
+      const health=await value(api.environmentHealth(projectId,env,true))
+      if(!health.passed||health.stale)throw Error('环境预检未通过')
+      const run=await value(api.startWorkTestRun({workId:work.workId,stepId,expectedWorkRevision:revision,idempotencyKey:key,testRequest:{projectId,env,suite:'all',level:'all',selection:'selected',caseIds:[caseId],nodeids:[],report:'json'}}))
+      if(run.stepId!==stepId||run.executorType!=='test_engine')throw Error('执行范围不符，请刷新')
+      const latest=await value(api.getWork(work.workId))
+      if(!latest||latest.workId!==work.workId||!latest.runs?.some(r=>r.runId===run.runId))throw Error('执行记录未回读，请刷新')
+      onDone(latest,run)
+    }catch(e){setError(errorText(e))}finally{setSaving(false)}
+  }
+  const select=(title:string,value:string,set:(v:string)=>void,options:readonly {id:string;label:string}[])=><Field title={title}><select aria-label={title} disabled={saving} value={value} onChange={e=>set(e.target.value)}><option value="">请选择</option>{options.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}</select></Field>
+  return <form className="twb-work-plan-form twb-work-test-start" onSubmit={start}>
+    {select('测试步骤',stepId,setStep,steps.map(s=>({id:s.stepId,label:s.title})))}
+    {select('测试项目',projectId,setProject,work.projectLinks.map(l=>({id:l.projectId,label:l.projectId})))}
+    {select('测试环境',env,setEnv,project?.environments.map(e=>({id:e.id,label:e.id}))??[])}
+    {select('测试用例',caseId,setCase,cases.map(c=>({id:c.caseId,label:c.title+' · '+c.caseId})))}
+    <p>{projectId&&!project&&!error?'正在读取项目用例…':project&&!cases.length?'无可执行用例。':'执行所选用例的全部参数实例。'}{work.revision!==revision?'工作修订已变化，请重新打开。':''}</p>
+    {error&&<p role="alert">{error}</p>}
+    <div className="twb-work-form-actions"><button type="button" disabled={saving} onClick={onClose}>取消</button><button type="submit" disabled={!ready||saving} className="twb-primary">开始测试</button></div>
+  </form>
+}
+
 export function WorkRunSection({ api, work, readOnly = false, onWorkUpdated }: { api: WorkbenchRemote; work: Work; readOnly?: boolean; onWorkUpdated: (work: Work) => void }) {
   const [runs, setRuns] = useState<Run[]>(work.runs ?? [])
   const hasSnapshot = useRef(work.runs !== undefined)
@@ -57,6 +99,7 @@ export function WorkRunSection({ api, work, readOnly = false, onWorkUpdated }: {
   const [actionErrors, setActionErrors] = useState<Record<string, string>>({})
   const [contextNotices, setContextNotices] = useState<Record<string, string>>({})
   const [busyRunId, setBusyRunId] = useState('')
+  const [startingTest,setStartingTest] = useState(false)
   const [cancelTarget, setCancelTarget] = useState<Run | null>(null)
   const [acceptTarget, setAcceptTarget] = useState<StepAcceptRequest>()
   const [cancelReason, setCancelReason] = useState('用户从 Work 执行详情发起取消')
@@ -166,6 +209,8 @@ export function WorkRunSection({ api, work, readOnly = false, onWorkUpdated }: {
     } finally { setLogLoadingRunId('') }
   }
 
+  const startSteps=(work.steps??[]).filter(step=>step.status==='ready'&&work.plans?.some(p=>p.planId===step.planId&&p.planId===work.activePlanId&&p.status==='active')&&step.dependsOn.every(id=>work.steps?.some(s=>s.stepId===id&&['succeeded','skipped'].includes(s.status)))&&![...runs,...(work.runs??[])].some(r=>r.stepId===step.stepId))
+  const canStart=work.status==='in_progress'&&!readOnly&&!loading&&!refreshing&&!loadError&&startSteps.length>0&&(work.projectLinks?.length??0)>0&&!runs.some(r=>isRunActive(r.status))
   return <section className="twb-work-runs" aria-label="任务执行历史">
     <div className="twb-work-runs-heading">
       <div><h3>执行历史</h3><p>每次执行单独记录结果与证据；执行成功不等于步骤已验收。</p></div>
@@ -176,9 +221,11 @@ export function WorkRunSection({ api, work, readOnly = false, onWorkUpdated }: {
             {(work.steps ?? []).map(step => <option key={step.stepId} value={step.stepId}>{step.order}. {step.title}</option>)}
           </select>
         </label>
+        {canStart&&!startingTest&&<button type="button" onClick={()=>setStartingTest(true)}>发起测试</button>}
         <button type="button" disabled={refreshing} onClick={() => void loadRuns(true)}><RefreshCw size={13} className={refreshing ? 'twb-spin' : ''} />刷新</button>
       </div>
     </div>
+    {!readOnly&&startingTest&&<WorkTestStart api={api} work={work} steps={startSteps} blocked={!canStart} onClose={()=>setStartingTest(false)} onDone={(w,r)=>{setStartingTest(false);setSelectedStepId(r.stepId??'');setExpandedRunIds([r.runId]);onWorkUpdated(w)}}/>}
     {loadError && <div className="twb-alert" role="status"><strong>执行历史刷新失败</strong><span>{loadError}</span><button type="button" onClick={() => void loadRuns(true)}>重试</button></div>}
     {loading ? <Loading label="正在读取执行历史…" /> : !visibleRuns.length
       ? loadError && !hasSnapshot.current ? null
@@ -220,18 +267,7 @@ export function WorkRunSection({ api, work, readOnly = false, onWorkUpdated }: {
               {contextNotices[run.runId] && <p className="twb-work-run-context-notice" role="status">{contextNotices[run.runId]}</p>}
               {run.errorSummary && <div className="twb-work-run-error"><AlertCircle size={15} /><div><strong>错误摘要</strong><p>{redactLogText(run.errorSummary)}</p></div></div>}
               <dl className="twb-work-run-meta">
-                <div><dt>Run ID</dt><dd><code>{run.runId}</code></dd></div>
-                {run.stepId && <div><dt>Step ID</dt><dd><code>{run.stepId}</code></dd></div>}
-                {run.ticketId && <div><dt>任务单</dt><dd><code>{run.ticketId}</code></dd></div>}
-                {run.assignmentId && <div><dt>Assignment</dt><dd><code>{run.assignmentId}</code></dd></div>}
-                {run.sessionId && <div><dt>Session</dt><dd><code>{run.sessionId}</code></dd></div>}
-                {run.taskId && <div><dt>TaskManager Task</dt><dd><code>{run.taskId}</code></dd></div>}
-                {run.pythonRunId && <div><dt>Python Run</dt><dd><code>{run.pythonRunId}</code></dd></div>}
-                {run.exitCode !== undefined && <div><dt>退出码</dt><dd>{run.exitCode}</dd></div>}
-                {run.codeRevision && <div><dt>代码版本</dt><dd><code>{run.codeRevision}</code></dd></div>}
-                {run.environmentFingerprint && <div><dt>环境指纹</dt><dd><code>{run.environmentFingerprint}</code></dd></div>}
-                <div><dt>创建时间</dt><dd>{formatTime(run.createdAt)}</dd></div>
-                <div><dt>更新时间</dt><dd>{formatTime(run.updatedAt)}</dd></div>
+                {Object.entries({'Run ID':run.runId,'Step ID':run.stepId,'任务单':run.ticketId,'Assignment':run.assignmentId,'Session':run.sessionId,'TaskManager Task':run.taskId,'Python Run':run.pythonRunId,'退出码':run.exitCode,'代码版本':run.codeRevision,'环境指纹':run.environmentFingerprint,'创建时间':formatTime(run.createdAt),'更新时间':formatTime(run.updatedAt)}).filter(([,v])=>v!==undefined&&v!==null&&v!=='').map(([label,v])=><div key={label}><dt>{label}</dt><dd>{['退出码','创建时间','更新时间'].includes(label)?v:<code>{v}</code>}</dd></div>)}
               </dl>
               {run.retryOfRunId && <p className="twb-work-run-retry">重试来源：<code>{run.retryOfRunId}</code> · {run.retryReason}</p>}
               {Object.keys(run.metrics).length > 0 && <div className="twb-work-run-metrics"><strong>执行指标</strong>{Object.entries(run.metrics).map(([key, metric]) => <span key={key}>{key}：{String(metric)}</span>)}</div>}

@@ -448,6 +448,15 @@ export function WorkUiDesignSection({ api, work, readOnly = false, onWorkUpdated
     ? (work.artifactPromotions ?? []).some(item => item.artifactId === selectedVersion.artifactId && item.artifactVersion === selectedVersion.artifactVersion && item.projectId === projectId && item.targetType === 'ui_baseline' && item.status === 'succeeded')
     : false
 
+  const renderDialog = (id: string, title: string, description: React.ReactNode, submit: () => void, blocked: boolean, pending: string, label: string, children: React.ReactNode, danger = false) =>
+    <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setDialog(null) }}>
+      <form className="twb-work-dialog" role="dialog" aria-modal="true" aria-labelledby={id} onSubmit={event => { event.preventDefault(); submit() }} onKeyDown={event => { if (event.key === 'Escape' && !busy) setDialog(null) }}>
+        <header><div><h2 id={id}>{title}</h2><p>{description}</p></div><button type="button" aria-label="关闭" disabled={busy} onClick={() => setDialog(null)}><X size={17} /></button></header>
+        {children}
+        <footer><button type="button" disabled={busy} onClick={() => setDialog(null)}>取消</button><button type="submit" className={danger ? 'twb-danger' : 'twb-primary'} disabled={busy || blocked}>{busy ? pending : label}</button></footer>
+      </form>
+    </div>
+
   return <section className="twb-card twb-work-detail-description" aria-labelledby="twb-ui-design-title">
     <div className="twb-work-detail-heading">
       <div>
@@ -543,56 +552,36 @@ export function WorkUiDesignSection({ api, work, readOnly = false, onWorkUpdated
             </div>
           </div>}
 
-    {dialog?.kind === 'impact' && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setDialog(null) }}>
-      <form className="twb-work-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-ui-impact-title" onSubmit={event => { event.preventDefault(); void submitImpact() }} onKeyDown={event => { if (event.key === 'Escape' && !busy) setDialog(null) }}>
-        <header><div><h2 id="twb-ui-impact-title">记录 UI 影响判定</h2><p>unknown 不当作 none；理由会写入任务成果。</p></div><button type="button" aria-label="关闭" disabled={busy} onClick={() => setDialog(null)}><X size={17} /></button></header>
+    {dialog?.kind === 'impact' && renderDialog("twb-ui-impact-title", "记录 UI 影响判定", <>unknown 不当作 none；理由会写入任务成果。</>, () => void submitImpact(), !reason.trim(), "正在保存…", '保存判定', <>
         <label className="twb-work-form-field"><span>等级</span><select value={level} disabled={busy} onChange={event => setLevel(event.target.value)}><option value="none">none · 无 UI 影响</option><option value="minor">minor · 局部修订</option><option value="major">major · 重要变化</option><option value="new">new · 新页面/新流程</option><option value="unknown">unknown · 待确认</option></select></label>
         <label className="twb-work-form-field"><span>理由 <i>必填</i></span><textarea required maxLength={4000} rows={4} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} placeholder="说明依据：涉及页面、共享组件、设计系统影响或缺失上下文。" /></label>
-        <footer><button type="button" disabled={busy} onClick={() => setDialog(null)}>取消</button><button type="submit" className="twb-primary" disabled={busy || !reason.trim()}>{busy ? '正在保存…' : '保存判定'}</button></footer>
-      </form>
-    </div>}
+      </>)}
 
-    {dialog?.kind === 'register' && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setDialog(null) }}>
-      <form className="twb-work-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-ui-register-title" onSubmit={event => { event.preventDefault(); void submitRegistration() }} onKeyDown={event => { if (event.key === 'Escape' && !busy) setDialog(null) }}>
-        <header><div><h2 id="twb-ui-register-title">登记设计版本</h2><p>从项目根的 <code>.dsh-workbench/ui-prototypes/</code> 读取 Manifest，校验后写入任务成果。</p></div><button type="button" aria-label="关闭" disabled={busy} onClick={() => setDialog(null)}><X size={17} /></button></header>
+    {dialog?.kind === 'register' && renderDialog("twb-ui-register-title", "登记设计版本", <>从项目根的 <code>.dsh-workbench/ui-prototypes/</code> 读取 Manifest，校验后写入任务成果。</>, () => void submitRegistration(), !selectedDraft, "正在登记…", '登记版本', <>
         {draftsLoading ? <Loading label="正在扫描原型目录…" /> : drafts.length === 0
           ? <Empty title="没有可登记版本"><p>先让 UI 设计 Agent 在原型目录生成 <code>manifest.yaml</code>，或检查 Manifest 是否通过校验。</p></Empty>
           : <label className="twb-work-form-field"><span>可登记版本</span><select value={selectedDraft} disabled={busy} onChange={event => setSelectedDraft(event.target.value)}>{drafts.map(draft => <option key={`${draft.designId}@${draft.version}`} value={`${draft.designId}@${draft.version}`}>{draft.designId} v{draft.version}{draft.manifest ? ` · ${draft.manifest.screens.length} 个页面` : ' · Manifest 未通过校验'}</option>)}</select></label>}
         {drafts.some(draft => draft.warnings.length) && <p className="twb-muted">部分版本有校验警告；登记前请先修复 Manifest。</p>}
-        <footer><button type="button" disabled={busy} onClick={() => setDialog(null)}>取消</button><button type="submit" className="twb-primary" disabled={busy || !selectedDraft}>{busy ? '正在登记…' : '登记版本'}</button></footer>
-      </form>
-    </div>}
+      </>)}
 
-    {dialog?.kind === 'review' && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setDialog(null) }}>
-      <form className="twb-work-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-ui-review-title" onSubmit={event => { event.preventDefault(); void submitReview(dialog.action, dialog.version, dialog.decision) }} onKeyDown={event => { if (event.key === 'Escape' && !busy) setDialog(null) }}>
-        <header><div><h2 id="twb-ui-review-title">{dialog.action === 'submit' ? '提交设计评审' : dialog.action === 'approve' ? '批准设计基线' : '驳回设计评审'}</h2><p>评审绑定精确版本；批准后该版本成为任务基线，后续修改生成后继版本。</p></div><button type="button" aria-label="关闭" disabled={busy} onClick={() => setDialog(null)}><X size={17} /></button></header>
+    {dialog?.kind === 'review' && renderDialog("twb-ui-review-title", dialog.action === 'submit' ? '提交设计评审' : dialog.action === 'approve' ? '批准设计基线' : '驳回设计评审', <>评审绑定精确版本；批准后该版本成为任务基线，后续修改生成后继版本。</>, () => void submitReview(dialog.action, dialog.version, dialog.decision), !reason.trim(), "正在提交…", dialog.action === 'submit' ? '提交评审' : dialog.action === 'approve' ? '确认批准' : '确认驳回', <>
         <p className="twb-muted">{dialog.version.designId} v{dialog.version.designVersion} · {versionStatusLabels[dialog.version.status] ?? dialog.version.status}</p>
         <label className="twb-work-form-field"><span>{dialog.action === 'submit' ? '评审说明' : '决策原因'} <i>必填</i></span><textarea required maxLength={2000} rows={4} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} /></label>
-        <footer><button type="button" disabled={busy} onClick={() => setDialog(null)}>取消</button><button type="submit" className={dialog.action === 'reject' ? 'twb-danger' : 'twb-primary'} disabled={busy || !reason.trim()}>{busy ? '正在提交…' : dialog.action === 'submit' ? '提交评审' : dialog.action === 'approve' ? '确认批准' : '确认驳回'}</button></footer>
-      </form>
-    </div>}
+      </>, dialog.action === 'reject')}
 
-    {dialog?.kind === 'qa' && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setDialog(null) }}>
-      <form className="twb-work-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-ui-qa-title" onSubmit={event => { event.preventDefault(); void submitQa() }} onKeyDown={event => { if (event.key === 'Escape' && !busy) setDialog(null) }}>
-        <header><div><h2 id="twb-ui-qa-title">记录 UI 验收</h2><p>没有真实浏览器或环境证据时结果标记 blocked，不显示通过；差异分类与证据会写入任务成果。</p></div><button type="button" aria-label="关闭" disabled={busy} onClick={() => setDialog(null)}><X size={17} /></button></header>
+    {dialog?.kind === 'qa' && renderDialog("twb-ui-qa-title", "记录 UI 验收", <>没有真实浏览器或环境证据时结果标记 blocked，不显示通过；差异分类与证据会写入任务成果。</>, () => void submitQa(), !qaSummary.trim(), "正在保存…", '保存验收', <>
         <label className="twb-work-form-field"><span>验收结论 <i>必填</i></span><textarea required maxLength={4000} rows={3} value={qaSummary} disabled={busy} onChange={event => setQaSummary(event.target.value)} placeholder="实际运行结果、与基线的主要差异和未验证项。" /></label>
         <label className="twb-work-form-field"><span>浏览器情况</span><select aria-label="浏览器情况" value={qaBrowser} disabled={busy} onChange={event => setQaBrowser(event.target.value as 'used' | 'unavailable' | 'unknown')}><option value="used">真实浏览器已执行</option><option value="unavailable">浏览器/环境不可用</option><option value="unknown">未确认</option></select></label>
         <label className="twb-work-form-field"><span>差异分类</span><select aria-label="差异分类" value={qaClassification} disabled={busy} onChange={event => setQaClassification(event.target.value as typeof qaClassification)}><option value="expected">expected</option><option value="implementation-regression">implementation-regression</option><option value="design-baseline-change-required">design-baseline-change-required</option><option value="environment-noise">environment-noise</option><option value="inconclusive">inconclusive</option></select></label>
         <label className="twb-work-form-field"><span>严重性</span><select aria-label="严重性" value={qaSeverity} disabled={busy} onChange={event => setQaSeverity(event.target.value as typeof qaSeverity)}><option value="blocker">blocker</option><option value="major">major</option><option value="minor">minor</option><option value="info">info</option></select></label>
         <label className="twb-work-form-field"><span>差异说明 / 证据</span><textarea maxLength={2000} rows={3} value={qaNote} disabled={busy} onChange={event => setQaNote(event.target.value)} placeholder="可选：证据路径、复现条件或具体差异。" /></label>
-        <footer><button type="button" disabled={busy} onClick={() => setDialog(null)}>取消</button><button type="submit" className="twb-primary" disabled={busy || !qaSummary.trim()}>{busy ? '正在保存…' : '保存验收'}</button></footer>
-      </form>
-    </div>}
-  {dialog?.kind === 'refine' && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setDialog(null) }}>
-      <form className="twb-work-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-ui-refine-title" onSubmit={event => { event.preventDefault(); void submitRefine() }} onKeyDown={event => { if (event.key === 'Escape' && !busy) setDialog(null) }}>
-        <header><div><h2 id="twb-ui-refine-title">创建视觉微调请求</h2><p>记录选中节点、范围锁定与预期结果；本步骤只登记请求，不执行文件修改。</p></div><button type="button" aria-label="关闭" disabled={busy} onClick={() => setDialog(null)}><X size={17} /></button></header>
+      </>)}
+  {dialog?.kind === 'refine' && renderDialog("twb-ui-refine-title", "创建视觉微调请求", <>记录选中节点、范围锁定与预期结果；本步骤只登记请求，不执行文件修改。</>, () => void submitRefine(), !refineInstruction.trim() || !refineNode, "正在记录…", '记录微调请求', <>
         <label className="twb-work-form-field"><span>稳定节点</span><select aria-label="稳定节点" value={refineNode} disabled={busy} onChange={event => setRefineNode(event.target.value)}>{(detail?.manifest?.screens.flatMap(screen => screen.stableNodeIds) ?? []).map(node => <option key={node} value={node}>{node}</option>)}</select></label>
         <label className="twb-work-form-field"><span>微调要求 <i>必填</i></span><textarea required maxLength={4000} rows={3} value={refineInstruction} disabled={busy} onChange={event => setRefineInstruction(event.target.value)} placeholder="例如：仅调整当前卡片高度，其他卡片、导航和全局 token 不动。" /></label>
         <label className="twb-work-form-field"><span>预期结果（每行一条）</span><textarea maxLength={2000} rows={2} value={refineExpected} disabled={busy} onChange={event => setRefineExpected(event.target.value)} /></label>
         <label className="twb-work-form-check"><input type="checkbox" checked={refineAllowTokens} disabled={busy} onChange={event => setRefineAllowTokens(event.target.checked)} />允许修改全局 token</label>
         <label className="twb-work-form-check"><input type="checkbox" checked={refineAllowShared} disabled={busy} onChange={event => setRefineAllowShared(event.target.checked)} />允许修改共享组件</label>
-        <footer><button type="button" disabled={busy} onClick={() => setDialog(null)}>取消</button><button type="submit" className="twb-primary" disabled={busy || !refineInstruction.trim() || !refineNode}>{busy ? '正在记录…' : '记录微调请求'}</button></footer>
-      </form>
-    </div>}
+      </>)}
   </section>
 }
