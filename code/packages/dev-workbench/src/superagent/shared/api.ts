@@ -912,6 +912,7 @@ export interface AgentExtensionView {
   kind: AgentExtensionKind
   name: string
   description?: string
+  /** Runtime availability; a readable file or preset declaration is not runtime evidence. */
   status: AgentExtensionStatus
   /** 包声明来源：preset / skills / skills-ui / workbench / root。 */
   source: string

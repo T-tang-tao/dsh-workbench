@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, Boxes, RefreshCw } from 'lucide-react'
 import type { AgentCenterTeam } from '../agentCenter.js'
 import { Badge, Card, Empty, Hint, Loading, type ModuleProps } from '../ui.js'
-import { extensionGroups, extensionRows, extensionStatusLabel, extensionStatusTone, type ExtensionKind } from './agentCenter/extensionsView.js'
+import { extensionCatalogCounts, extensionGroups, extensionRows, extensionStatusLabel, extensionStatusTone, type ExtensionKind } from './agentCenter/extensionsView.js'
 
 type Loadable<T> =
   | { status: 'absent'; value?: T }
@@ -10,7 +10,7 @@ type Loadable<T> =
   | { status: 'ready'; value: T }
   | { status: 'error'; value?: T; error: string }
 
-const EXTENSIONS_HINT = '工作区只读目录：Skills、插件、工具来自 preset 包声明与本包 skills 目录；used-by 回到团队画布并选中该 Agent。未知显示「未上报」，不写成 0。'
+const EXTENSIONS_HINT = '工作区只读目录：来源是 preset 包声明或本包 Skills 目录，不代表已注册、已授权或实际调用。关联 Agent 来自计划配置；未知显示「未上报」。'
 
 export function Extensions({ store, navigate, services }: ModuleProps) {
   const service = services?.agentCenter
@@ -36,11 +36,7 @@ export function Extensions({ store, navigate, services }: ModuleProps) {
     return !text || [row.name, row.source, ...row.agents.map(agent => agent.name)].some(value => value.toLowerCase().includes(text))
   }), [rows, kind, query])
   const groups = extensionGroups(filtered)
-  const counts = useMemo(() => ({
-    skills: rows.filter(row => row.kind === 'skill').length,
-    plugins: rows.filter(row => row.kind === 'plugin').length,
-    tools: rows.filter(row => row.kind === 'tool').length,
-  }), [rows])
+  const counts = useMemo(() => extensionCatalogCounts(sets, rows), [sets, rows])
 
   const openAgent = (agentId: string): void => {
     store.openTeamAgent(agentId)
@@ -59,16 +55,16 @@ export function Extensions({ store, navigate, services }: ModuleProps) {
       actions={<button aria-label="重新读取扩展" disabled={state.status === 'loading'} onClick={load}>
         <RefreshCw size={14} className={state.status === 'loading' ? 'twb-spin' : undefined} />刷新
       </button>}>
-      <p className="twb-muted">Skills · 插件 · 工具；Agent 不再是扩展条目，单个 Agent 的分配在团队画布右侧档案里。</p>
+      <p className="twb-muted">已知声明与目录条目；关联 Agent 不代表实际使用。注册：未上报 · 项目授权：未上报 · 实际调用：查看执行记录。</p>
       <div className="twb-ext-summary" aria-label="扩展统计">
-        <span><b>{counts.skills}</b>Skills</span>
-        <span><b>{counts.plugins}</b>插件</span>
-        <span><b>{counts.tools}</b>工具</span>
-        <span><b>{sets.length}</b>已上报 Agent</span>
+        <span><b>{counts.skills ?? '未上报'}</b>Skills（已知）</span>
+        <span><b>{counts.plugins ?? '未上报'}</b>插件（已知）</span>
+        <span><b>{counts.tools ?? '未上报'}</b>工具（已知）</span>
+        <span><b>{counts.agents ?? '未上报'}</b>目录已知 Agent</span>
       </div>
       <div className="twb-asset-filters">
         <label className="twb-search"><span className="twb-sr-only">搜索扩展</span>
-          <input aria-label="搜索扩展" value={query} placeholder="搜索名称、来源或被哪些 Agent 使用" onChange={event => setQuery(event.target.value)} />
+          <input aria-label="搜索扩展" value={query} placeholder="搜索名称、来源或关联 Agent" onChange={event => setQuery(event.target.value)} />
         </label>
         <select aria-label="按扩展类型筛选" value={kind} onChange={event => setKind(event.target.value as '' | ExtensionKind)}>
           <option value="">全部类型</option><option value="skill">Skills</option><option value="plugin">插件</option><option value="tool">工具</option>
@@ -76,18 +72,19 @@ export function Extensions({ store, navigate, services }: ModuleProps) {
         {(query || kind) && <button onClick={() => { setQuery(''); setKind('') }}>清空筛选</button>}
       </div>
 
+      {state.status !== 'ready' && state.value && <p className="twb-muted">当前显示旧快照，等待重新读取。</p>}
       {state.status === 'error' && <div className="twb-alert" role="alert"><AlertTriangle size={15} /><span>扩展读取失败：{state.error}</span><button onClick={load}>重试</button></div>}
       {state.status === 'loading' && rows.length === 0 && <Loading label="正在读取扩展…" />}
-      {state.status !== 'loading' && sets.length === 0 && <Empty title="扩展数据未上报"
+      {state.status !== 'loading' && counts.agents === null && <Empty title="扩展数据未上报"
         action={<button onClick={load}><RefreshCw size={14} />重新读取</button>}>
         <p>Host 未返回 Agent 扩展投影；本页不显示 0 或演示数据。</p>
       </Empty>}
-      {sets.length > 0 && filtered.length === 0 && <Empty title="没有匹配的扩展" action={<button onClick={() => { setQuery(''); setKind('') }}>清空筛选</button>}><p>当前筛选条件下没有扩展；清空后查看全部。</p></Empty>}
+      {counts.agents !== null && filtered.length === 0 && <Empty title="没有匹配的扩展" action={<button onClick={() => { setQuery(''); setKind('') }}>清空筛选</button>}><p>当前筛选条件下没有扩展；清空后查看全部。</p></Empty>}
 
       {groups.map(group => <section className="twb-ext-group" key={group.kind} aria-label={`${group.label}（${group.rows.length}）`}>
         <h3 className="twb-ext-group-head">{group.label}<span>{group.rows.length}</span></h3>
         <div className="twb-ext-list">
-          <div className="twb-ext-columns" aria-hidden="true"><span>名称</span><span>状态</span><span>来源</span><span>被哪些 Agent 使用</span></div>
+          <div className="twb-ext-columns" aria-hidden="true"><span>名称</span><span>运行时可用性</span><span>声明/目录来源</span><span>计划关联 Agent</span></div>
           {group.rows.map(row => <div className="twb-ext-row" key={row.key}>
             <span className="twb-ext-name">{row.name}</span>
             <Badge tone={extensionStatusTone(row.status)}>{extensionStatusLabel(row.status)}</Badge>

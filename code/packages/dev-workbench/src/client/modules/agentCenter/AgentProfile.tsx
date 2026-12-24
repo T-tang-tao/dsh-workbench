@@ -108,10 +108,10 @@ function Extensions({ member, onOpenExtensions }: { member: TeamMemberView; onOp
   ]
   return <section className="twb-team-profile-block">
     <h3>扩展 <span className="twb-team-ext-note">包声明 + Skills 目录 · 只读</span></h3>
-    <p className="twb-profile-note">来自 preset 包声明与本包 skills 目录；unknown 不写成 0。</p>
+    <p className="twb-profile-note">来自 preset 包声明与 Skills 目录；条目状态仅表示运行时可用性。注册、项目授权未上报；实际调用在执行记录查看。</p>
     <div className="twb-team-ext-sections">
       {groups.map(group => <div className="twb-team-ext-block" key={group.label}>
-        <div className="twb-team-ext-head"><span>{group.label}</span><b>{group.items.length}</b>{group.coverage === 'unknown' && <em>未上报</em>}</div>
+        <div className="twb-team-ext-head"><span>{group.label}</span><b>{group.items.length || (group.coverage === 'unknown' ? '未上报' : 0)}</b>{group.coverage === 'unknown' && <em>未上报</em>}</div>
         {group.items.length > 0
           ? <div className="twb-team-ext-list">{group.items.map(item => <div className="twb-team-ext-row" key={item.id}>
             <span>{item.name}</span>

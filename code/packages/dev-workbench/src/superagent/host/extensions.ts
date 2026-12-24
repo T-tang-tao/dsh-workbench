@@ -37,14 +37,14 @@ const TOOL_LABELS: Record<string, string> = {
 const ROOT_TOOLS: AgentExtensionView = {
   id: 'root:superagent',
   kind: 'tool',
-  name: 'SuperAgent 工具（根注册）',
-  description: '由 SuperAgent 根作用域注册；preset 可见性未上报',
+  name: 'SuperAgent 工具（根声明）',
+  description: 'SuperAgent 根作用域声明；运行时注册及 preset 可见性未上报',
   status: 'unknown',
   source: 'root',
 }
 
 function statusOf(value: unknown): AgentExtensionStatus {
-  return value === 'unavailable' ? 'unavailable' : value === 'unknown' ? 'unknown' : 'available'
+  return value === 'unavailable' ? 'unavailable' : value === 'available' ? 'available' : 'unknown'
 }
 
 function frontmatter(text: string): Record<string, unknown> {
@@ -58,8 +58,9 @@ function frontmatter(text: string): Record<string, unknown> {
   }
 }
 
-function readSkills(root: string): SkillRecord[] {
+function readSkills(root: string) {
   const records: SkillRecord[] = []
+  const completeGroups = new Set<'skills' | 'skills-ui'>()
   for (const group of ['skills', 'skills-ui'] as const) {
     let entries: Dirent[]
     try {
@@ -67,12 +68,14 @@ function readSkills(root: string): SkillRecord[] {
     } catch {
       continue
     }
+    let complete = true
     for (const entry of entries) {
       if (!entry.isDirectory()) continue
       let text: string
       try {
         text = readFileSync(join(root, group, entry.name, 'SKILL.md'), 'utf8')
       } catch {
+        complete = false
         continue
       }
       const meta = frontmatter(text)
@@ -85,13 +88,14 @@ function readSkills(root: string): SkillRecord[] {
             ? meta.title.trim()
             : typeof meta.name === 'string' && meta.name.trim() ? meta.name.trim() : entry.name,
           ...(typeof meta.description === 'string' && meta.description.trim() ? { description: meta.description.trim() } : {}),
-          status: 'available',
+          status: 'unknown',
           source: group,
         },
       })
     }
+    if (complete) completeGroups.add(group)
   }
-  return records.sort((left, right) => left.view.name.localeCompare(right.view.name))
+  return { records: records.sort((left, right) => left.view.name.localeCompare(right.view.name)), completeGroups }
 }
 
 function readDeclarations(root: string): Map<string, PresetDeclaration> | undefined {
@@ -146,7 +150,7 @@ function pluginOf(id: string): AgentExtensionView {
     id: `plugin:${id}`,
     kind: 'plugin',
     name: id === 'workbench-tools' ? 'workbench-tools（dsh_dev_* 工具集）' : id === 'skill-filesystem' ? 'skill-filesystem（Skills 提供者）' : 'dsh-dev-workbench',
-    status: 'available',
+    status: 'unknown',
     source: 'preset',
   }
 }
@@ -157,8 +161,8 @@ function toolOf(id: string): AgentExtensionView | undefined {
       id: 'tool:workbench-tools',
       kind: 'tool',
       name: TOOL_LABELS[id],
-      description: '工作台注册的 dsh_dev_* 工具；具体可用性受项目 Policy 约束',
-      status: 'available',
+      description: '工作台声明的 dsh_dev_* 工具；运行时可用性与项目授权需单独核验',
+      status: 'unknown',
       source: 'workbench',
     }
   }
@@ -169,7 +173,7 @@ function toolOf(id: string): AgentExtensionView | undefined {
     id: `tool:${id}`,
     kind: 'tool',
     name: label,
-    status: unavailable ? 'unavailable' : 'available',
+    status: unavailable ? 'unavailable' : 'unknown',
     source: 'preset',
   }
 }
@@ -180,6 +184,7 @@ export function agentExtensionsFrom(
   declarations: ReadonlyMap<string, PresetDeclaration>,
   skills: readonly SkillRecord[],
   sourceRevision?: string,
+  completeSkillGroups: ReadonlySet<'skills' | 'skills-ui'> = new Set(['skills', 'skills-ui']),
 ): AgentExtensionSet[] {
   return agents.map(agent => {
     const declaration = declarations.get(agent.preset)
@@ -194,7 +199,7 @@ export function agentExtensionsFrom(
         ...(sourceRevision ? { sourceRevision } : {}),
       }
     }
-    const agentSkills = skills.filter(skill => declaration.skillGroups.has(skill.group)).map(skill => skill.view)
+    const agentSkills = skills.filter(skill => declaration.skillGroups.has(skill.group)).map(skill => ({ ...skill.view, status: 'unknown' as const }))
     const plugins: AgentExtensionView[] = [pluginOf('dev-workbench')]
     if (declaration.plugins.includes('workbench-tools')) plugins.push(pluginOf('workbench-tools'))
     if (declaration.plugins.includes('skill-filesystem')) plugins.push(pluginOf('skill-filesystem'))
@@ -207,7 +212,7 @@ export function agentExtensionsFrom(
       plugins,
       tools,
       coverage: {
-        skills: declaration.skillGroups.size > 0 ? 'complete' : 'unknown',
+        skills: declaration.skillGroups.size > 0 && [...declaration.skillGroups].every(group => completeSkillGroups.has(group)) ? 'complete' : 'unknown',
         plugins: 'complete',
         tools: 'unknown',
       },
@@ -230,7 +235,7 @@ export function buildAgentExtensions(agents: readonly AgentView[], root = resolv
   try {
     const declarations = readDeclarations(root)
     const skills = readSkills(root)
-    return agentExtensionsFrom(agents, declarations ?? new Map(), skills)
+    return agentExtensionsFrom(agents, declarations ?? new Map(), skills.records, undefined, skills.completeGroups)
   } catch {
     return agentExtensionsFrom(agents, new Map(), [])
   }

@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { AGENT_SEEDS } from '../../src/superagent/host/agents.js'
@@ -49,6 +52,32 @@ describe('agent extension projection', () => {
     const unknown = result.find(item => item.agentId === 'agent-unknown')!
     expect(unknown.coverage).toEqual({ skills: 'unknown', plugins: 'unknown', tools: 'unknown' })
     expect(unknown.skills).toEqual([])
+  })
+
+  it('marks missing declared skill directories unknown instead of an empty complete catalog', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-extension-coverage-'))
+    try {
+      writeFileSync(join(root, 'cordis.patch.yml'), readFileSync(join(PACKAGE_ROOT, 'cordis.patch.yml')))
+      const result = buildAgentExtensions([agent({ agentId: 'agent-developer', preset: 'development-engineer' })], root)
+      expect(result[0].skills).toEqual([])
+      expect(result[0].coverage.skills).toBe('unknown')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('does not infer runtime availability from readable skills or preset declarations', () => {
+    const agents = AGENT_SEEDS.map(seed => agent({ agentId: seed.agentId, preset: seed.preset }))
+    const result = buildAgentExtensions(agents, PACKAGE_ROOT)
+    const developer = result.find(item => item.agentId === 'agent-developer')!
+    expect(developer.skills.length).toBeGreaterThan(0)
+    expect(developer.plugins.length).toBeGreaterThan(0)
+    expect(developer.tools.length).toBeGreaterThan(0)
+    expect([...developer.skills, ...developer.plugins, ...developer.tools].some(item => item.status === 'available')).toBe(false)
+    expect(developer.skills.every(item => item.status === 'unknown')).toBe(true)
+    expect(developer.plugins.every(item => item.status === 'unknown')).toBe(true)
+    expect(developer.tools.find(item => item.id === 'tool:workbench-tools')?.status).toBe('unknown')
+    expect(developer.tools.find(item => item.id === 'tool:tool-bash')?.status).toBe(process.platform === 'win32' ? 'unavailable' : 'unknown')
   })
 
   it('reads the installed package declaration and skills without faking names', () => {

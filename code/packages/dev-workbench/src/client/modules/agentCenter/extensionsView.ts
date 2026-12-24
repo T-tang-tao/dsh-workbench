@@ -54,6 +54,18 @@ export function extensionRows(sets: readonly AgentExtensionSet[], agents: readon
   return [...rows.values()].sort((left, right) => left.kind.localeCompare(right.kind) || left.name.localeCompare(right.name))
 }
 
+// These are known catalog entries, not runtime capabilities or actual uses.
+export function extensionCatalogCounts(sets: readonly AgentExtensionSet[], rows: readonly ExtensionRow[]) {
+  const count = (kind: ExtensionKind, key: 'skills' | 'plugins' | 'tools'): number | null => {
+    const known = rows.filter(row => row.kind === kind).length
+    return known || (sets.length > 0 && sets.every(set => set.coverage[key] === 'complete') ? 0 : null)
+  }
+  const reported = sets.filter(set => set.skills.length || set.plugins.length || set.tools.length
+    || Object.values(set.coverage).some(value => value === 'complete')).length
+  return { skills: count('skill', 'skills'), plugins: count('plugin', 'plugins'),
+    tools: count('tool', 'tools'), agents: reported || null }
+}
+
 export function extensionGroups(rows: readonly ExtensionRow[]): ExtensionGroup[] {
   return GROUP_ORDER.map(kind => ({
     kind,

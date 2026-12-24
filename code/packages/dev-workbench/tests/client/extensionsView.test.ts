@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extensionGroups, extensionRows, extensionStatusLabel, extensionStatusTone } from '../../src/client/modules/agentCenter/extensionsView.js'
+import { extensionCatalogCounts, extensionGroups, extensionRows, extensionStatusLabel, extensionStatusTone } from '../../src/client/modules/agentCenter/extensionsView.js'
 import type { AgentExtensionSet, AgentView } from '../../src/superagent/shared/api.js'
 
 const agents: AgentView[] = [
@@ -20,6 +20,14 @@ function set(agentId: string, patch: Partial<AgentExtensionSet> = {}): AgentExte
 }
 
 describe('extensions view', () => {
+  it('does not present zero for catalogs that were not reported', () => {
+    expect(extensionCatalogCounts([], [])).toEqual({ skills: null, plugins: null, tools: null, agents: null })
+    const unknown = set('agent-developer', { coverage: { skills: 'unknown', plugins: 'unknown', tools: 'unknown' } })
+    expect(extensionCatalogCounts([unknown], [])).toEqual({ skills: null, plugins: null, tools: null, agents: null })
+    const known = set('agent-developer', { tools: [{ id: 'tool:tool-fs', kind: 'tool', name: 'File', status: 'unknown', source: 'preset' }] })
+    expect(extensionCatalogCounts([known], extensionRows([known], agents))).toEqual({ skills: 0, plugins: 0, tools: 1, agents: 1 })
+  })
+
   it('merges one extension across agents and keeps used-by deduplicated', () => {
     const rows = extensionRows([
       set('agent-developer', { skills: [{ id: 'skill:skills:requirement-writing', kind: 'skill', name: '需求编写', status: 'available', source: 'skills' }] }),
