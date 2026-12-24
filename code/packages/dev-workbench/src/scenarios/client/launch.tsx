@@ -39,9 +39,11 @@ export function ScenarioLaunchPanel({ scenario, store, state, navigate, services
     }
     try {
       const payload = scenarioWorkPayload(scenario.id, projectId, goal, { entryId, environment })
-      const idempotencyKey = request.current.keyFor({ title: payload.title, goal: payload.goal, description: payload.description, priority: payload.priority ?? 'normal' })
-      const result = await value(store.api.createWork({ ...payload, idempotencyKey }))
-      request.current.clear()
+      const scope = JSON.stringify([root, projectId, scenario.id, scenario.version, entryId])
+      const receipt = await request.current.prepareReloadable({ title: payload.title, goal: payload.goal, description: payload.description, priority: payload.priority ?? 'normal' }, scope)
+      if (!stillCurrent()) return
+      const result = await value(store.api.createWork({ ...payload, idempotencyKey: receipt.key }))
+      receipt.confirm()
       if (!stillCurrent()) return
       setGoal('')
       store.notify('场景工作已创建，尚未启动 Agent。')

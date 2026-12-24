@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { WorkService, WorkServiceError } from '../../src/work/service.ts'
+import { WorkCreateIntent } from '../../src/client/work-create-intent.ts'
+import { scenarioWorkPayload } from '../../src/scenarios/work-launch.ts'
 import type { WorkRepositoryPort } from '../../src/work/repository.ts'
 import type { LegacyTicketSnapshot } from '../../src/shared/ports.ts'
 import type { WorkCreateRequest, WorkRecord } from '../../src/work/model.ts'
@@ -188,6 +190,35 @@ describe('WorkService', () => {
     expect(replay.replayed).toBe(true)
     expect(replay.work.workId).toBe(first.work.workId)
     expect(records.size).toBe(1)
+  })
+
+
+  it('replays a scenario Work after lost response and browser reconstruction without a second record or session', async () => {
+    const { service, records } = setup()
+    const values = new Map<string, string>()
+    const storage = { getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value) },
+      removeItem: (key: string) => { values.delete(key) } }
+    const payload = scenarioWorkPayload('requirements', 'project-alpha', 'Synthetic requirement goal')
+    const scope = JSON.stringify(['workspace', 'project-alpha', 'requirements', 1, ''])
+    const signature = { title: payload.title, goal: payload.goal, description: payload.description, priority: payload.priority ?? 'normal' }
+    const firstReceipt = await new WorkCreateIntent().prepareReloadable(signature, scope, storage)
+    const committed = await service.create({ ...payload, idempotencyKey: firstReceipt.key })
+    // Lost response: the client did not acknowledge success; reconstruction must reuse the same receipt.
+    const retryReceipt = await new WorkCreateIntent().prepareReloadable(signature, scope, storage)
+    const replayed = await service.create({ ...payload, idempotencyKey: retryReceipt.key })
+    expect(replayed.replayed).toBe(true)
+    expect(replayed.work.workId).toBe(committed.work.workId)
+    expect(records.size).toBe(1)
+    expect(replayed.work.mainControl).toBeUndefined()
+    retryReceipt.confirm()
+    const newIntent = await new WorkCreateIntent().prepareReloadable(signature, scope, storage)
+    const newlyCreated = await service.create({ ...payload, idempotencyKey: newIntent.key })
+    expect(newlyCreated.work.workId).not.toBe(committed.work.workId)
+    expect(records.size).toBe(2)
+    // Late duplicate acknowledgment cannot clear the new pending intent.
+    firstReceipt.confirm()
+    expect((await new WorkCreateIntent().prepareReloadable(signature, scope, storage)).key).toBe(newIntent.key)
   })
 
   it('rejects reuse of an idempotency key with a different payload', async () => {

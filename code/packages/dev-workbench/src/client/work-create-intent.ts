@@ -29,9 +29,14 @@ export function workCreateSignature(payload: WorkCreatePayload): string {
   ])
 }
 
+function sessionIntentStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined {
+  try { return globalThis.sessionStorage } catch { return undefined }
+}
+
 export class WorkCreateIntent {
   private signature = ''
   private currentKey = ''
+  private reloadScope = ''
 
   constructor(private readonly generate: () => string = defaultKey) {}
 
@@ -43,6 +48,44 @@ export class WorkCreateIntent {
       this.currentKey = this.generate()
     }
     return this.currentKey
+  }
+
+  /**
+   * Preserve an unconfirmed request identity through a page reload in the same
+   * browser session. Storage contains only the SHA-256 of scope + normalized
+   * payload and the random Host idempotency key, never the goal or description.
+   * The Host remains the authority for exact payload equality and permissions.
+   */
+  async prepareReloadable(payload: WorkCreatePayload, scope: string,
+    storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined = sessionIntentStorage(),
+  ): Promise<{ key: string; confirm: () => void }> {
+    if (scope !== this.reloadScope) {
+      this.clear()
+      this.reloadScope = scope
+    }
+    let key = this.keyFor(payload)
+    let storageKey = ''
+    try {
+      if (scope && storage && globalThis.crypto?.subtle) {
+        const bytes = new TextEncoder().encode(JSON.stringify([scope, workCreateSignature(payload)]))
+        const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
+        const fingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+        storageKey = 'dsh.workbench.pending-create.v1:' + fingerprint
+        const saved = storage.getItem(storageKey)
+        if (saved && saved.length >= 8 && saved.length <= 200 && saved.trim() === saved) {
+          key = saved
+          this.currentKey = saved
+        } else {
+          storage.setItem(storageKey, key)
+        }
+      }
+    } catch { /* optional browser storage: current mounted intent still retries safely */ }
+    return { key, confirm: () => {
+      try {
+        if (storageKey && storage?.getItem(storageKey) === key) storage.removeItem(storageKey)
+      } catch { /* session storage may no longer be available */ }
+      if (this.currentKey === key) this.clear()
+    } }
   }
 
   get key(): string { return this.currentKey }

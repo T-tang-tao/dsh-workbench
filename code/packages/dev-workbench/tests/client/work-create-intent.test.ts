@@ -57,3 +57,61 @@ describe('WorkCenter 创建路径', () => {
     expect(source).toContain('createIntent.current!.clear()')
   })
 })
+
+describe('场景创建跨刷新重试', () => {
+  const payload = { title: '需求：Synthetic private title', goal: 'Synthetic private goal', description: 'Synthetic private description', priority: 'normal' }
+  const scope = JSON.stringify(['workspace-A', 'project-A', 'requirements', 1])
+  function memory() {
+    const values = new Map<string, string>()
+    return { values, getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value) },
+      removeItem: (key: string) => { values.delete(key) } }
+  }
+  type Store = ReturnType<typeof memory>
+  type Receipt = { key: string; confirm: () => void }
+  async function prepare(intent: WorkCreateIntent, input = payload, identity = scope, storage: Store): Promise<Receipt> {
+    return intent.prepareReloadable(input, identity, storage)
+  }
+
+  it('reuses the uncertain creation key after client reconstruction', async () => {
+    const storage = memory()
+    const first = await prepare(new WorkCreateIntent(sequence('first-key')), payload, scope, storage)
+    // The Host may already have committed, but its response was lost; no confirmation.
+    const afterReload = await prepare(new WorkCreateIntent(sequence('reload-key')), payload, scope, storage)
+    expect(afterReload.key).toBe(first.key)
+    expect([...storage.values.entries()].flat().join(' ')).not.toContain('Synthetic private')
+  })
+
+  it('separates project, scenario version and different goal from an unresolved request', async () => {
+    const storage = memory()
+    const intent = new WorkCreateIntent(sequence('scope-key'))
+    const first = await prepare(intent, payload, scope, storage)
+    const project = await prepare(intent, payload, JSON.stringify(['workspace-A', 'project-B', 'requirements', 1]), storage)
+    const version = await prepare(intent, payload, JSON.stringify(['workspace-A', 'project-A', 'requirements', 2]), storage)
+    const otherGoal = await prepare(intent, { ...payload, goal: 'different goal' }, scope, storage)
+    expect(new Set([first.key, project.key, version.key, otherGoal.key]).size).toBe(4)
+    const reloaded = await prepare(new WorkCreateIntent(sequence('new-key')), payload, scope, storage)
+    expect(reloaded.key).toBe(first.key)
+  })
+
+  it('clears only the exact successful receipt, not another pending intent', async () => {
+    const storage = memory()
+    const intent = new WorkCreateIntent(sequence('receipt-key'))
+    const first = await prepare(intent, payload, scope, storage)
+    const other = await prepare(intent, { ...payload, goal: 'other pending goal' }, scope, storage)
+    first.confirm()
+    const afterConfirmation = await prepare(new WorkCreateIntent(sequence('confirmed-key')), payload, scope, storage)
+    const stillPending = await prepare(new WorkCreateIntent(sequence('other-key')), { ...payload, goal: 'other pending goal' }, scope, storage)
+    expect(afterConfirmation.key).not.toBe(first.key)
+    expect(stillPending.key).toBe(other.key)
+  })
+
+  it('preserves in-memory retry when browser session storage is unavailable', async () => {
+    const storage = memory()
+    storage.setItem = () => { throw new Error('storage blocked') }
+    const intent = new WorkCreateIntent(sequence('fallback-key'))
+    const first = await prepare(intent, payload, scope, storage)
+    const retry = await prepare(intent, payload, scope, storage)
+    expect(retry.key).toBe(first.key)
+  })
+})
