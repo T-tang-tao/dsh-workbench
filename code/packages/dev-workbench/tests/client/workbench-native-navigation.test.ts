@@ -13,4 +13,10 @@ describe('native Workbench navigation', () => {
     expect(client).toContain("key: legacy.key")
     expect(superagent).toContain("name: 'main', key: 'superagent'")
   })
+
+  it('reads optional immersive progress routing through the Cordis registry, not an uninjected property', () => {
+    const superagent = readFileSync(new URL('../../src/superagent/client/index.ts', import.meta.url), 'utf8')
+    expect(superagent).not.toMatch(/\[['"]workbench\.mode\.openProgress['"]\]/)
+    expect(superagent).toMatch(/\.get\('workbench\.mode\.openProgress'\s*,\s*false\)/)
+  })
 })

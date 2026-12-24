@@ -195,7 +195,7 @@ export function apply(ctx: Context): void {
         await services.sessions.refresh().catch(() => undefined)
         // WorkCenter can arrive here from the immersive mode's explicit handoff
         // button. Keep that action in the Workbench instead of changing native UI.
-        const openImmersive = (scoped as unknown as Record<string, unknown>)['workbench.mode.openProgress']
+        const openImmersive = scoped.get('workbench.mode.openProgress', false)
         if (typeof openImmersive === 'function') {
           preferredProject = context.primaryProjectId ?? ''
           preferredWork = workId
