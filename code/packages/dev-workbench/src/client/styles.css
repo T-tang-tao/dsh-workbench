@@ -1722,6 +1722,7 @@
 .twb-section-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .twb-section-meta { display: flex; align-items: flex-end; justify-content: flex-end; gap: var(--twb-space-3); flex: 0 1 auto; min-width: 0; max-width: 62%; color: var(--twb-muted); font-size: 12px; }
 .twb-toast {
+  pointer-events: none;
   position: fixed;
   left: 50%;
   bottom: 28px;
@@ -1742,7 +1743,7 @@
 .twb-toast-warning { border-color: color-mix(in srgb, var(--twb-warning) 45%, var(--twb-border)); }
 .twb-toast > span { min-width: 0; overflow-wrap: anywhere; }
 /* 提示默认 6 秒后自动收起；关闭按钮保留键盘可达的手动出口。 */
-.twb-toast-close { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; min-width: 22px; min-height: 22px; padding: 2px; border: 0; border-radius: 999px; background: transparent; color: var(--twb-muted); cursor: pointer; }
+.twb-toast-close { pointer-events: auto; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; min-width: 22px; min-height: 22px; padding: 2px; border: 0; border-radius: 999px; background: transparent; color: var(--twb-muted); cursor: pointer; }
 .twb-toast-close:hover, .twb-toast-close:focus-visible { background: color-mix(in srgb, var(--twb-ink) 8%, transparent); color: var(--twb-ink); }
 @media (max-width: 1100px) {
   .twb { --twb-page-pad-x: 16px; }

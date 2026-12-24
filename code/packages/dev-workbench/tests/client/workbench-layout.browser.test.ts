@@ -624,3 +624,16 @@ it.skipIf(!browser)('keeps UI design dialog labels, cancellation and scoped subm
     expect(JSON.parse(raw!)).toEqual({impact:'twb-ui-impact-title',title:'记录 UI 影响判定',blank:true,submitLabel:'保存判定',cancelled:true,saved:true,register:'twb-ui-register-title',empty:true,registerLabel:'登记版本',closed:true,calls:[['impact',{workId:'w',expectedWorkRevision:8,level:'unknown',reason:'No UI change'}],['drafts',{workId:'w',projectId:'demo'}]]})
   }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
 },25000)
+
+
+it.skipIf(!browser)('keeps floating status notices nonblocking while their close control stays clickable', async () => {
+  const scratch=join(root,'..','tmp','workbench-toast-217','scratch');await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'toast-'))
+  try {
+    const css=await readFile(join(root,'packages/dev-workbench/src/client/styles.css'),'utf8'),target=join(home,'fixture.html')
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><main class="twb twb-page"><textarea id="target" aria-label="步骤目标" style="position:fixed;z-index:1;width:100px;height:40px"></textarea><div class="twb-toast" role="status"><span>已保存工作任务，继续编辑执行计划</span><button class="twb-toast-close" aria-label="关闭提示">×</button></div></main><pre id="result"></pre><script>const toast=document.querySelector(".twb-toast"),close=toast.querySelector("button"),target=document.querySelector("#target"),r=toast.querySelector("span").getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;target.style.left=(x-50)+"px";target.style.top=(y-20)+"px";const hit=document.elementFromPoint(x,y),c=close.getBoundingClientRect(),hitClose=document.elementFromPoint(c.x+c.width/2,c.y+c.height/2);let closed=false;close.addEventListener("click",()=>{closed=true;toast.remove()});close.focus();const focused=document.activeElement===close;hitClose?.click();document.querySelector("#result").textContent=JSON.stringify({hit:hit===target,close:hitClose===close,focused,closed,role:toast.getAttribute("role")});</script>','utf8')
+    for(const width of [420,1100]){
+      const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--window-size='+width+',700','--virtual-time-budget=1000','--user-data-dir='+join(home,'profile-'+width),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+      const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy();expect(JSON.parse(raw!)).toEqual({hit:true,close:true,focused:true,closed:true,role:'status'})
+    }
+  }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
+},25000)
