@@ -49,7 +49,7 @@ export function buildRequirementTrace(input: Input): RequirementDeliveryTrace {
         const reference=record.locator.startsWith('run:')?record.locator.slice(4):''
         if(!ref.test(reference))continue
         const requirementVersion=record.status==='passed'?record.requirementVersions?.find(proof=>proof.requirementId===requirementId):undefined
-        runs.push({reference,kind:'formal-task',status:record.status,acIds:record.acIds??[],evalId:evaluation.evalId,assignmentId:evaluation.assignmentId,recordedAt:evaluation.createdAt,sourceCommit:quality.sourceCommit&&sha.test(quality.sourceCommit)?quality.sourceCommit:undefined,versionBinding:requirementVersion?'verified':'unknown',...(requirementVersion?{requirementVersion}:{})})
+        runs.push({reference,kind:'formal-task',status:record.status,acIds:record.acIds??[],evalId:evaluation.evalId,assignmentId:evaluation.assignmentId,recordedAt:evaluation.createdAt,sourceCommit:quality.sourceCommit&&sha.test(quality.sourceCommit)?quality.sourceCommit:undefined,versionBinding:requirementVersion?'verified':'unknown',...(requirementVersion?{requirementVersion}:{}),...(record.sourceAssignmentId&&record.sourceEvalId&&ref.test(record.sourceAssignmentId)&&ref.test(record.sourceEvalId)?{sourceAssignmentId:record.sourceAssignmentId,sourceEvalId:record.sourceEvalId}:{})})
       }
     }
     const pr=ticket.pullRequest

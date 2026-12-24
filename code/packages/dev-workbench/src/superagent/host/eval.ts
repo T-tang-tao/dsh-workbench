@@ -1,4 +1,4 @@
-import { formalRunVersionProof } from './requirement-run-proof.ts'
+import { formalRunProofForEvaluation, type PriorFormalEvidence } from './requirement-run-proof.ts'
 import type { FormalPassedCase } from '../../shared/ports.ts'
 import type { AssignmentRecord, EvalRecord, ReportRecord, ReviewRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { DevSideTestEvidence } from './devEvidence.ts'
@@ -45,6 +45,7 @@ export interface EvalInput {
   /** Host-resolved file locators and HEAD from the assigned workspace. */
   engineeringEvidence?: { files: readonly string[]; worktreeHead?: string }
   formalSource?: SourceRevision
+  priorFormalEvidence?: PriorFormalEvidence
 }
 
 export interface EvalResult {
@@ -235,8 +236,8 @@ export function evaluate(input: EvalInput): EvalResult {
     const records = runLocators.map(locator => {
       const acIds = [...new Set(evidence.filter(item => item.locator === locator).map(item => item.acId))]
       const status=acIds.length?formalRunStatus(locator,input,acIds):'missing' as const
-      const requirementVersions=status==='passed'?formalRunVersionProof(locator,input,acIds):[]
-      return {locator,acIds,status,...(requirementVersions.length?{requirementVersions}:{})}
+      const proof=status==='passed'?formalRunProofForEvaluation(locator,input,acIds):{bindings:[]}
+      return {locator,acIds,status,...(proof.bindings.length?{requirementVersions:proof.bindings}:{}),...("sourceAssignmentId" in proof&&proof.sourceAssignmentId?{sourceAssignmentId:proof.sourceAssignmentId,sourceEvalId:proof.sourceEvalId}:{})}
     })
     const unverifiedRuns = records.filter(item => item.status !== 'passed').map(item => item.locator)
     const passed = records.length > 0 && unverifiedRuns.length === 0

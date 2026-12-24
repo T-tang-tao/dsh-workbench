@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 
-export interface RunSourceLocation { checkoutPath: string; projectRoot: string }
+export interface RunSourceLocation { checkoutPath: string; projectRoot: string; verify?: () => Promise<boolean> }
 /** Wire shape stays additive for legacy Git records. The Host validates the
  * exclusive identity at the boundary; Typert cannot project an optional-discriminator union
  * into DSH's supported Tool schema subset. */
@@ -122,13 +122,15 @@ function git(cwd: string, args: string[]): Promise<string | undefined> {
 export async function sourceRevision(location: RunSourceLocation | undefined): Promise<VerifiedSourceRevision | undefined> {
   if (!location || !isAbsolute(location.checkoutPath) || !isAbsolute(location.projectRoot)) return undefined
   try {
+    if (location.verify && !await location.verify()) return undefined
     const checkout = await realpath(location.checkoutPath)
     const projectRoot = await realpath(location.projectRoot)
     const top = await git(checkout, ['rev-parse', '--show-toplevel'])
     if (!top) {
       // A broken or dirty Git checkout must never fall through to directory mode.
       if (await hasGitMarker(checkout)) return undefined
-      return await directoryRevision(checkout)
+      const result = await directoryRevision(checkout)
+      return !location.verify || await location.verify() ? result : undefined
     }
     if (!isAbsolute(top)) return undefined
     const root = await realpath(top)
@@ -136,7 +138,7 @@ export async function sourceRevision(location: RunSourceLocation | undefined): P
     const commit = await git(root, ['rev-parse', '--verify', 'HEAD^{commit}'])
     if (!commit || !FULL_SHA.test(commit)) return undefined
     if (await git(root, ['status', '--porcelain=v1', '--untracked-files=normal']) !== '') return undefined
-    return await git(root, ['rev-parse', '--verify', 'HEAD^{commit}']) === commit ? { root, commit } : undefined
+    return await git(root, ['rev-parse', '--verify', 'HEAD^{commit}']) === commit && (!location.verify || await location.verify()) ? { root, commit } : undefined
   } catch {
     return undefined
   }

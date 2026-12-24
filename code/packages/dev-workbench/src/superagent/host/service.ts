@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { buildAgentExtensions } from './extensions.ts'
 import { join, relative, resolve } from 'node:path'
-import { sameSourceRevision, sourceRevision } from '../../shared/source-revision.ts'
+import { sameSourceRevision, sourceRevision, type RunSourceLocation } from '../../shared/source-revision.ts'
 import type {
   AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView, MigrationCheckView,
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
@@ -19,10 +19,11 @@ import { AGENT_SEEDS, TEST_DEVELOPMENT_AGENT, REVIEWER_AGENT, REVIEWER_PRESET, p
 import { capabilityCatalogOf } from './capabilities.ts'
 import { evaluate, formalRunStatus, type ReviewTarget } from './eval.ts'
 import { collectDevSideTestEvidence } from './devEvidence.ts'
-import { formalTestingBlocker, formalTestingEvidence, requiredFormalTestingStep, testingStepPurpose } from './testing-step.ts'
-import { IntegrationFailure, assertExactGitRoot, acceptVersionTaskHandoff, verifyReceivedVersionCheckpoint, assertLinkedGitWorktree, exactBranchCommit, effectivePushUrls, commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
+import { formalTestingBlocker, formalTestingEvaluation, formalTestingEvaluationForReport, requiredFormalTestingStep, testingStepPurpose } from './testing-step.ts'
+import { IntegrationFailure, assertExactGitRoot, acceptVersionTaskHandoff, verifyReceivedVersionCheckpoint, assertLinkedGitWorktree, exactBranchCommit, versionSeedCommit, effectivePushUrls, commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
 import { resolveVersionTarget, verifyVersionTarget, versionGitInput } from './version-target.ts'
 import { RepositoryIntegrationGate } from './repository-integration-gate.ts'
+import { releasedVersionRunSource } from './version-formal-source.ts'
 import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, sameIntegrationTarget, type GitHubRemote, type GhPort } from './gh.ts'
 import { autoAction, decideNext, findingsFingerprint, type DecisionKind } from './autonomy.ts'
 import { promotionBlockers } from './promotion.ts'
@@ -2342,9 +2343,10 @@ export class SuperagentService {
     const formalBlocker = ticket.stage === 'testing' ? formalTestingBlocker(ticket, this.store.assignments(ticketId), this.store.evals(ticketId)) : undefined
     if (formalBlocker) throw new Error(formalBlocker)
     if (requiredFormalTestingStep(ticket)) {
-      const evidence = formalTestingEvidence(ticket, this.store.assignments(ticketId), this.store.evals(ticketId))
+      const formalEvaluation = formalTestingEvaluation(ticket, this.store.assignments(ticketId), this.store.evals(ticketId))
+      const evidence = formalEvaluation?.formalQuality
       const project = await this.workbench.project(ticket.projectId).catch(() => undefined)
-      const formalSource = project?.sourceCheckoutPath && project.id === ticket.projectId
+      const formalSource = ticket.versionTarget ? await this.verifiedVersionFormalSource(ticket,formalEvaluation) : project?.sourceCheckoutPath && project.id === ticket.projectId
         && project.projectRoot && relative(project.projectRoot, ticket.projectRoot) === ''
         ? await sourceRevision({ checkoutPath: project.sourceCheckoutPath, projectRoot: project.projectRoot })
         : undefined
@@ -2461,7 +2463,7 @@ export class SuperagentService {
     }
     const reviewStep = step?.role === 'review' ? step : stageSteps(ticket).find(item => item.role === 'review')
     const testAssetReview = await this.resolveTestAssetReview(ticket, reviewStep)
-    const head = testAssetReview?.requiresCommit === false ? undefined : await headCommit(ticket.projectRoot)
+    const head = testAssetReview?.requiresCommit === false ? undefined : await this.versionTaskHead(ticket)
     const decision = decideNext({
       autonomy: ticket.autonomy,
       status: ticket.status,
@@ -2871,21 +2873,26 @@ export class SuperagentService {
     {
       const step = currentStep(ticketBefore)
       const testAssetReview = await this.resolveTestAssetReview(ticketBefore, step)
-      const head = testAssetReview?.requiresCommit === false ? undefined : await headCommit(ticketBefore.projectRoot)
+      const head = testAssetReview?.requiresCommit === false ? undefined : await this.versionTaskHead(ticketBefore)
       const reviews = this.store.reviews(input.ticketId)
       const requiredReviews: ReviewTarget[] = step?.role === 'review' ? [activeReviewTarget(ticketBefore)] : []
-      const candidates = report.evidence.some(item => item.locator.startsWith('run:'))
+      const runLocators = report.evidence.filter(item=>item.locator.startsWith('run:')).map(item=>item.locator)
+      const candidates = runLocators.length>0
       const project = candidates ? await this.workbench.project(ticketBefore.projectId).catch(() => undefined) : undefined
-      const formalSource = project?.sourceCheckoutPath && project.id === ticketBefore.projectId
+      const devStage=['development','testing'].includes(ticketBefore.stage)
+      const versionLocation=ticketBefore.versionTarget&&assignment.role!=='review'&&(devStage||candidates)?await this.formalRunSourceLocation(sessionId,ticketBefore.projectId,ticketBefore.projectRoot).catch(()=>undefined):undefined
+      const priorFormal=ticketBefore.versionTarget&&candidates&&(ticketBefore.stage==='delivery'||assignment.role==='review')?formalTestingEvaluationForReport(ticketBefore,this.store.assignments(ticketBefore.ticketId),this.store.evals(ticketBefore.ticketId),runLocators):undefined
+      const formalSource = candidates && ticketBefore.versionTarget
+        ? priorFormal ? await this.verifiedVersionFormalSource(ticketBefore,priorFormal) : await sourceRevision(versionLocation)
+        : project?.sourceCheckoutPath && project.id === ticketBefore.projectId
         && project.projectRoot && relative(project.projectRoot, ticketBefore.projectRoot) === ''
         ? await sourceRevision({ checkoutPath: project.sourceCheckoutPath, projectRoot: project.projectRoot })
         : undefined
+      const priorAssignment=priorFormal&&formalSource?this.store.assignment(priorFormal.assignmentId):undefined
       const runs = candidates ? await this.runsFor(ticketBefore, artifactLinks) : []
-      // 开发侧等效证据：项目没有 testcases/ 自动化用例时，从 workspace/ 内的
-      // pytest/junit 产物重新解析结果；解析不出就不放行，不采信 note 自述。
-      const devTestEvidence = ['development', 'testing'].includes(ticketBefore.stage)
-        ? await collectDevSideTestEvidence(join(ticketBefore.projectRoot, 'workspace'), report.evidence).catch(() => undefined)
-        : undefined
+      // Developer-side output stays distinct and must come from the current verified lease, not another checkout.
+      const devRoot=ticketBefore.versionTarget?versionLocation?.checkoutPath:ticketBefore.projectRoot
+      const devTestEvidence=devStage&&devRoot?await collectDevSideTestEvidence(join(devRoot,'workspace'),report.evidence).catch(()=>undefined):undefined
       // Only the host-loaded project ledger can confirm registration; a Worker-supplied ID is a claim.
       const registeredRequirementVersions = ticketBefore.stage === 'requirements' && assignment.role !== 'review'
         ? await this.confirmRegisteredRequirements(ticketBefore.projectId, reportDeliverables)
@@ -2908,6 +2915,7 @@ export class SuperagentService {
         registeredRequirementVersions,
         deliverableAssets: reportDeliverables.map(item => ({ assetKind: item.assetKind, assetId: item.assetId, assetVersionId: item.assetVersionId })),
         ...(devTestEvidence ? { devTestEvidence } : {}),
+        ...(priorFormal&&priorAssignment?{priorFormalEvidence:{evaluation:priorFormal,assignment:priorAssignment}}:{}),
         ...(engineeringEvidence ? { engineeringEvidence } : {}),
         ...(formalSource ? { formalSource } : {}),
       })
@@ -3039,7 +3047,12 @@ export class SuperagentService {
     // the durable receipt to the reporting tool.
     setTimeout(() => {
       void this.stops.stop({ sessionId: report.sessionId, assignmentId: report.assignmentId, ticketId: report.ticketId,
-        reason: `汇报结束：${report.state}`, requestedBy: 'report' })
+        reason: `汇报结束：${report.state}`, requestedBy: 'report' }).then(async result=>{
+          const current=this.store.ticket(report.ticketId)
+          if(result.state==='confirmed'&&current?.versionTarget&&current.status==='REVIEW'&&requiredFormalTestingStep(current)){
+            await this.maybeAutoAdvance(current.ticketId).catch(async error=>this.store.appendEvent(current.ticketId,'ticket.auto-advance-after-stop-failed',String(error)))
+          }
+        }).catch(()=>undefined)
     }, 750).unref()
     await this.store.completeReport(report.reportId)
     return ticket
@@ -3123,7 +3136,7 @@ export class SuperagentService {
       directoryRevision = await this.verifyDirectoryCodeReview(ticket, step, reviewerLease)
       if (!directoryRevision) throw new Error('目录审核快照已丢失')
     }
-    const head = directoryRevision || assetScope?.requiresCommit === false ? undefined : await headCommit(ticket.projectRoot)
+    const head = directoryRevision || assetScope?.requiresCommit === false ? undefined : target === 'code' ? await this.versionReviewHead(ticket,assignment,session) : await this.versionTaskHead(ticket)
     if (target === 'code' && !directoryRevision && assetScope?.requiresCommit !== false) {
       if (!input.commit) throw new Error('代码审核必须绑定被审 Commit')
       if (!head) throw new Error('无法读取仓库当前 Commit')
@@ -3200,6 +3213,30 @@ export class SuperagentService {
     if(status==='changed'||status==='unavailable')throw new Error('需求生效版本已变化或不可核验；保留原证据，请重新确认执行范围')
   }
 
+  /** Host-only source location. Known version sessions never fall back to the original checkout. */
+  async formalRunSourceLocation(sessionId:string,projectId:string,projectRoot:string):Promise<RunSourceLocation|undefined>{
+    const session=this.store.session(sessionId)
+    if(!session)return undefined // standalone Workbench/manual Agent, not a version worker
+    const ticket=this.mustTicket(session.ticketId)
+    if(!ticket.versionTarget)return undefined
+    const identity=this.policy.identity(sessionId)
+    if(!identity||identity.role!=='worker'||identity.ticketId!==ticket.ticketId)throw new Error('版本正式运行需要当前可信 Worker')
+    this.assertLiveAuthority(sessionId,ticket.ticketId)
+    const assignment=this.store.assignment(identity.assignmentId)
+    const lease=assignment?.isolationId&&session.isolationId===assignment.isolationId?this.store.isolation(assignment.isolationId):undefined
+    if(ticket.projectId!==projectId||relative(ticket.projectRoot,projectRoot)!==''||!assignment||assignment.role==='review'||assignment.ticketId!==ticket.ticketId||assignment.currentSessionId!==sessionId||session.assignmentId!==assignment.assignmentId||
+      !lease||lease.status!=='leased'||lease.stop||lease.ticketId!==ticket.ticketId||lease.assignmentId!==assignment.assignmentId||lease.sessionId!==sessionId||relative(lease.projectRoot,ticket.projectRoot)!==''||
+      lease.mode!=='worktree'||!lease.seedCommit||lease.gitRepository!==ticket.versionTarget.repository||!lease.repoRoot||!lease.worktreePath||relative(lease.worktreePath,lease.executionRoot)!==''||!session.executionRoot||relative(session.executionRoot,lease.executionRoot)!=='')throw new Error('正式运行的项目或隔离源码租约未核实')
+    await this.assertTicketVersionTarget(ticket)
+    const sourceRoot=await this.versionSourceRoot(ticket)
+    if(relative(sourceRoot,lease.repoRoot)!=='')throw new Error('正式运行的源码仓库已变化')
+    await assertLinkedGitWorktree(sourceRoot,lease.executionRoot)
+    return {checkoutPath:lease.executionRoot,projectRoot:ticket.projectRoot,verify:async()=>{
+      const current=await this.formalRunSourceLocation(sessionId,projectId,projectRoot)
+      return !!current&&relative(current.checkoutPath,lease.executionRoot)===''&&relative(current.projectRoot,ticket.projectRoot)===''
+    }}
+  }
+
   /** Internal Host-only binding for a formal test launched by the current trusted Worker session. */
   async formalRunRequirementScope(sessionId:string,projectId:string,projectRoot:string){
     const identity=this.policy.identity(sessionId)
@@ -3220,6 +3257,37 @@ export class SuperagentService {
       if(!project||project.id!==ticket.projectId||relative(project.projectRoot,ticket.projectRoot)!=='')throw new Error('需求版本的项目范围不一致')
       return this.workbench.activeRequirementBinding!(ticket.projectId,requirementId)
     })
+  }
+
+  private async versionTaskHead(ticket:TicketRecord):Promise<string|undefined>{
+    if(!ticket.versionTarget)return headCommit(ticket.projectRoot)
+    try{
+      await this.assertTicketVersionTarget(ticket)
+      return await versionSeedCommit(await this.versionSourceRoot(ticket),ticket.ticketId,ticket.versionTarget.integrationBranch,ticket.versionTarget.initialBaseCommit)
+    }catch{return undefined}
+  }
+
+  private async verifiedVersionFormalSource(ticket:TicketRecord,evaluation:EvalRecord|undefined){
+    if(!ticket.versionTarget||!evaluation)return undefined
+    const assignment=this.store.assignment(evaluation.assignmentId),session=assignment?.currentSessionId?this.store.session(assignment.currentSessionId):undefined
+    const lease=assignment?.isolationId?this.store.isolation(assignment.isolationId):undefined
+    try{
+      await this.assertEvaluationRequirementScope(ticket,evaluation)
+      return releasedVersionRunSource(ticket,evaluation,assignment,session,lease,await this.versionSourceRoot(ticket),await this.versionTaskHead(ticket))
+    }
+    catch{return undefined}
+  }
+
+  private async versionReviewHead(ticket:TicketRecord,assignment:AssignmentRecord,session:SessionRecord):Promise<string|undefined>{
+    const current=await this.versionTaskHead(ticket)
+    if(!ticket.versionTarget)return current
+    const lease=assignment.isolationId&&session.isolationId===assignment.isolationId?this.store.isolation(assignment.isolationId):undefined
+    if(!current||!lease||lease.status!=='leased'||lease.stop||lease.mode!=='worktree'||lease.intent!=='read'||lease.seedCommit!==current||lease.gitRepository!==ticket.versionTarget.repository||lease.ticketId!==ticket.ticketId||lease.assignmentId!==assignment.assignmentId||lease.sessionId!==session.sessionId||relative(lease.projectRoot,ticket.projectRoot)!==''||!session.executionRoot||relative(session.executionRoot,lease.executionRoot)!==''||!lease.repoRoot||!lease.worktreePath||relative(lease.worktreePath,lease.executionRoot)!=='')return undefined
+    const root=await this.versionSourceRoot(ticket)
+    if(relative(root,lease.repoRoot)!=='')return undefined
+    await assertLinkedGitWorktree(root,lease.executionRoot)
+    const revision=await sourceRevision({checkoutPath:lease.executionRoot,projectRoot:ticket.projectRoot})
+    return revision&&revision.kind!=='directory'&&revision.commit===current&&await this.versionTaskHead(ticket)===current?current:undefined
   }
 
   private async versionSourceRoot(ticket: TicketRecord): Promise<string> {

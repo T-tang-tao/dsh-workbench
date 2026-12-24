@@ -2442,9 +2442,13 @@ export class TestWorkbench extends TypertRemoteService {
         const caller=callerSessionId()
         const readPort=caller&&internalRegistry.has('superagent-read')?internalRegistry.require<RawSuperagent>('superagent-read'):undefined
         const requirementExecution=caller?await readPort?.formalRunRequirementScope?.(caller,request.projectId,project.project.projectRoot):undefined
-        return this.manager.start(request,config,workRunId,timeoutMs,project.sourceCheckoutPath
-          ? {checkoutPath:project.sourceCheckoutPath,projectRoot:project.project.projectRoot}
-          : undefined,requirementExecution?{execution:requirementExecution,verify:()=>this.verifyFormalRequirementExecution(requirementExecution,config,request.projectId,project.project.projectRoot)}:undefined)
+        if(requirementExecution&&!readPort?.formalRunSourceLocation)throw new Error('正式运行源码身份服务尚未就绪')
+        const isolatedSource=caller?await readPort?.formalRunSourceLocation?.(caller,request.projectId,project.project.projectRoot):undefined
+        const sourceLocation=isolatedSource&&caller?{...isolatedSource,verify:async()=>{
+          const current=await readPort?.formalRunSourceLocation?.(caller,request.projectId,project.project.projectRoot)
+          return !!current&&workspaceIdentity(this.snapshot().workspaceRoot)===workspaceIdentity(config.workspaceRoot)&&workspaceIdentity(current.checkoutPath)===workspaceIdentity(isolatedSource.checkoutPath)&&workspaceIdentity(current.projectRoot)===workspaceIdentity(isolatedSource.projectRoot)
+        }}:project.sourceCheckoutPath?{checkoutPath:project.sourceCheckoutPath,projectRoot:project.project.projectRoot}:undefined
+        return this.manager.start(request,config,workRunId,timeoutMs,sourceLocation,requirementExecution?{execution:requirementExecution,verify:()=>this.verifyFormalRequirementExecution(requirementExecution,config,request.projectId,project.project.projectRoot)}:undefined)
       },'execution')
       this.invalidate(this.cacheScope({...this.snapshot(),workspaceRoot:task.workspaceRoot},task.projectId))
       void this.manager.wait(task.taskId).then(()=>this.observeTerminal(this.manager.task(task.taskId))).catch(()=>{})

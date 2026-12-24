@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 import json
+import os
 from pathlib import Path
 import re
 from typing import Any, Mapping
@@ -64,8 +65,12 @@ def _registered_source_repo(context, repos: list["_Repo"]) -> "_Repo | None":
     root = Path(context.project_root)
     expected = (Path(declared) if Path(declared).is_absolute() else root / declared) if declared else root
     try:
-        expected = expected.resolve()
-    except OSError:
+        expected = Path(os.path.abspath(expected))
+        resolved = expected.resolve(strict=True)
+        if expected != resolved:
+            # Keep UI and Host's exact Git root gate consistent for links/junctions.
+            return None
+    except (OSError, RuntimeError):
         return None
     return next((repo for repo in repos if repo.root == expected and (not declared or "code" in repo.kinds)), None)
 

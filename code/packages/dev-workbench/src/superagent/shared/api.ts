@@ -509,7 +509,7 @@ export interface FormalQualityView {
   source: 'workbench-run' | 'development-side' | 'none'
   sourceCommit?: string
   sourceRevision?: SourceRevision
-  records: { locator: string; status: FormalQualityStatus; acIds?: string[]; requirementVersions?:RequirementVersionBinding[] }[]
+  records: { locator: string; status: FormalQualityStatus; acIds?: string[]; requirementVersions?:RequirementVersionBinding[]; sourceAssignmentId?:string; sourceEvalId?:string }[]
   versionEvidenceComplete?:boolean
 }
 export interface EvalCheck { name: string; ok: boolean; detail: string }

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,10 +8,11 @@ import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
 import { evaluate } from '../../src/superagent/host/eval.ts'
 import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
 import type { Runtime } from '../../src/superagent/host/runtime.ts'
-import type { DeliverableRecord, ReviewRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
+import type { DeliverableRecord, IsolationRecord, ReviewRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 import { SuperagentService } from '../../src/superagent/host/service.ts'
 import type { Store } from '../../src/superagent/host/store.ts'
 import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
+import type { ReleasesView } from '../../src/shared/api.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
 
@@ -142,6 +143,7 @@ describe('submitReview', () => {
   let reviewerPreset: string
   let deliverables: DeliverableRecord[]
   let currentRequirementVersion: string | undefined
+  let reviewLease:IsolationRecord|undefined,registeredSource:string|undefined,versionLedger:ReleasesView|undefined
   let requirementEval: import('../../src/superagent/host/schema.ts').EvalRecord | undefined
 
   function makeStore(): Store {
@@ -156,12 +158,13 @@ describe('submitReview', () => {
         instruction: '审代码', expectedOutput: 'review', status: assignmentStatus, sessionIds: [SESSION],
         currentSessionId: SESSION, attempt: 1, createdAt: 'x', role: assignmentRole,
         stepId: assignmentRole === 'review' ? 'step-review' : 'step-exec',
-        requirementScope: requirementEval?.requirementScope,
+        requirementScope: requirementEval?.requirementScope, isolationId:reviewLease?.isolationId,
       }),
       session: () => ({
         sessionId: SESSION, assignmentId: sessionAssignmentId, ticketId: ticket.ticketId,
-        agentId: assignmentAgentId, preset: reviewerPreset, status: sessionStatus,
+        agentId: assignmentAgentId, preset: reviewerPreset, status: sessionStatus, isolationId:reviewLease?.isolationId, executionRoot:reviewLease?.executionRoot,
       }),
+      isolation:()=>reviewLease,
       putReview: async (value: ReviewRecord) => { reviews.push(value) },
       reviews: () => [...reviews],
       eval: () => requirementEval,
@@ -179,7 +182,7 @@ describe('submitReview', () => {
       store: makeStore(),
       config: { ...DEFAULT_CONFIG, artifactsSubdir: '.dev-workbench/superagent' },
       runtime: {} as Runtime,
-      workbench: { registeredRequirement: async () => currentRequirementVersion, project:async()=>({id:ticket.projectId,projectRoot:ticket.projectRoot,name:'fixture'}),activeRequirementBinding:async (_projectId:string,requirementId:string)=>currentRequirementVersion?{requirementId,versionId:currentRequirementVersion,contentHash:'a'.repeat(64),acIds:['AC-1']}:undefined } as WorkbenchPort,
+      workbench: { available:()=>true, releaseTargetSnapshot:async()=>versionLedger??({projectId:ticket.projectId,errors:[],releases:[]} as unknown as ReleasesView), registeredRequirement: async () => currentRequirementVersion, project:async()=>({id:ticket.projectId,projectRoot:ticket.projectRoot,name:'fixture',sourceCheckoutPath:registeredSource}),activeRequirementBinding:async (_projectId:string,requirementId:string)=>currentRequirementVersion?{requirementId,versionId:currentRequirementVersion,contentHash:'a'.repeat(64),acIds:['AC-1']}:undefined } as WorkbenchPort,
       policy: {
         identity: (sessionId: string) => sessionId === SESSION
           ? { sessionId, ticketId: ticket.ticketId, assignmentId: 'asg-1', agentId: assignmentAgentId, role: 'worker', preset: reviewerPreset }
@@ -208,6 +211,7 @@ describe('submitReview', () => {
     deliverables = []
     currentRequirementVersion = undefined
     requirementEval = undefined
+    reviewLease=undefined;registeredSource=undefined;versionLedger=undefined
     assignmentRole = 'review'
     assignmentStatus = 'RUNNING'
     assignmentAgentId = 'agent-code-reviewer'
@@ -218,6 +222,25 @@ describe('submitReview', () => {
   })
 
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+
+  it('reviews the exact clean version worktree, never original or dirty source',async()=>{
+    const source=join(root,'code'),checkout=join(root,'review-lease');await mkdir(source)
+    git(source,['init','-b','main']);git(source,['config','user.name','Fixture']);git(source,['config','user.email','fixture@example.test']);git(source,['config','commit.gpgsign','false'])
+    await writeFile(join(source,'README.md'),'original');git(source,['add','.']);git(source,['commit','-m','original']);const original=git(source,['rev-parse','HEAD'])
+    git(source,['switch','-c','release/example']);await writeFile(join(source,'README.md'),'version');git(source,['commit','-am','version']);const commit=git(source,['rev-parse','HEAD']);git(source,['switch','main'])
+    git(source,['remote','add','origin','https://github.com/fixture/review.git']);git(source,['update-ref','refs/remotes/origin/release/example',commit]);git(source,['branch','sa/sa-rev',commit]);git(source,['worktree','add','--detach',checkout,commit])
+    registeredSource=source
+    versionLedger={projectId:'demo',revision:1,errors:[],git:{available:true,repos:[{kind:['code'],root:source}]},releases:[{releaseId:'V1',status:'active',repository:'fixture/review',repositoryStatus:'confirmed',owner:'owner',targetBranch:'release/example',baselineBranch:'main',requirements:[{requirementId:'REQ',targetBranch:'release/example'}]}]} as unknown as ReleasesView
+    ticket={...ticket,links:[{kind:'requirement',id:'REQ',title:'req'}],versionTarget:{releaseId:'V1',ledgerRevision:1,repository:'fixture/review',owner:'owner',integrationBranch:'release/example',finalTarget:'main',initialBaseCommit:commit,requirementIds:['REQ']}}
+    reviewLease={isolationId:'iso-review',ticketId:ticket.ticketId,assignmentId:'asg-1',sessionId:SESSION,projectRoot:root,repoRoot:source,executionRoot:checkout,worktreePath:checkout,seedCommit:commit,gitRepository:'fixture/review',dataRoot:join(root,'data'),reportRoot:join(root,'reports'),env:{},intent:'read',mode:'worktree',status:'leased',cleanup:'on-complete',createdAt:'x'}
+    await expect(makeService().submitReview(input({commit:original}) as never,SESSION)).rejects.toThrow(/HEAD|Commit/)
+    await writeFile(join(checkout,'README.md'),'dirty review copy')
+    await expect(makeService().submitReview(input({commit}) as never,SESSION)).rejects.toThrow(/Commit/)
+    expect(reviews).toHaveLength(0)
+    git(checkout,['restore','README.md'])
+    await expect(makeService().submitReview(input({commit}) as never,SESSION)).resolves.toMatchObject({result:'PASS',commit})
+    expect(git(source,['rev-parse','HEAD'])).toBe(original)
+  })
 
   it('binds a passing code review to the current commit', async () => {
     const view = await makeService().submitReview(input() as never, SESSION)

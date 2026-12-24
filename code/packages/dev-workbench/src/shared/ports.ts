@@ -1,4 +1,4 @@
-import type { SourceRevision } from './source-revision.js'
+import type { RunSourceLocation, SourceRevision } from './source-revision.js'
 import type { RequirementDeliveryTrace } from '../superagent/shared/requirement-trace.ts'
 /** Internal port types shared by TestWorkbench and SuperAgent inside one plugin. */
 import type { CapabilityView, ProjectOption, RequirementVersionBinding, FormalRunRequirementExecution } from '../superagent/shared/api.ts'
@@ -220,6 +220,7 @@ export interface SuperagentExecutionPort {
 export interface RawSuperagent {
   tickets(): LegacyTicketSnapshot[]
   requirementTrace?(projectId:string,projectRoot:string,requirementId:string,cursor?:string,limit?:number):RequirementDeliveryTrace
+  formalRunSourceLocation?(sessionId:string,projectId:string,projectRoot:string):Promise<RunSourceLocation|undefined>
   formalRunRequirementScope?(sessionId:string,projectId:string,projectRoot:string):Promise<FormalRunRequirementExecution|undefined>
 }
 

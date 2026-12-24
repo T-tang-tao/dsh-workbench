@@ -32,7 +32,7 @@ export function requiredFormalTestingStep(ticket: TicketRecord) {
   return ticket.plan.find(step => testingStepPurpose(ticket, step.id) === 'verify')
 }
 
-export function formalTestingEvidence(ticket: TicketRecord, assignments: readonly AssignmentRecord[], evals: readonly EvalRecord[]): EvalRecord['formalQuality'] {
+export function formalTestingEvaluation(ticket: TicketRecord, assignments: readonly AssignmentRecord[], evals: readonly EvalRecord[]): EvalRecord|undefined {
   const formal = requiredFormalTestingStep(ticket)
   if (!formal || formal.status !== 'PASSED') return undefined
   const assignment = assignments.filter(item => item.ticketId === ticket.ticketId && item.stage === 'testing'
@@ -43,7 +43,18 @@ export function formalTestingEvidence(ticket: TicketRecord, assignments: readonl
   if (assignment?.status !== 'ENDED' || assignment.endReason !== 'COMPLETED' || evaluation?.gate !== 'PASS'
     || quality?.source !== 'workbench-run' || quality.status !== 'passed' || !(readSourceRevision(quality.sourceRevision) || quality.sourceCommit) || !quality.records.length
     || !quality.records.every(item => item.status === 'passed' && item.acIds?.length && item.acIds.every(id => ticket.acceptance.some(ac => ac.acId === id)))) return undefined
-  return quality
+  return evaluation
+}
+
+export function formalTestingEvidence(ticket: TicketRecord, assignments: readonly AssignmentRecord[], evals: readonly EvalRecord[]): EvalRecord['formalQuality'] {
+  return formalTestingEvaluation(ticket,assignments,evals)?.formalQuality
+}
+
+/** A later delivery can cite only the exact recorded formal runs, not an arbitrary archive. */
+export function formalTestingEvaluationForReport(ticket:TicketRecord,assignments:readonly AssignmentRecord[],evals:readonly EvalRecord[],locators:readonly string[]):EvalRecord|undefined{
+  if(!locators.length)return undefined
+  const evaluation=formalTestingEvaluation({...ticket,stage:'testing'},assignments,evals)
+  return evaluation&&locators.every(locator=>evaluation.formalQuality?.records.some(row=>row.locator===locator&&row.status==='passed'))?evaluation:undefined
 }
 
 export function formalTestingBlocker(ticket: TicketRecord, assignments: readonly AssignmentRecord[], evals: readonly EvalRecord[]): string | undefined {

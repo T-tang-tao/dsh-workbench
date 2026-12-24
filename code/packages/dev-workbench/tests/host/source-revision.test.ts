@@ -52,3 +52,14 @@ it('binds a no-Git source directory to its bounded deterministic file snapshot',
     await rm(outside, { recursive: true, force: true })
   }
 })
+
+it('does not stamp a source after the private Host authority expires during the snapshot',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'dsh-source-lease-'))
+  try{
+    await writeFile(join(root,'a.txt'),'fixture')
+    let checked=0
+    expect(await sourceRevision({checkoutPath:root,projectRoot:root,verify:async()=>++checked===1})).toBeUndefined()
+    expect(checked).toBe(2)
+    expect(await sourceRevision({checkoutPath:root,projectRoot:root,verify:async()=>true})).toMatchObject({kind:'directory'})
+  }finally{await rm(root,{recursive:true,force:true})}
+})

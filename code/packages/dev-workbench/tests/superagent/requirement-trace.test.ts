@@ -54,3 +54,9 @@ describe('authoritative requirement delivery trace',()=>{
     expect(()=>build(rows,'missing',50)).toThrow(/cursor/)
   })
 })
+
+it('distinguishes a later verification from the original formal assignment and evaluation',()=>{
+ const row=ticket('T1'),reused={evalId:'e-delivery',ticketId:'T1',assignmentId:'a-delivery',stage:'delivery',gate:'PASS',formalQuality:{status:'passed',source:'workbench-run',sourceCommit:'a'.repeat(40),records:[{locator:'run:run-proof',status:'passed',acIds:['AC1'],sourceAssignmentId:'a3',sourceEvalId:'e3',requirementVersions:[{requirementId:'REQ-1',versionId:'V1',contentHash:'b'.repeat(64),acIds:['AC1']}]}]},createdAt:'2026-12-24T00:02:00Z'} as EvalRecord
+ const trace=buildRequirementTrace({projectId:'P',projectRoot:resolve('fixture-project'),requirementId:'REQ-1',tickets:[row],evalsFor:()=>[...evals,reused],deliverablesFor:()=>[]})
+ expect(trace.tickets[0].runs.find(run=>run.evalId==='e-delivery')).toMatchObject({assignmentId:'a-delivery',sourceAssignmentId:'a3',sourceEvalId:'e3',reference:'run-proof',versionBinding:'verified'})
+})

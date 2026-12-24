@@ -17,6 +17,29 @@ export function formalRunVersionProof(locator:string,input:{ticket:TicketRecord;
   })
 }
 
+export interface PriorFormalEvidence { evaluation:EvalRecord; assignment:AssignmentRecord }
+/** Reuse only independently recorded proof of the exact formal step in delivery.
+ * Retain the original assignment/evaluation provenance, never claim a new run. */
+export function formalRunProofForEvaluation(locator:string,input:{ticket:TicketRecord;assignment?:AssignmentRecord;runs:readonly WorkbenchRun[];formalSource?:SourceRevision;priorFormalEvidence?:PriorFormalEvidence},acIds:readonly string[]):{bindings:RequirementVersionBinding[];sourceAssignmentId?:string;sourceEvalId?:string}{
+  const prior=input.priorFormalEvidence,owner=prior?.assignment,evalRecord=prior?.evaluation
+  if(input.ticket.stage==='delivery'&&prior&&owner&&evalRecord&&input.assignment?.stage==='delivery'&&input.assignment.ticketId===input.ticket.ticketId&&acIds.length&&
+    owner.assignmentId===evalRecord.assignmentId&&owner.ticketId===input.ticket.ticketId&&owner.stage==='testing'&&owner.status==='ENDED'&&owner.endReason==='COMPLETED'&&
+    evalRecord.ticketId===input.ticket.ticketId&&evalRecord.stage==='testing'&&evalRecord.gate==='PASS'&&evalRecord.formalQuality?.source==='workbench-run'&&evalRecord.formalQuality.status==='passed'&&evalRecord.formalQuality.versionEvidenceComplete!==false&&
+    sameRequirementScope(owner.requirementScope,input.assignment.requirementScope)&&sameSourceRevision(evalRecord.formalQuality.sourceRevision,input.formalSource)){
+    const record=evalRecord.formalQuality.records.find(row=>row.locator===locator&&row.status==='passed'&&acIds.every(id=>row.acIds?.includes(id)))
+    if(record){
+      const actual=formalRunVersionProof(locator,{...input,assignment:owner},acIds)
+      const bindings=actual.flatMap(binding=>{
+        const recorded=record.requirementVersions?.find(row=>row.requirementId===binding.requirementId&&row.versionId===binding.versionId&&row.contentHash===binding.contentHash)
+        const covered=binding.acIds.filter(id=>recorded?.acIds.includes(id))
+        return covered.length?[{...binding,acIds:covered}]:[]
+      })
+      if(bindings.length||(!input.assignment.requirementScope?.bindings.length&&!owner.requirementScope?.bindings.length))return {bindings,sourceAssignmentId:owner.assignmentId,sourceEvalId:evalRecord.evalId}
+    }
+  }
+  return {bindings:formalRunVersionProof(locator,input,acIds)}
+}
+
 /** PR proof is a source-specific subset of verified ACs, never a declaration of full feature acceptance. */
 export function prRequirementVersionProofs(evaluations:readonly EvalRecord[],sourceCommit:string,currentScope:AssignmentRequirementScope|undefined):RequirementVersionBinding[]{
   if(!currentScope||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceCommit))return []

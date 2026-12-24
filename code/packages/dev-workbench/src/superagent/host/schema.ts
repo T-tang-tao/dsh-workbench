@@ -395,7 +395,7 @@ const formalQualitySchema = z.object({
   source: z.enum(['workbench-run', 'development-side', 'none']),
   sourceCommit: z.string().optional(),
   sourceRevision: sourceRevisionSchema.optional(),
-  records: z.array(z.object({ locator: z.string(), status: formalQualityStatusSchema, acIds: z.array(z.string()).optional(), requirementVersions:z.array(requirementVersionBindingSchema).optional() })),
+  records: z.array(z.object({ locator: z.string(), status: formalQualityStatusSchema, acIds: z.array(z.string()).optional(), requirementVersions:z.array(requirementVersionBindingSchema).optional(), sourceAssignmentId:z.string().optional(), sourceEvalId:z.string().optional() })),
   versionEvidenceComplete:z.boolean().optional(),
 })
 

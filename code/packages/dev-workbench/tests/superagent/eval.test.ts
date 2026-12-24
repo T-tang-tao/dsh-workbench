@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { evaluate, type EvalInput } from '../../src/superagent/host/eval.ts'
-import type { AssignmentRecord, ReportRecord, SessionRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
+import type { AssignmentRecord, EvalRecord, ReportRecord, SessionRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 
 const ticket = (over: Partial<TicketRecord> = {}): TicketRecord => ({
   ticketId: 'SA-1', projectId: 'p', projectRoot: '/p', title: 't', goal: 'g', kind: 'analysis',
@@ -38,6 +38,20 @@ describe('evaluate', () => {
     const manual=assess(run);expect(manual.formalQuality.status).toBe('passed');expect(manual.checks.find(c=>c.name==='formal-test')?.ok).toBe(false)
     const exact=assess({...run,requirementExecution:{ticketId:'SA-1',assignmentId:'asg-1',scope,verified:true}})
     expect(exact.checks.find(c=>c.name==='formal-test')?.ok).toBe(true);expect(exact.formalQuality.records[0].requirementVersions).toEqual(scope.bindings)
+  })
+
+  it('preserves original formal assignment provenance when delivery reuses an exact prior run',()=>{
+    const source={root:'/p/retired-lease',commit:'a'.repeat(40)},scope={bindings:[{requirementId:'REQ-1',versionId:'V1',contentHash:'b'.repeat(64),acIds:['AC-1']}],unboundRequirementIds:[]}
+    const prior={...assignment,stage:'testing',status:'ENDED',endReason:'COMPLETED',requirementScope:scope} as AssignmentRecord
+    const delivery={...assignment,assignmentId:'asg-delivery',stage:'delivery',requirementScope:scope} as AssignmentRecord
+    const formal={taskId:'bound-run',projectId:'p',status:'completed',sourceRevision:source,archiveComplete:true,effectivePass:true,environment:{id:'test',revision:'c'.repeat(64)},passedCases:[{caseId:'case-1',acceptanceCriteria:['AC-1'],requirementIds:['REQ-1']}],requirementExecution:{ticketId:'SA-1',assignmentId:'asg-1',scope,verified:true}}
+    const priorEval={evalId:'eval-formal',ticketId:'SA-1',assignmentId:'asg-1',stage:'testing',gate:'PASS',formalQuality:{source:'workbench-run',status:'passed',sourceCommit:source.commit,sourceRevision:source,versionEvidenceComplete:true,records:[{locator:'run:bound-run',status:'passed',acIds:['AC-1'],requirementVersions:scope.bindings}]}} as EvalRecord
+    const base=input({ticket:ticket({stage:'delivery',acceptance:[{acId:'AC-1',text:'a',status:'pending'}]}),assignment:delivery,session:{...session,assignmentId:delivery.assignmentId},report:report({assignmentId:delivery.assignmentId,evidence:[{acId:'AC-1',kind:'test',locator:'run:bound-run',note:'prior formal'}]}),formalSource:source,runs:[formal]})
+    expect(evaluate(base).checks.find(c=>c.name==='formal-test')?.ok).toBe(false)
+    const proven=evaluate({...base,priorFormalEvidence:{evaluation:priorEval,assignment:prior}})
+    expect(proven.checks.find(c=>c.name==='formal-test')?.ok).toBe(true)
+    expect(proven.formalQuality.records[0]).toMatchObject({sourceAssignmentId:'asg-1',sourceEvalId:'eval-formal',requirementVersions:scope.bindings})
+    expect(evaluate({...base,priorFormalEvidence:{evaluation:priorEval,assignment:prior},ticket:{...base.ticket,stage:'testing'}}).checks.find(c=>c.name==='formal-test')?.ok).toBe(false)
   })
 
   it('rejects a passing formal run that executed a case for a different AC', () => {

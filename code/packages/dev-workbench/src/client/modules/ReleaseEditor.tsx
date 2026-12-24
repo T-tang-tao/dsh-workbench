@@ -37,7 +37,7 @@ export function ReleaseEditor({ draft, requirements, owners, errors, saving, edi
       <div className="twb-project-heading">
         <div>
           <h2>{editing ? `编辑版本 ${draft.releaseId}` : '新建版本计划'}</h2>
-          <p>只写入 draft 台账；状态推进与 Git 操作仍需人工确认。</p>
+          <p>{editing ? '保存版本计划不会推进当前状态；Git 操作仍需人工确认。' : '新建计划以草稿保存；状态推进与 Git 操作仍需人工确认。'}</p>
         </div>
         <button aria-label="关闭版本编辑" disabled={saving} onClick={close}><X size={17} /></button>
       </div>
@@ -84,7 +84,7 @@ export function ReleaseEditor({ draft, requirements, owners, errors, saving, edi
 
       <div className="twb-project-actions">
         <button disabled={saving} onClick={close}>取消</button>
-        <button className="twb-primary" disabled={saving} onClick={onSave}>{saving ? '正在保存…' : '保存草稿'}</button>
+        <button className="twb-primary" disabled={saving} onClick={onSave}>{saving ? '正在保存…' : editing ? '保存版本计划' : '保存草稿'}</button>
       </div>
     </div>
   </div>

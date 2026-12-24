@@ -491,3 +491,28 @@ def test_registered_repository_uses_exact_configured_source_not_asset_repo(relea
     (code / "subdir").mkdir()
     write_yaml(manifest_path, manifest)
     assert call_releases(workspace)["releases"][0]["repositoryStatus"] == "unavailable"
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is required")
+def test_registered_repository_does_not_confirm_an_aliased_source_path(release_project):
+    workspace, project = release_project
+    init_repo(project)
+    code = project / "code"
+    code.mkdir(); init_repo(code)
+    git(code, "remote", "add", "origin", "https://github.com/acme/demo.git")
+    alias = project / "source-alias"
+    try:
+        if os.name == "nt":
+            # Both junction target and link are inside the synthetic tmp_path.
+            subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(alias), str(code)], check=True, capture_output=True)
+        else:
+            alias.symlink_to(code, target_is_directory=True)
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("directory alias unavailable on this host")
+    manifest_path = project / "TEST_PROJECT.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["source"] = {"repo": "code"}; write_yaml(manifest_path, manifest)
+    registered = call_operation(workspace, "save-release-plan", plan_payload(repository="acme/demo", actor="human"))
+    assert registered["releases"][0]["repositoryStatus"] == "confirmed"
+    manifest["source"] = {"repo": "source-alias"}; write_yaml(manifest_path, manifest)
+    assert alias.resolve() == code.resolve()
+    assert call_releases(workspace)["releases"][0]["repositoryStatus"] == "unavailable"

@@ -12,6 +12,9 @@ import type { AssignmentRecord, PolicyRecord, SessionRecord, TicketRecord } from
 import { SuperagentService } from '../../src/superagent/host/service.ts'
 import { Store } from '../../src/superagent/host/store.ts'
 import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
+import type { ReleasesView } from '../../src/shared/api.ts'
+import { sourceRevision } from '../../src/shared/source-revision.ts'
+import { formalTestingEvaluationForReport } from '../../src/superagent/host/testing-step.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
 
@@ -96,6 +99,8 @@ describe('阶段步骤归集与验收决策（F19）', () => {
   let store: Store
   let service: SuperagentService
   let formalRun: RunEvidence | undefined
+  let registeredSource = ''
+  let versionLedger: ReleasesView | undefined
   let onRunRead: (() => Promise<void>) | undefined
   const identities = new Map<string, { sessionId: string; ticketId: string; assignmentId: string; agentId: string; role: 'worker'; preset: string }>()
 
@@ -103,6 +108,8 @@ describe('阶段步骤归集与验收决策（F19）', () => {
     store = new Store(memoryDomain() as never)
     identities.clear()
     formalRun = undefined
+    registeredSource = root
+    versionLedger = undefined
     onRunRead = undefined
     for (const agent of AGENT_SEEDS) await store.putAgent(agent)
     const runtime = {
@@ -112,7 +119,8 @@ describe('阶段步骤归集与验收决策（F19）', () => {
       cancel: async () => undefined,
     } as unknown as Runtime
     const workbench = {
-      available: () => true, projects: async () => [], project: async () => ({ id: 'demo', projectRoot: root, sourceCheckoutPath: root }),
+      available: () => true, projects: async () => [], project: async () => ({ id: 'demo', name: 'Demo', projectRoot: root, sourceCheckoutPath: registeredSource }),
+      releaseTargetSnapshot: async () => versionLedger ?? ({projectId:'demo',errors:[],releases:[]} as unknown as ReleasesView),
       assets: async () => ({}), run: async () => { await onRunRead?.(); return formalRun },
     } as unknown as WorkbenchPort
     const policy = {
@@ -263,6 +271,58 @@ describe('阶段步骤归集与验收决策（F19）', () => {
       await expect(service.decideTicket(ticket.ticketId, 'PASS', '')).rejects.toThrow(state === 'raced' ? /状态已变化/ : /正式测试/)
       expect(store.ticket(ticket.ticketId)?.stage).toBe('testing')
     }
+  })
+
+  it.each(['asset-only','lease-owned'] as const)('version development-side evidence is read only from the assigned source lease (%s)',async state=>{
+    const ticket=await boot([{id:'step-run',title:'selftest',stage:'testing',agentId:'agent-tester',instruction:'test',role:'test',status:'RUNNING'}])
+    const source=join(root,'code'),checkout=join(root,'execution')
+    await mkdir(source);git(source,['init','-b','main']);git(source,['config','user.name','Fixture']);git(source,['config','user.email','fixture@example.test']);git(source,['config','commit.gpgsign','false']);await writeFile(join(source,'README.md'),'fixture');git(source,['add','.']);git(source,['commit','-m','seed'])
+    const commit=git(source,['rev-parse','HEAD']);git(source,['branch','release/example']);git(source,['remote','add','origin','https://github.com/fixture/source.git']);git(source,['update-ref','refs/remotes/origin/release/example',commit]);git(source,['worktree','add','--detach',checkout,commit])
+    registeredSource=source;versionLedger={projectId:'demo',revision:1,errors:[],git:{available:true,repos:[{kind:['code'],root:source}]},releases:[{releaseId:'V1',status:'active',repository:'fixture/source',repositoryStatus:'confirmed',owner:'owner',targetBranch:'release/example',baselineBranch:'main',requirements:[{requirementId:'REQ',targetBranch:'release/example'}]}]} as unknown as ReleasesView
+    const versionTarget={releaseId:'V1',ledgerRevision:1,repository:'fixture/source',owner:'owner',integrationBranch:'release/example',finalTarget:'main',initialBaseCommit:commit,requirementIds:['REQ']}
+    await store.updateTicket(ticket.ticketId,current=>({...current,versionTarget,links:[{kind:'requirement',id:'REQ',title:'req'}]}))
+    await store.updateAssignment('asg-attr',row=>({...row,isolationId:'iso-test'}));await store.updateSession(SESSION,row=>({...row,isolationId:'iso-test',executionRoot:checkout}))
+    await store.putIsolation({isolationId:'iso-test',ticketId:ticket.ticketId,assignmentId:'asg-attr',sessionId:SESSION,projectRoot:root,repoRoot:source,executionRoot:checkout,worktreePath:checkout,seedCommit:commit,gitRepository:'fixture/source',dataRoot:join(root,'data'),reportRoot:join(root,'reports'),env:{},intent:'test',mode:'worktree',status:'leased',cleanup:'on-complete',createdAt:NOW})
+    if(state==='lease-owned'){const dir=join(checkout,'workspace','reports','reg');await mkdir(dir,{recursive:true});await writeFile(join(dir,'pytest-stdout.log'),'163 passed in 9.93s');await writeFile(join(dir,'run-meta.txt'),'R1|python -m pytest|exit=0|wall_s=12.6')}
+    await report(ticket.ticketId)
+    const evaluation=store.eval(store.ticket(ticket.ticketId)!.latestEvalId!)!
+    expect(evaluation.checks.find(row=>row.name==='formal-test')?.ok).toBe(state==='lease-owned')
+    expect(evaluation.formalQuality?.source).toBe(state==='lease-owned'?'development-side':'none')
+    expect(evaluation.formalQuality?.status).not.toBe('passed')
+  })
+
+  it.each(['valid','changed','original','unconfirmed'] as const)('rechecks retired version worktree proof against the current registered task ref (%s)',async state=>{
+    const ticket=await boot([
+      {id:'step-run',title:'prepare',stage:'testing',agentId:'agent-tester',instruction:'prepare',role:'test',status:'RUNNING'},
+      {id:'step-formal',title:'archive',stage:'testing',agentId:'agent-tester',instruction:'run',role:'test',dependsOn:['step-run'],status:'PENDING'},
+    ])
+    await report(ticket.ticketId)
+    const source=join(root,'code'),checkout=join(root,'retired-lease')
+    await mkdir(source);git(source,['init','-b','main']);git(source,['config','user.name','Fixture']);git(source,['config','user.email','fixture@example.test']);git(source,['config','commit.gpgsign','false'])
+    await writeFile(join(source,'README.md'),'original');git(source,['add','.']);git(source,['commit','-m','main']);const original=git(source,['rev-parse','HEAD'])
+    git(source,['switch','-c','release/example']);await writeFile(join(source,'README.md'),'version');git(source,['commit','-am','version']);const commit=git(source,['rev-parse','HEAD'])
+    git(source,['switch','main']);git(source,['remote','add','origin','https://github.com/fixture/source.git']);git(source,['update-ref','refs/remotes/origin/release/example',commit]);git(source,['branch','sa/sa-attr',commit])
+    git(source,['worktree','add','--detach',checkout,commit]);const actual=(await sourceRevision({checkoutPath:checkout,projectRoot:root}))!
+    expect(actual).toMatchObject({commit});expect(commit).not.toBe(original);git(source,['worktree','remove',checkout])
+    registeredSource=source
+    versionLedger={projectId:'demo',revision:1,errors:[],git:{available:true,repos:[{kind:['code'],root:source}]},releases:[{releaseId:'V1',status:'active',repository:'fixture/source',repositoryStatus:'confirmed',owner:'owner',targetBranch:'release/example',baselineBranch:'main',requirements:[{requirementId:'REQ',targetBranch:'release/example'}]}]} as unknown as ReleasesView
+    const versionTarget={releaseId:'V1',ledgerRevision:1,repository:'fixture/source',owner:'owner',integrationBranch:'release/example',finalTarget:'main',initialBaseCommit:commit,requirementIds:['REQ']}
+    const sourceProof=state==='original'?{root:source,commit}:actual
+    formalRun={taskId:'formal-version',projectId:'demo',status:'passed',archiveComplete:true,effectivePass:true,sourceRevision:sourceProof,passedCases:[{caseId:'formal-case',acceptanceCriteria:['AC-1'],requirementIds:['REQ']}]}
+    await store.putAssignment({...assignmentFor(ticket),assignmentId:'asg-formal',stepId:'step-formal',status:'ENDED',endReason:'COMPLETED',currentSessionId:'formal-session',sessionIds:['formal-session'],isolationId:'iso-formal',createdAt:'2026-12-23T00:00:00Z'})
+    await store.putSession({...sessionFor(ticket),sessionId:'formal-session',assignmentId:'asg-formal',status:'SUCCEEDED',isolationId:'iso-formal',executionRoot:checkout})
+    await store.putIsolation({isolationId:'iso-formal',ticketId:ticket.ticketId,assignmentId:'asg-formal',sessionId:'formal-session',projectRoot:root,repoRoot:source,executionRoot:checkout,worktreePath:checkout,seedCommit:commit,gitRepository:'fixture/source',dataRoot:join(root,'data'),reportRoot:join(root,'reports'),env:{},intent:'test',mode:'worktree',status:state==='unconfirmed'?'leased':'released',cleanup:'on-complete',createdAt:NOW,releasedAt:state==='unconfirmed'?undefined:NOW,stop:state==='unconfirmed'?undefined:{state:'stop-confirmed',requestedAt:NOW,confirmedAt:NOW,requestedBy:'recovery',reason:'fixture'}})
+    await store.putEval({evalId:'eval-formal-version',ticketId:ticket.ticketId,assignmentId:'asg-formal',stage:'testing',gate:'PASS',checks:[],summary:'formal version run',createdAt:NOW,formalQuality:{status:'passed',source:'workbench-run',sourceCommit:commit,sourceRevision:sourceProof,records:[{locator:'run:formal-version',status:'passed',acIds:['AC-1']}]}})
+    await store.updateTicket(ticket.ticketId,current=>({...current,versionTarget,latestEvalId:'eval-formal-version',links:[{kind:'requirement',id:'REQ',title:'req'},{kind:'run',id:'formal-version',title:'formal'}],plan:current.plan.map(step=>step.id==='step-formal'?{...step,status:'PASSED'}:step)}))
+    if(state==='changed'){git(source,['switch','sa/sa-attr']);await writeFile(join(source,'README.md'),'advanced');git(source,['commit','-am','changed']);git(source,['switch','main'])}
+    if(state==='valid'){
+      await expect(service.decideTicket(ticket.ticketId,'PASS','')).resolves.toMatchObject({stage:'delivery'})
+      const delivered=store.ticket(ticket.ticketId)!
+      expect(formalTestingEvaluationForReport(delivered,store.assignments(ticket.ticketId),store.evals(ticket.ticketId),['run:formal-version'])?.evalId).toBe('eval-formal-version')
+      expect(formalTestingEvaluationForReport(delivered,store.assignments(ticket.ticketId),store.evals(ticket.ticketId),['run:formal-version','run:other'])).toBeUndefined()
+      expect(formalTestingEvaluationForReport(delivered,store.assignments(ticket.ticketId),store.evals(ticket.ticketId),[])).toBeUndefined()
+    }
+    else{await expect(service.decideTicket(ticket.ticketId,'PASS','')).rejects.toThrow(/正式测试/);expect(store.ticket(ticket.ticketId)?.stage).toBe('testing')}
   })
 
   it('rejects a passing evaluation from a prior stage', async () => {

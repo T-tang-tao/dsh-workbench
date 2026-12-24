@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
 import { ExecutionIsolationManager } from '../../src/superagent/host/isolation.ts'
+import { sourceRevision } from '../../src/shared/source-revision.ts'
 import { withCallerSession } from '../../src/superagent/host/call-session.ts'
 import { PolicyEngine } from '../../src/superagent/host/policy.ts'
 import type { Runtime } from '../../src/superagent/host/runtime.ts'
@@ -264,8 +265,8 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     const git=(...args:string[])=>execFileSync('git',args,{cwd:source,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
     git('init','-b','main');git('config','user.name','Fixture');git('config','user.email','fixture@example.test')
     await writeFile(join(source,'README.md'),'fixture')
-    git('add','.');git('commit','-m','seed');git('branch','release/example')
-    const seed=git('rev-parse','HEAD')
+    git('add','.');git('commit','-m','seed');const originalSeed=git('rev-parse','HEAD')
+    git('switch','-c','release/example');await writeFile(join(source,'README.md'),'isolated version');git('commit','-am','version seed');const seed=git('rev-parse','HEAD');git('switch','main')
     git('remote','add','origin','https://github.com/fixture/repo.git')
     git('update-ref','refs/remotes/origin/release/example',seed)
     const deps=(service as unknown as {deps:ConstructorParameters<typeof SuperagentService>[0]}).deps
@@ -286,8 +287,18 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
       expect(await readFile(join(root,'asset-marker.txt'),'utf8')).toBe('assets')
       expect(new Set(leases.map(row=>row.executionRoot)).size).toBe(2)
       expect(leases.map(row=>row.gitScope?.branch).sort()).toEqual(['sa/sa-v1','sa/sa-v2'])
+      const lease=leases.find(row=>row.ticketId==='SA-V1')!,session=store.sessions('SA-V1').at(-1)!
+      const actual=await scoped.formalRunSourceLocation(session.sessionId,'demo',root)
+      expect(actual).toMatchObject({checkoutPath:lease.executionRoot,projectRoot:root})
+      expect(await sourceRevision(actual)).toMatchObject({root:lease.executionRoot,commit:seed})
+      expect((await sourceRevision({checkoutPath:source,projectRoot:root}))?.commit).toBe(originalSeed)
+      expect(seed).not.toBe(originalSeed)
+      await expect(scoped.formalRunSourceLocation(session.sessionId,'demo',join(root,'other'))).rejects.toThrow(/项目|scope/i)
+      await store.updateIsolation(lease.isolationId,row=>({...row,stop:{state:'stop-pending',requestedAt:NOW,reason:'fixture',requestedBy:'recovery'}}))
+      await expect(scoped.formalRunSourceLocation(session.sessionId,'demo',root)).rejects.toThrow()
+      await store.updateIsolation(lease.isolationId,row=>({...row,stop:undefined}))
       expect(git('branch','--show-current')).toBe('main')
-      expect(git('rev-parse','HEAD')).toBe(seed)
+      expect(git('rev-parse','HEAD')).toBe(originalSeed)
       // Existing documented control artifacts live under .dev-workbench, not
       // the source tree. No tracked code or other untracked source may change.
       expect(git('status','--porcelain','--untracked-files=all').split('\n').filter(line=>line&&!line.startsWith('?? .dev-workbench/'))).toEqual([])

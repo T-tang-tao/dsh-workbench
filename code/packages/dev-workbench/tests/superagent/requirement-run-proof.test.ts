@@ -1,5 +1,5 @@
 import { describe,expect,it } from 'vitest'
-import { formalRunVersionProof, prRequirementVersionProofs } from '../../src/superagent/host/requirement-run-proof.ts'
+import { formalRunVersionProof, formalRunProofForEvaluation, prRequirementVersionProofs } from '../../src/superagent/host/requirement-run-proof.ts'
 import type { AssignmentRecord, EvalRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 import type { WorkbenchRun } from '../../src/shared/ports.ts'
 const scope={bindings:[{requirementId:'REQ-1',versionId:'V1',contentHash:'a'.repeat(64),acIds:['AC1','AC2']}],unboundRequirementIds:['REQ-legacy']}
@@ -26,4 +26,17 @@ it('PR version evidence uses only passed evaluations of the exact source and mat
  expect(prRequirementVersionProofs([evalRecord],'d'.repeat(40),scope)).toEqual([])
  expect(prRequirementVersionProofs([evalRecord],source.commit,{...scope,bindings:[{...scope.bindings[0],versionId:'V2'}]})).toEqual([])
  expect(prRequirementVersionProofs([evalRecord],source.commit,undefined)).toEqual([])
+})
+
+it('reuses an exact prior formal assignment only for delivery, without attributing it to the current assignment',()=>{
+ const priorAssignment={...assignment,stage:'testing',status:'ENDED',endReason:'COMPLETED'} as AssignmentRecord
+ const deliveryAssignment={...assignment,assignmentId:'A2',stage:'delivery'} as AssignmentRecord
+ const deliveryTicket={...ticket,stage:'delivery'} as TicketRecord
+ const priorEvaluation={evalId:'E1',ticketId:'T1',assignmentId:'A1',stage:'testing',gate:'PASS',formalQuality:{source:'workbench-run',status:'passed',sourceCommit:source.commit,sourceRevision:source,versionEvidenceComplete:true,records:[{locator:'run:RUN1',status:'passed',acIds:['AC1'],requirementVersions:[{...scope.bindings[0],acIds:['AC1']}]}]}} as EvalRecord
+ const input={ticket:deliveryTicket,assignment:deliveryAssignment,runs:[run],formalSource:source,priorFormalEvidence:{evaluation:priorEvaluation,assignment:priorAssignment}}
+ expect(formalRunProofForEvaluation('run:RUN1',input,['AC1'])).toEqual({bindings:[{...scope.bindings[0],acIds:['AC1']}],sourceAssignmentId:'A1',sourceEvalId:'E1'})
+ expect(formalRunProofForEvaluation('run:RUN1',{...input,ticket:{...deliveryTicket,stage:'testing'}},['AC1'])).toEqual({bindings:[]})
+ expect(formalRunProofForEvaluation('run:RUN1',{...input,assignment:{...deliveryAssignment,requirementScope:{...scope,bindings:[{...scope.bindings[0],versionId:'V2'}]}}},['AC1'])).toEqual({bindings:[]})
+ expect(formalRunProofForEvaluation('run:RUN1',input,['AC1','AC2'])).toEqual({bindings:[]})
+ expect(formalRunProofForEvaluation('run:RUN1',{...input,formalSource:{...source,commit:'d'.repeat(40)}},['AC1'])).toEqual({bindings:[]})
 })
