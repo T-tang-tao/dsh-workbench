@@ -162,6 +162,20 @@ describe('产品文档显示名（FB-026 相邻：缺 H1 的文档不再全部�
 })
 
 describe('Issues 页（FB-059 / FB-060 / FB-069）', () => {
+  it('distinguishes missing requirement data from an absent linked requirement', () => {
+    const feedback = [feedbackRow({ id: 'FB-1', linkedRequirementId: 'REQ-1' })]
+    const render = (assets: unknown) => renderToStaticMarkup(React.createElement(Feedback, {
+      store: fakeStore(blankFilter), state: fakeState(assets), navigate: () => {}, onAgent: () => {},
+    } as unknown as ModuleProps))
+    const partial = render({ feedback, modules: [] })
+    expect(partial).toContain('需求清单未就绪')
+    expect(partial).not.toContain('当前项目未找到对应需求')
+    const absent = render({ feedback, modules: [], requirements: [] })
+    expect(absent).toContain('当前项目未找到对应需求')
+    expect(absent).not.toContain('需求清单未就绪')
+    const linked = render({ feedback, modules: [], requirements: [{ id: 'REQ-1' }] })
+    expect(linked).toContain('>REQ-1</button>')
+  })
   it('状态下拉只表达意向，未确认前不出现保存/取消，也不直接写库', () => {
     const text = renderToStaticMarkup(React.createElement(Feedback, {
       store: fakeStore(blankFilter), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [moduleRow({ id: 'auth', requirements: 1 })] }), navigate: () => {}, onAgent: () => {},
