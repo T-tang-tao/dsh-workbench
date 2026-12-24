@@ -178,6 +178,33 @@ describe('Context Manifest assembly', () => {
     })
   })
 
+  it('authorizes an exact implemented automation case from the registered project catalog without requiring a functional mirror', () => {
+    const automationCase = { caseId: 'demo_health_right_01', title: 'One local test', module: 'demo', suite: 'api', priority: 'P0', automation: 'automated', source: 'testcases/demo/data/health.yaml', implemented: true }
+    const context = projectContext()
+    const manifest = buildContextManifest({
+      work: work(), plan: plan(), step: step(), run: run('test_engine'),
+      projectId: 'demo', projectContext: { ...context, project: { ...context.project!, cases: [automationCase] } },
+      testRequest: { ...testRequest(), caseIds: [automationCase.caseId] },
+      environment: { id: 'staging', revision: 'env-rev-1' },
+    })
+    expect(manifest.state).toBe('ready')
+    expect(manifest.items.find(row => row.itemType === 'test_case')).toMatchObject({
+      sourceId: automationCase.caseId, permissionDecision: 'allowed', freshness: 'fresh',
+      sourceRevision: 'project-rev-7', checksum: expect.stringMatching(/^[a-f0-9]{64}$/),
+    })
+    expect(JSON.stringify(manifest)).not.toContain(automationCase.title)
+  })
+
+  it.each(['foreign', 'duplicate', 'unimplemented'] as const)('fails closed for %s executable case catalog evidence', kind => {
+    const row = { caseId: 'demo_health_right_01', title: 'Local case', module: 'demo', suite: 'api', priority: 'P0', automation: 'automated', source: 'testcases/demo/data/health.yaml', implemented: kind !== 'unimplemented' }
+    const base = projectContext()
+    const context = { ...base, projectId: kind === 'foreign' ? 'foreign' : 'demo', project: { ...base.project!, cases: kind === 'duplicate' ? [row, { ...row, source: 'another.yaml' }] : [row] } }
+    const manifest = buildContextManifest({ work: work(), plan: plan(), step: step(), run: run('test_engine'), projectId: 'demo',
+      projectContext: context, testRequest: { ...testRequest(), caseIds: [row.caseId] }, environment: { id: 'staging', revision: 'env-rev-1' } })
+    expect(manifest.state).toBe('blocked')
+    expect(manifest.items.find(item => item.itemType === 'test_case')?.permissionDecision).not.toBe('allowed')
+  })
+
   it('requires exact Work / Plan / Step / Run scope', () => {
     expect(() => buildContextManifest({
       work: work(), plan: plan(), step: step(), run: { ...run(), workId: '00000000-0000-4000-8000-000000000099' },
@@ -228,7 +255,7 @@ describe('Context Manifest assembly', () => {
     const manifest = buildContextManifest({
       work: work(), plan: plan(), step: step(), run: run('test_engine'),
       projectId: 'demo', projectContext: projectContext({
-        assets: { functionalCases: [{ caseId: 'CASE-001' }], errors: [], warnings: [], generatedAt: '2026-11-18T10:00:00.000Z' } as unknown as ProjectContextView['assets'],
+        assets: { projectId: 'demo', functionalCases: [{ caseId: 'CASE-001' }], errors: [], warnings: [], generatedAt: '2026-11-18T10:00:00.000Z' } as unknown as ProjectContextView['assets'],
       }),
       testRequest: testRequest(), environment: { id: 'staging', name: 'Staging', revision: 'env-revision-1' },
     })

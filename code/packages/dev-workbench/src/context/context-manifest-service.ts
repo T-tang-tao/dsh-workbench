@@ -242,11 +242,19 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
         }),
       selected: true,
     })
+    const sameProject = projectContext?.access.decision === 'allowed' &&
+      projectContext.projectId === testRequest.projectId && input.projectId === testRequest.projectId &&
+      projectContext.project?.project.id === testRequest.projectId
     for (const caseId of new Set(testRequest.caseIds)) {
-      const caseRow = projectContext?.assets?.functionalCases.find(row => row.caseId === caseId)
+      const executionCases = sameProject ? projectContext.project!.cases.filter(row => row.caseId === caseId) : []
+      const functionalCases = sameProject && !executionCases.length && projectContext.assets?.projectId === testRequest.projectId
+        ? projectContext.assets.functionalCases.filter(row => row.caseId === caseId) : []
+      const executionCase = executionCases.length === 1 && executionCases[0].implemented === true ? executionCases[0] : undefined
+      const caseRow = executionCase ?? (functionalCases.length === 1 ? functionalCases[0] : undefined)
       candidates.push({
-        ...item('test_case', caseId, `project://${testRequest.projectId}/test-cases/${caseId}`,
-          caseRow ? projectContext?.assets?.generatedAt : undefined, caseRow ?? { caseId }, 'Selected by testRequest.caseIds'),
+        ...item('test_case', caseId, 'project://' + testRequest.projectId + '/test-cases/' + caseId,
+          executionCase ? projectContext?.project?.revision : caseRow ? projectContext?.assets?.generatedAt : undefined,
+          caseRow ?? { caseId }, executionCase ? 'Selected by testRequest.caseIds (registered execution catalog)' : 'Selected by testRequest.caseIds'),
         ...(caseRow ? {} : { permissionDecision: 'unknown' as const, freshness: 'unknown' as const }),
         selected: true,
       })
