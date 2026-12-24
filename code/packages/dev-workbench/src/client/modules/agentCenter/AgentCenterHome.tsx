@@ -282,6 +282,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
     actionError={snapshot.actionError}
     onOpenSession={openWorkerSession}
     onOpenWork={id => openWorkDetail(workbench, navigate, id)}
+    onToolAudit={service?.toolAudit}
     onAction={kind => { if (detailTicketId) void store.action(detailTicketId, kind) }}
     onRetry={retryMode => { if (detailTicketId) void store.retry(detailTicketId, retryMode) }}
     onConfirmHandoff={service?.confirmVersionHandoff ? input => { if (detailTicketId === input.ticketId) void store.confirmVersionHandoff(input) } : undefined}

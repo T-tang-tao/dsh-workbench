@@ -1,5 +1,5 @@
 import React from 'react'
-import type { TicketDetailView } from '../../../../superagent/shared/api.js'
+import type { TicketDetailView, SessionToolAuditView } from '../../../../superagent/shared/api.js'
 import { REVIEW_RESULT_LABEL, time } from '../../../../superagent/client/labels.js'
 import { TicketExecutionEvidence } from './TicketExecutionEvidence.js'
 import { Badge } from '../../../ui.js'
@@ -13,18 +13,18 @@ import {
  * 详情 Drawer · 交付物：reports / reviews / eval / deliverables / evidence 分区展示。
  * 每一类没有记录时各自说明「无记录」，不造占位，也不把未执行写成通过。
  */
-export function TicketArtifactsTab({ detail, onOpenWork }: { detail: TicketDetailView; onOpenWork?: (id: string) => void }): React.ReactElement {
+export function TicketArtifactsTab({ detail, onOpenWork, onToolAudit }: { detail: TicketDetailView; onOpenWork?: (id: string) => void; onToolAudit?: (ticketId: string, sessionId: string) => Promise<SessionToolAuditView> }): React.ReactElement {
   const evidence = detail.reports.flatMap(report => report.evidence.map(item => ({ ...item, reportId: report.reportId, createdAt: report.createdAt })))
   const empty = detail.reports.length === 0 && detail.reviews.length === 0 && !detail.eval
     && detail.deliverables.length === 0 && evidence.length === 0
   if (empty) {
     return <div className="twb-ac-tab-artifacts">
-      <TicketExecutionEvidence key={detail.ticket.ticketId} detail={detail} onOpenWork={onOpenWork} />
+      <TicketExecutionEvidence key={detail.ticket.ticketId} detail={detail} onOpenWork={onOpenWork} onToolAudit={onToolAudit} />
       <EmptyBlock title="还没有交付物或产物记录" detail="执行 Agent 汇报后才会产生汇报、证据与交付物；未执行不代表通过。" />
     </div>
   }
   return <div className="twb-ac-tab-artifacts">
-    <TicketExecutionEvidence key={detail.ticket.ticketId} detail={detail} onOpenWork={onOpenWork} />
+    <TicketExecutionEvidence key={detail.ticket.ticketId} detail={detail} onOpenWork={onOpenWork} onToolAudit={onToolAudit} />
     <Block title={`交付物（${detail.deliverables.length}）`}>
       {detail.deliverables.length === 0
         ? <p className="twb-ac-muted">没有交付物记录。</p>

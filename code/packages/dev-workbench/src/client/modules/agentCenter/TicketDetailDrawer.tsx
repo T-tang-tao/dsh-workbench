@@ -3,7 +3,7 @@ import { scenarioRegistry } from '../../../scenarios/builtins.js'
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import type {
-  Decision, RetryMode, ReviewTargetKind, TaskWorkflow, TicketDetailView, VersionHandoffInput,
+  Decision, RetryMode, ReviewTargetKind, TaskWorkflow, TicketDetailView, SessionToolAuditView, VersionHandoffInput,
 } from '../../../superagent/shared/api.js'
 import type { TicketPodView } from './agentCenterView.js'
 import { Banner, EmptyBlock, LoadingBlock, StatusTag } from './AgentCenterCommon.js'
@@ -31,7 +31,7 @@ const TABS: { id: DrawerTab; label: string }[] = [
  * 容器复用：切换 Ticket 不卸载，只换内容并保留当前 Tab；关闭只清选中（由页面 closeDetail 负责）。
  * 打开时焦点进入关闭按钮，关闭后还原到触发卡片；Esc 关闭；历史记录只读。
  */
-export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nodeFocusId, isHistory, busy, actionError, detailLoading, detailError, onOpenSession, onOpenWork, onAction, onRetry, onConfirmHandoff, onStartReview, onDecide, onApprove, onRefresh, onReadOnlyHistory, onClearActionError }: {
+export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nodeFocusId, isHistory, busy, actionError, detailLoading, detailError, onOpenSession, onOpenWork, onToolAudit, onAction, onRetry, onConfirmHandoff, onStartReview, onDecide, onApprove, onRefresh, onReadOnlyHistory, onClearActionError }: {
   detail?: TicketDetailView
   task?: TaskWorkflow
   pod?: TicketPodView
@@ -45,6 +45,7 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
   detailLoading?: boolean
   detailError?: string
   onOpenWork?: (id: string) => void
+  onToolAudit?: (ticketId: string, sessionId: string) => Promise<SessionToolAuditView>
   onOpenSession: (sessionId: string) => void
   onAction: (kind: 'start' | 'continue' | 'pause' | 'resume' | 'cancel') => void
   onRetry: (mode: RetryMode) => void
@@ -133,7 +134,7 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
           <code>{detail.ticket.ticketId}</code>
         </div>
         <p className="twb-ac-muted">工作流快照暂不可用，先显示需求基础记录与产物；读取成功后即可查看执行流程与成员。</p>
-        {tab === 'artifacts' ? <TicketArtifactsTab detail={detail} onOpenWork={onOpenWork} /> : <Banner tone="warning" title="执行流程暂不可用" detail="项目工作流快照未读取成功；重试后恢复。" retry="重新读取" onRetry={onRefresh} />}
+        {tab === 'artifacts' ? <TicketArtifactsTab detail={detail} onOpenWork={onOpenWork} onToolAudit={onToolAudit} /> : <Banner tone="warning" title="执行流程暂不可用" detail="项目工作流快照未读取成功；重试后恢复。" retry="重新读取" onRetry={onRefresh} />}
       </div>
     }
     if (!showTab) return null
@@ -172,7 +173,7 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
       case 'participants':
         return <TicketParticipantsTab pod={pod} onOpenSession={onOpenSession} />
       case 'artifacts':
-        return <TicketArtifactsTab detail={detail} onOpenWork={onOpenWork} />
+        return <TicketArtifactsTab detail={detail} onOpenWork={onOpenWork} onToolAudit={onToolAudit} />
       case 'events':
         return <TicketEventsTab task={task} detail={detail} />
       default:

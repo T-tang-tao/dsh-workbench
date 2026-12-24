@@ -456,7 +456,17 @@ export interface SessionToolEvidence {
   outcome: 'returned' | 'error'
 }
 
+/** A bounded, read-only index of native tool event metadata; no raw arguments/results. */
+export interface SessionToolAuditView {
+  sessionId: string
+  state: 'complete' | 'partial' | 'unavailable'
+  metricsCalls: number | null
+  observedCalls: number | null
+  rows: { tool: string; callSeq: number; resultSeq?: number; outcome: 'returned' | 'error' | 'unknown' }[]
+}
+
 export interface SessionView {
+  metrics?: { messages: number; toolCalls: number; lastActivityAt?: string }
   toolEvidence?: SessionToolEvidence[]
   testAssetWrites?: { kind: 'script' | 'data'; revision: string }[]
   scenarioExecution?: ScenarioExecutionRef

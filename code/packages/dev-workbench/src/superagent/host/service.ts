@@ -10,7 +10,7 @@ import { sameSourceRevision, sourceRevision, type RunSourceLocation } from '../.
 import type {
   AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView, MigrationCheckView,
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
-  ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewCoverageItem, ReviewInput, ReviewView, SessionView,
+  ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewCoverageItem, ReviewInput, ReviewView, SessionView, SessionToolAuditView,
   PromptStateView, ReviewTargetKind, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, SavePromptsInput, StageName, StageState, SuperagentTeamView, SuperagentWorkspaceView,
   TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, VersionHandoffInput, VersionHandoffReceipt, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem, WorkspaceCapabilities, WorkControlView, WorkScenarioDraft,
 } from '../shared/api.ts'
@@ -994,6 +994,20 @@ export class SuperagentService {
     if (scope?.ticketId && scope.ticketId !== ticket.ticketId) throw new Error('Worker 只能读取所属任务单')
     if (scope?.projectIds && !scope.projectIds.includes(ticket.projectId)) throw new Error('Ticket 不属于授权 Project 范围，拒绝读取')
     return this.detail(ticket)
+  }
+
+  async ticketToolAudit(ticketId: string, sessionId: string): Promise<SessionToolAuditView> {
+    const ticket = this.mustTicket(ticketId)
+    const session = this.store.session(sessionId)
+    const assignment = session && this.store.assignment(session.assignmentId)
+    if (!session || session.ticketId !== ticket.ticketId || !assignment || assignment.ticketId !== ticket.ticketId
+      || assignment.agentId !== session.agentId || !assignment.sessionIds.includes(sessionId)) {
+      throw new Error('Session 不属于该任务单，拒绝读取执行证据')
+    }
+    if (!['FAILED', 'INTERRUPTED', 'SUCCEEDED'].includes(session.status)) throw new Error('仅支持读取已结束的 Worker 会话')
+    const project = await this.requireProject(ticket.projectId)
+    if (resolve(project.projectRoot) !== resolve(ticket.projectRoot)) throw new Error('项目根目录已变更，拒绝读取旧会话')
+    return this.deps.runtime.toolAudit(sessionId, session.metrics?.toolCalls)
   }
 
   agents(): AgentView[] {

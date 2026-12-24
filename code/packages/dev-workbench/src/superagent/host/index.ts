@@ -10,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
 import type {
   AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, ScenarioSourceOption, ScenarioTicketPreview,
-  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, WorkControlView, WorkControlBindResult, WorkScenarioDraft, VersionHandoffInput,
+  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, SessionToolAuditView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, WorkControlView, WorkControlBindResult, WorkScenarioDraft, VersionHandoffInput,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
 import { ChangeBus } from './events.ts'
@@ -332,6 +332,11 @@ export class Superagent extends TypertRemoteService {
   @Remote('ticket')
   async ticket(ticketId: string): Promise<TicketDetailView> {
     return this.run(async () => this.service!.ticket(ticketId))
+  }
+
+  @Remote('ticketToolAudit')
+  async ticketToolAudit(ticketId: string, sessionId: string): Promise<SessionToolAuditView> {
+    return this.run(async () => this.service!.ticketToolAudit(ticketId, sessionId), 'ticketToolAudit')
   }
 
   @Remote('agents')

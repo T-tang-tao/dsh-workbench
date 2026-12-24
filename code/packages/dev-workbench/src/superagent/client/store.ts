@@ -3,7 +3,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   ApprovalView, AttachContextInput, Autonomy, BoardView, CapabilityView, CreateTicketInput, ProjectPolicy, ProjectWorkflow, PromptStateView,
   ReviewTargetKind, SavePromptsInput, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, ScenarioSourceOption, ScenarioTicketPreview,
-  MigrationCheckView, RunCenterView, SuperagentChange, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, WorkControlView, WorkControlBindResult, VersionHandoffInput,
+  MigrationCheckView, RunCenterView, SuperagentChange, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, SessionToolAuditView, TicketView, WorkbenchContextItem, WorkControlView, WorkControlBindResult, VersionHandoffInput,
 } from '../shared/api.ts'
 
 export interface SuperagentApi {
@@ -23,6 +23,7 @@ export interface SuperagentApi {
   setTicketAutonomy(ticketId: string, autonomy: Autonomy): Promise<RemoteResult<TicketView>>
   tickets(projectId: string): Promise<RemoteResult<TicketView[]>>
   ticket(ticketId: string): Promise<RemoteResult<TicketDetailView>>
+  ticketToolAudit?(ticketId: string, sessionId: string): Promise<RemoteResult<SessionToolAuditView>>
   getCapabilityCatalog(): Promise<RemoteResult<CapabilityView[]>>
   /** 团队提示词版本账本：只读当前版本与历史（Host 侧 human-only）。 */
   promptVersions(): Promise<RemoteResult<PromptStateView>>

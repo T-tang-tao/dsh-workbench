@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
 import { PolicyEngine } from '../../src/superagent/host/policy.ts'
 import type { Runtime } from '../../src/superagent/host/runtime.ts'
@@ -49,7 +49,9 @@ function ticketOf(ticketId: string, projectId: string): TicketRecord {
 async function setup() {
   const store = new Store(memoryDomain() as never)
   const policy = new PolicyEngine(store, { ...DEFAULT_CONFIG })
+  const toolAudit = vi.fn(async (sessionId: string, metricsCalls?: number) => ({sessionId,state:'complete',metricsCalls,observedCalls:0,rows:[]}))
   const runtime = {
+    toolAudit,
     attachExisting: async () => ({ ok: true, reason: '' }),
     ensureSession: async (options: { sessionId: string }) => ({ id: options.sessionId }),
     prompt: async () => undefined,
@@ -58,7 +60,7 @@ async function setup() {
   const workbench = {
     available: () => true,
     projects: async () => [],
-    project: async () => undefined,
+    project: async (id: string) => id === 'project-a' ? {id,projectRoot:'C:/project-a'} : undefined,
     assets: async () => ({}),
     run: async () => undefined,
   } as unknown as WorkbenchPort
@@ -66,10 +68,25 @@ async function setup() {
   await store.putTicket(ticketOf('t-1', 'project-a'))
   await store.putTicket(ticketOf('t-2', 'project-a'))
   await store.putTicket(ticketOf('t-3', 'project-b'))
-  return { store, policy, service }
+  return { store, policy, service, toolAudit }
 }
 
 describe('SuperAgent Ticket 读取范围', () => {
+  it('reads only an ended Worker session bound to the exact registered ticket/assignment', async () => {
+    const { store, service, toolAudit } = await setup()
+    const session = {sessionId:'s1',ticketId:'t-1',assignmentId:'a1',agentId:'agent-product',status:'SUCCEEDED',metrics:{toolCalls:0}}
+    await store.putSession(session as never)
+    await store.putAssignment({assignmentId:'a1',ticketId:'t-1',agentId:'agent-product',sessionIds:['s1']} as never)
+    await expect(service.ticketToolAudit('t-2','s1')).rejects.toThrow()
+    await expect(service.ticketToolAudit('t-1','random-native-session')).rejects.toThrow()
+    await store.putSession({...session,status:'RUNNING'} as never)
+    await expect(service.ticketToolAudit('t-1','s1')).rejects.toThrow()
+    expect(toolAudit).not.toHaveBeenCalled()
+    await store.putSession(session as never)
+    await expect(service.ticketToolAudit('t-1','s1')).resolves.toMatchObject({sessionId:'s1',state:'complete'})
+    expect(toolAudit).toHaveBeenCalledExactlyOnceWith('s1',0)
+  })
+
   it('lets a worker read only its own ticket', async () => {
     const { policy, service } = await setup()
     policy.register({ sessionId: 'sa-worker-1', ticketId: 't-1', assignmentId: 'a-1', agentId: 'worker', role: 'worker', preset: 'worker' })

@@ -480,3 +480,17 @@ it.skipIf(!browser)('keeps every ticket drawer tab physically clickable above ta
     expect(JSON.parse(raw!)).toEqual([1098,720,420].map(width=>({width,before:[true,true,true,true,true],after:[true,true,true,true,true],scrolled:true,stable:true,close:true,bodyIndependent:true,nonoverlap:true})))
   }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
 },25000)
+it.skipIf(!browser)('reads native tool metadata on demand and pages matched results without opening a session',async()=>{
+  const work=join(root,'packages/dev-workbench'),scratch=join(root,'..','tmp','workbench-native-tool-audit','scratch')
+  await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'audit-'));const target=join(home,'fixture.html')
+  try{
+    const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
+      "import React from 'react';import {createRoot} from 'react-dom/client';import {TicketExecutionEvidence} from './src/client/modules/agentCenter/drawer/TicketExecutionEvidence.tsx';",
+      "const sessions=['s1','s2','active'].map((id,i)=>({sessionId:id,ticketId:'t',assignmentId:'a',agentId:'agent',preset:'p',startedAt:'2026-12-2'+(9-i),status:id==='active'?'RUNNING':'SUCCEEDED',metrics:{toolCalls:26}}));const detail={ticket:{ticketId:'t',projectId:'p'},sessions,assignments:[{assignmentId:'a',ticketId:'t'}],reports:[],reviews:[],deliverables:[]};const reads=[];const audit=async(t,s)=>{reads.push([t,s]);if(s==='s2')throw Error('C:/secret');return {sessionId:s,state:'complete',metricsCalls:26,observedCalls:26,rows:Array.from({length:26},(_,i)=>({tool:'tool_'+i,callSeq:i*2,resultSeq:i*2+1,outcome:i===0?'error':'returned'}))}};createRoot(document.querySelector('main')).render(<TicketExecutionEvidence detail={detail} onToolAudit={audit}/>);",
+      "const start=()=>{const groups=[...document.querySelectorAll('.twb-native-tool-audit')];if(groups.length!==2){setTimeout(start,20);return}const before=reads.length;groups[0].querySelector('button').click();setTimeout(()=>{const result=groups[0].querySelector('[data-audit-state]');const first=result.querySelectorAll('li').length;const errors=result.textContent.includes('错误返回 1');[...result.querySelectorAll('button')].find(b=>b.textContent==='下一页').click();setTimeout(()=>{const second=result.querySelectorAll('li').length;groups[1].querySelector('button').click();setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({before,first,second,errors,state:result.dataset.auditState,reads,failed:!!groups[1].querySelector('[role=alert]'),raw:document.querySelector('main').innerText.includes('C:/secret')});},30)},30)},50)};setTimeout(start,30);",
+    ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><main></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>','utf8')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--virtual-time-budget=2000','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+    const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy();expect(JSON.parse(raw!)).toEqual({before:0,first:20,second:6,errors:true,state:'complete',reads:[['t','s1'],['t','s2']],failed:true,raw:false})
+  }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
+},25000)

@@ -1,3 +1,4 @@
+import { readNativeToolAudit, type NativeAuditReader } from './tool-audit.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
@@ -11,6 +12,7 @@ export interface SessionControllerPort {
   rename(request: Record<string, unknown>): Promise<unknown>
   cancel(request: Record<string, unknown>): Promise<unknown>
   /** 可选的停止状态查询；缺失时退回 Agent 注册表观察。 */
+  events?: NativeAuditReader
   inspect?(sessionId: string): Promise<{ state: StopObservationState; status?: string; epoch?: string }>
 }
 
@@ -192,6 +194,11 @@ export class Runtime {
       console.warn('superagent: session workspace attach failed', { sessionId, error: String(error) })
       return false
     }
+  }
+
+  toolAudit(sessionId: string, metricsCalls?: number) {
+    const controller = this.services.sessionController
+    return readNativeToolAudit(sessionId, metricsCalls, controller?.events?.bind(controller))
   }
 
   async resolve(sessionId: string): Promise<AgentHandle | undefined> {

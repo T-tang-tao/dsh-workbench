@@ -1,7 +1,7 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   BoardView, CapabilityView, CreateTicketInput, Decision, ScenarioTicketPreview, ProjectOption, ProjectPolicy, ProjectWorkflow, PromptStateView,
-  RetryMode, ReviewTargetKind, RunCenterView, SavePromptsInput, SuperagentTeamView, TaskWorkflow, TicketDetailView, VersionHandoffInput,
+  RetryMode, ReviewTargetKind, RunCenterView, SavePromptsInput, SuperagentTeamView, TaskWorkflow, TicketDetailView, SessionToolAuditView, VersionHandoffInput,
 } from '../shared/api.ts'
 import type { SuperagentApi, SuperagentStore } from './store.ts'
 import { enterProject, sendToOrchestrator, type SuperagentServices } from './session.ts'
@@ -45,6 +45,7 @@ export interface AgentCenterService {
   workflow(projectId: string): Promise<ProjectWorkflow>
   /** 单个 Ticket 的完整记录（Assignment/Session/审批/产物/事件）。 */
   ticket(ticketId: string): Promise<TicketDetailView>
+  toolAudit?(ticketId: string, sessionId: string): Promise<SessionToolAuditView>
   /** 项目运行中心（诊断、资源、恢复动作）。 */
   runCenter(projectId: string): Promise<RunCenterView>
   /**
@@ -144,6 +145,7 @@ export function createAgentCenterService(
     async ticket(ticketId: string): Promise<TicketDetailView> {
       return unwrap(api.ticket(ticketId))
     },
+    toolAudit: api.ticketToolAudit ? (ticketId, sessionId) => unwrap(api.ticketToolAudit!(ticketId, sessionId)) : undefined,
     async runCenter(projectId: string): Promise<RunCenterView> {
       return unwrap(api.runCenter(projectId))
     },
