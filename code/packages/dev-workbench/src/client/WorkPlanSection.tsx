@@ -3,7 +3,9 @@ import { Plus } from 'lucide-react'
 import type { WorkPlanStatus, StepStatus, Work } from '../shared/api.js'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
-import { Badge, formatTime, statusName, type Tone } from './ui.js'
+import { PLAN_STATUS_LABEL, NODE_STATUS_LABEL, STAGE_LABEL, STATUS_LABEL } from '../superagent/client/labels.js'
+import type { StageName, TicketStatus } from '../superagent/shared/api.js'
+import { Badge, formatTime, type Tone } from './ui.js'
 
 const planLabels: Record<WorkPlanStatus, string> = {
   draft: '草稿', proposed: '待审核', accepted: '已批准', active: '执行中',
@@ -18,7 +20,7 @@ const planTone = (status: WorkPlanStatus): Tone => status === 'active' || status
 const stepTone = (status: StepStatus): Tone => status === 'succeeded' || status === 'skipped' ? 'green' : status === 'running' || status === 'ready' ? 'blue' : status === 'blocked' || status === 'failed' ? 'red' : status === 'waiting_human' ? 'amber' : 'gray'
 const parseLines = (text: string) => text.split(/\n|;/).map(item => item.trim()).filter(Boolean)
 
-export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated }: { api: WorkbenchRemote; work: Work; readOnly?: boolean; onWorkUpdated: (work: Work) => void }) {
+export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated, refreshToken = 0 }: { api: WorkbenchRemote; work: Work; readOnly?: boolean; onWorkUpdated: (work: Work) => void; refreshToken?: number }) {
   const [creatingPlan, setCreatingPlan] = useState(false)
   const [planGoal, setPlanGoal] = useState(work.goal)
   const [planCriteria, setPlanCriteria] = useState('')
@@ -33,6 +35,10 @@ export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated }: 
   const [legacyPlans, setLegacyPlans] = useState<LegacyPlanProjection[]>([])
   const [legacyLoading, setLegacyLoading] = useState(false)
   const [legacyError, setLegacyError] = useState('')
+  const [legacyReadKey, setLegacyReadKey] = useState('')
+  const [legacyReload, setLegacyReload] = useState(0)
+  const legacyKey = JSON.stringify([work.workId, work.revision, refreshToken, legacyReload])
+  const legacyPending = legacyReadKey !== legacyKey || legacyLoading
 
   useEffect(() => {
     let current = true
@@ -41,12 +47,12 @@ export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated }: 
     void value(api.listWorkLegacyPlans(work.workId)).then(result => {
       if (current) setLegacyPlans(result)
     }).catch(error => {
-      if (current) setLegacyError(errorText(error))
+      if (current) { setLegacyPlans([]); setLegacyError(errorText(error)) }
     }).finally(() => {
-      if (current) setLegacyLoading(false)
+      if (current) { setLegacyReadKey(legacyKey); setLegacyLoading(false) }
     })
     return () => { current = false }
-  }, [api, work.workId, work.revision])
+  }, [api, work.workId, legacyKey])
 
   const plans = work.plans ?? []
   const steps = work.steps ?? []
@@ -163,7 +169,7 @@ export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated }: 
 
   return <section className="twb-work-plans">
     <div className="twb-work-plans-heading">
-      <div><h3>计划与步骤</h3><p>先写目标与验收条件，再拆分步骤；步骤完成由验收记录确认。</p></div>
+      <div><h3>Work 自有计划与步骤</h3><p>与关联任务单的只读计划分开管理；步骤完成由验收记录确认。</p></div>
       {!readOnly && <button disabled={saving || openPlanExists} onClick={() => { setCreatingPlan(value => !value); setPlanError('') }}><Plus size={14} />新建计划</button>}
     </div>
     {planError && <div className="twb-alert" role="alert"><strong>计划操作失败</strong><span>{planError}</span></div>}
@@ -172,7 +178,7 @@ export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated }: 
       <label><span>验收条件（每行一条）</span><textarea required rows={3} value={planCriteria} onChange={event => setPlanCriteria(event.target.value)} placeholder={'交付物可用\n关键场景通过验证'} /></label>
       <div className="twb-work-form-actions"><button type="button" disabled={saving} onClick={() => setCreatingPlan(false)}>取消</button><button className="twb-primary" type="submit" disabled={saving || !planGoal.trim() || !parseLines(planCriteria).length}>{saving ? '正在保存…' : '创建草稿计划'}</button></div>
     </form>}
-    {!plans.length && !creatingPlan && <p className="twb-muted">还没有工作任务计划。可以创建草稿计划并逐步添加步骤。</p>}
+    {!plans.length && !creatingPlan && <p className="twb-muted">还没有 Work 自有计划；关联任务单的计划见下方，无需复制。</p>}
     <div className="twb-work-plan-list">
       {plans.slice().sort((a, b) => b.version - a.version).map(plan => {
         const planSteps = steps.filter(step => step.planId === plan.planId).sort((a, b) => a.order - b.order)
@@ -232,14 +238,16 @@ export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated }: 
       })}
     </div>
     {work.planDecisions?.length > 0 && <div className="twb-work-plan-decisions"><strong>计划决策记录</strong>{work.planDecisions.slice().reverse().map(decision => <p key={decision.decisionId}><Badge tone={decision.status === 'approved' ? 'green' : decision.status === 'rejected' ? 'red' : 'gray'}>{decision.decisionType === 'plan_acceptance' ? '计划审批' : '计划变更'}</Badge> {decision.rationale} <small>· {decision.decidedBy || decision.requestedBy} · {formatTime(decision.decidedAt || decision.createdAt)}</small></p>)}</div>}
-    {(legacyLoading || legacyError || legacyPlans.length > 0) && <details className="twb-work-legacy-plans">
-      <summary>历史任务单计划（{legacyPlans.length}）</summary>
-      {legacyLoading ? <p className="twb-muted">正在读取历史计划…</p> : legacyError ? <p className="twb-tone-amber">历史计划读取失败：{legacyError}</p> : legacyPlans.map(legacy => <article key={legacy.legacyPlanId}>
-        <div><strong>{legacy.title}</strong><Badge tone="gray">任务单 v{legacy.ticketRevision}</Badge></div>
-        <p className="twb-muted">{legacy.ticketId} · {statusName(legacy.ticketStatus) || legacy.ticketStatus} · 当前阶段 {legacy.currentStage} · 任务单修订 {legacy.ticketRevision}</p>
-        <p className="twb-muted">阶段状态：{legacy.stages.map(stage => stage.name + '：' + stage.status).join('；') || '无阶段快照'}</p>
-        <ol>{legacy.steps.map(step => <li key={step.legacyStepId}>{step.order}. {step.title} · {step.status || '未标记'}</li>)}</ol>
-        {legacy.acceptance.length > 0 && <ul>{legacy.acceptance.map(item => <li key={item.acId}>{item.text} · {item.status}</li>)}</ul>}
+    {(legacyPending || legacyError || legacyPlans.length > 0) && <details className="twb-work-legacy-plans">
+      <summary>关联任务单计划（只读 · {legacyPending || legacyError ? '未上报' : legacyPlans.length}）</summary>
+      <p className="twb-muted">只读任务单快照，不是 Work 自有计划；共享来源仅作参考。</p>
+      <button type="button" disabled={legacyPending} onClick={() => setLegacyReload(value => value + 1)}>重新读取</button>
+      {legacyPending ? <p className="twb-muted">正在读取任务单计划…</p> : legacyError ? <p className="twb-tone-amber">任务单计划读取失败：{legacyError}</p> : legacyPlans.map(legacy => <article key={legacy.legacyPlanId}>
+        <div><strong>{legacy.title}</strong><Badge tone="gray">任务单 v{legacy.ticketRevision}</Badge><Badge tone="gray">{legacy.matchKind === 'shared_origin' ? '共享来源参考' : legacy.matchKind === 'work_link' || legacy.matchKind === 'ticket_source' ? '直接关联' : '关联来源未上报'}</Badge></div>
+        <p className="twb-muted">{legacy.ticketId} · {STATUS_LABEL[legacy.ticketStatus as TicketStatus] ?? '状态未上报'} · 当前阶段 {STAGE_LABEL[legacy.currentStage as StageName] ?? '未上报'} · 任务单修订 {legacy.ticketRevision}</p>
+        <p className="twb-muted">阶段记录：{legacy.stages.map(stage => (STAGE_LABEL[stage.name as StageName] ?? stage.name) + '：' + (NODE_STATUS_LABEL[stage.status] ?? '未上报')).join('；') || '无阶段快照'}</p>
+        <ol>{legacy.steps.map(step => <li key={step.legacyStepId}><code>{step.legacyStepId}</code> · {step.title} · 计划记录：{PLAN_STATUS_LABEL[step.status ?? ''] ?? '未上报'}{step.status === 'RUNNING' && legacy.ticketStatus === 'PAUSED' ? '（任务单已暂停）' : ''}</li>)}</ol>
+        {legacy.acceptance.length > 0 && <ul>{legacy.acceptance.map(item => <li key={item.acId}>{item.text} · {item.status === 'met' ? '已满足' : item.status === 'unmet' ? '未满足' : '待验证'}</li>)}</ul>}
       </article>)}
     </details>}
   </section>

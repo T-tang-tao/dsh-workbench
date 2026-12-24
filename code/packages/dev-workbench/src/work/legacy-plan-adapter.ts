@@ -1,5 +1,5 @@
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
-import type { Work } from './model.ts'
+import type { Work, WorkTicketLink } from './model.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 
 export interface LegacyStepProjection {
@@ -33,6 +33,7 @@ export interface LegacyAcceptanceProjection {
 /** Compatibility view over one historical Ticket plan, not a persisted Plan / Step. */
 export interface LegacyPlanProjection {
   legacyPlanId: string
+  matchKind?: WorkTicketLink['matchKind']
   ticketId: string
   projectId: string
   ticketRevision: number
@@ -89,9 +90,9 @@ export function projectLegacyPlan(ticket: LegacyTicketSnapshot): LegacyPlanProje
 
 /** Project only Tickets already linked by the exact P2-005 source rules. */
 export function projectLegacyPlans(work: Work, tickets: readonly LegacyTicketSnapshot[]): LegacyPlanProjection[] {
-  const linkedTicketIds = new Set(projectLegacyTicketLinks(work, tickets).map(link => link.ticketId))
+  const links = new Map(projectLegacyTicketLinks(work, tickets).map(link => [link.ticketId, link.matchKind]))
   return tickets
-    .filter(ticket => linkedTicketIds.has(ticket.ticketId))
-    .map(projectLegacyPlan)
+    .filter(ticket => links.has(ticket.ticketId))
+    .map(ticket => ({ ...projectLegacyPlan(ticket), matchKind: links.get(ticket.ticketId) }))
     .sort((left, right) => left.ticketId.localeCompare(right.ticketId))
 }

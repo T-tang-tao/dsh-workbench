@@ -173,6 +173,11 @@ describe('legacy Ticket Plan / Step projection', () => {
     expect(legacy.plan[0].dependsOn).toEqual(['step-design'])
   })
 
+  it('preserves explicit Work links separately from shared-origin reference plans', () => {
+    const result=projectLegacyPlans(work, [ticket(),ticket({ticketId:'direct',links:[{kind:'work',id:workId,title:'Work'}]})])
+    expect(result.map(p=>({id:p.ticketId,match:p.matchKind}))).toEqual([{id:'direct',match:'work_link'},{id:'ticket-001',match:'shared_origin'}])
+  })
+
   it('does not project plans from unrelated Tickets in the same Project', () => {
     expect(projectLegacyPlans(work, [ticket({ origin: { kind: 'defect', id: 'BUG-9' } })])).toEqual([])
   })

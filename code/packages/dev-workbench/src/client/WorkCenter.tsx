@@ -473,6 +473,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
       {!detailLoading && !detailError && detail === null && <section className="twb-card"><Empty title="没有找到这个工作任务"><p>它可能已被移除，或当前账号无权查看。</p></Empty></section>}
       {detailWork && <WorkDetail
         key={detailWork.workId}
+        refreshToken={detailReload}
         api={api}
         services={services}
         work={detailWork}
@@ -604,7 +605,7 @@ export function WorkRow({ work, projects, busy, onOpen, onArchive, onRestore, on
   </div>
 }
 
-function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated }: { api: WorkbenchRemote; services?: AgentServices; work: Work; projects: readonly ProjectLabel[]; onTransition: (to: WorkStatus, reason: string) => Promise<void>; onWorkUpdated: (work: Work) => void }) {
+function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated, refreshToken }: { refreshToken: number; api: WorkbenchRemote; services?: AgentServices; work: Work; projects: readonly ProjectLabel[]; onTransition: (to: WorkStatus, reason: string) => Promise<void>; onWorkUpdated: (work: Work) => void }) {
   const [target, setTarget] = useState<WorkStatus | ''>('')
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
@@ -631,7 +632,7 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
       if (current) setTicketLinksLoading(false)
     })
     return () => { current = false }
-  }, [api, work.workId, ticketRefresh])
+  }, [api, work.workId, work.revision, ticketRefresh, refreshToken])
   const actions = transitionTargets[work.status] ?? []
   const goal = goalText(work)
   const openControl = async (): Promise<void> => {
@@ -730,7 +731,7 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
           : <p className="twb-muted">尚未关联任务单。从主控建单后会自动关联。</p>}
     </section>
     {!!work.labels.length && <div className="twb-work-detail-labels"><strong>标签</strong>{work.labels.map(label => <Badge key={label} tone="gray">{label}</Badge>)}</div>}
-    <WorkPlanSection api={api} work={work} readOnly={readOnly} onWorkUpdated={onWorkUpdated} />
+    <WorkPlanSection api={api} work={work} readOnly={readOnly} onWorkUpdated={onWorkUpdated} refreshToken={refreshToken + ticketRefresh} />
     {ticketActivityText(ticketLinks)&&<p className="twb-muted" role="status">工作记录状态与关联任务单执行状态分别保留。任务单执行记录请打开上方关联任务单或在 Agent 中心 · 执行记录查看；下方仅是本 Work 自身的执行账。</p>}
     <WorkRunSection api={api} work={work} readOnly={readOnly} />
     <WorkArtifactSection api={api} work={work} readOnly={readOnly} onWorkUpdated={onWorkUpdated} />
