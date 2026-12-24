@@ -84,3 +84,7 @@ Work 计划、步骤状态操作使用桌面内确认表单，必须填写原因
 - SuperAgent 的 Capability Catalog 是只读能力目录，汇总可用 Agent、Workbench Tool 与 Python Test Engine 的描述、输入输出 schema、范围、权限、可用性和健康信息；它不证明执行成功，也不授予权限。
 - SuperAgent Run Center 只读汇总 Ticket、Assignment、Session、报告、事件和隔离资源，展示诊断与可用动作；隔离租约按执行意图阻止同一项目的冲突写运行，Git 项目优先使用独立 Worktree，非 Git 项目使用隔离副本，测试数据、报告目录与端口按租约隔离。失败清理需保留诊断，不伪装资源已释放。
 - `migrationCheck` 是只读演练：按项目生成确定性源/目标快照、dry-run 差异与影子读对账；不写目标域、不切换真相源、不代表迁移已执行。任何真实迁移须另行明确范围、备份、恢复和批准。
+
+### Work 执行历史中的测试步骤验收
+
+仅当前活跃 Plan 的可验收 Step、最新成功测试 Run（完整归档、effectivePass=true、test_result EvidenceRef）可显式发起步骤验收。历史只读、旧尝试、失败、未归档、不可验收状态及依赖未完成不得出现验收操作。操作绑定所见 Work/Plan/Step 修订与 Run ID，需要用户填写原因；取消不写入，失败保留原因，不自动重试或更新 CAS；成功回传 Work 以刷新计划和完成门禁。服务端仍独立校验所有条件，不把执行成功自动当成验收成功。

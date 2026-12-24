@@ -781,7 +781,7 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
     {!!work.labels.length && <div className="twb-work-detail-labels"><strong>标签</strong>{work.labels.map(label => <Badge key={label} tone="gray">{label}</Badge>)}</div>}
     <WorkPlanSection api={api} work={work} readOnly={readOnly} onWorkUpdated={onWorkUpdated} refreshToken={refreshToken + ticketRefresh} />
     {ticketActivityText(ticketLinks)&&<p className="twb-muted" role="status">工作记录状态与关联任务单执行状态分别保留。任务单执行记录请打开上方关联任务单或在 Agent 中心 · 执行记录查看；下方仅是本 Work 自身的执行账。</p>}
-    <WorkRunSection api={api} work={work} readOnly={readOnly} />
+    <WorkRunSection api={api} work={work} readOnly={readOnly} onWorkUpdated={onWorkUpdated} />
     <WorkArtifactSection api={api} work={work} readOnly={readOnly} onWorkUpdated={onWorkUpdated} />
     <WorkUiDesignSection api={api} work={work} readOnly={readOnly} onWorkUpdated={onWorkUpdated} />
     {!readOnly && <section className="twb-work-lifecycle">
