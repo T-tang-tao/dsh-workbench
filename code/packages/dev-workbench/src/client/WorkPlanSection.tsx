@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
-import type { WorkPlanStatus, StepStatus, Work } from '../shared/api.js'
+import type { WorkPlanStatus, StepStatus, Work, PlanTransitionRequest, StepTransitionRequest } from '../shared/api.js'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { PLAN_STATUS_LABEL, NODE_STATUS_LABEL, STAGE_LABEL, STATUS_LABEL } from '../superagent/client/labels.js'
 import type { StageName, TicketStatus } from '../superagent/shared/api.js'
-import { Badge, formatTime, type Tone } from './ui.js'
+import { Badge, formatTime, WorkReasonDialog, type Tone } from './ui.js'
 
 const planLabels: Record<WorkPlanStatus, string> = {
   draft: '草稿', proposed: '待审核', accepted: '已批准', active: '执行中',
@@ -26,6 +26,16 @@ export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated, re
   const [planCriteria, setPlanCriteria] = useState('')
   const [planError, setPlanError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [change, setChange] = useState<Omit<PlanTransitionRequest, 'reason' | 'runtimeDisposition'> | Omit<StepTransitionRequest, 'reason'>>()
+  const [reason, setReason] = useState('')
+  const [disposition, setDisposition] = useState<PlanTransitionRequest['runtimeDisposition']>()
+  const needsDisposition = !!change && !('stepId' in change) && change.to === 'superseded' &&
+    work.steps.some(step => step.planId === change.planId && ['assigned', 'running', 'waiting_human', 'reviewing'].includes(step.status))
+  const stale = change?.expectedWorkRevision !== work.revision
+  const openChange = (target: NonNullable<typeof change>) => {
+    if (readOnly || saving) return
+    setReason(''); setDisposition(undefined); setPlanError(''); setChange(target)
+  }
   const [stepFormPlanId, setStepFormPlanId] = useState('')
   const [stepTitle, setStepTitle] = useState('')
   const [stepObjective, setStepObjective] = useState('')
@@ -81,35 +91,8 @@ export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated, re
     }
   }
 
-  const transitionPlan = async (planId: string, planRevision: number, to: WorkPlanStatus) => {
-    const reason = window.prompt(to === 'accepted' ? '请填写计划批准理由' : to === 'superseded' ? '请说明替代当前计划的原因' : '请填写本次计划状态变更原因')
-    if (!reason?.trim() || saving) return
-    const hasActiveSteps = (work.steps ?? []).some(step => step.planId === planId && ['assigned', 'running', 'waiting_human', 'reviewing'].includes(step.status))
-    const dispositionChoice = to === 'superseded' && hasActiveSteps
-      ? window.prompt('当前计划存在运行中的步骤。请输入 continue_active_runs（继续当前运行）或 stop_and_replan（记录停止并重新规划意图；实际运行控制将在执行接入阶段生效）。', 'continue_active_runs')
-      : null
-    if (to === 'superseded' && hasActiveSteps && !['continue_active_runs', 'stop_and_replan'].includes(dispositionChoice || '')) return
-    const runtimeDisposition = dispositionChoice === 'continue_active_runs' || dispositionChoice === 'stop_and_replan' ? dispositionChoice : undefined
-    setSaving(true)
-    setPlanError('')
-    try {
-      const updated = await value(api.transitionWorkPlan({
-        workId: work.workId,
-        planId,
-        expectedWorkRevision: work.revision,
-        expectedRevision: planRevision,
-        to,
-        reason: reason.trim(),
-        ...(runtimeDisposition ? { runtimeDisposition } : {}),
-      }))
-      onWorkUpdated(updated)
-    } catch (error) {
-      setPlanError(errorText(error))
-    } finally {
-      setSaving(false)
-    }
-  }
-
+  const transitionPlan = (planId: string, planRevision: number, to: WorkPlanStatus) =>
+    openChange({ workId: work.workId, planId, expectedWorkRevision: work.revision, expectedRevision: planRevision, to })
   const createStep = async (event: React.FormEvent<HTMLFormElement>, planId: string, planRevision: number) => {
     event.preventDefault()
     const acceptanceCriteria = parseLines(stepCriteria)
@@ -143,31 +126,28 @@ export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated, re
     }
   }
 
-  const transitionStep = async (planId: string, planRevision: number, stepId: string, stepRevision: number, to: StepStatus) => {
-    const reason = window.prompt('请填写步骤状态变更原因')
-    if (!reason?.trim() || saving) return
-    setSaving(true)
-    setStepError('')
-    try {
-      const updated = await value(api.transitionWorkStep({
-        workId: work.workId,
-        planId,
-        stepId,
-        expectedWorkRevision: work.revision,
-        expectedPlanRevision: planRevision,
-        expectedRevision: stepRevision,
-        to,
-        reason: reason.trim(),
-      }))
-      onWorkUpdated(updated)
-    } catch (error) {
-      setStepError(errorText(error))
-    } finally {
-      setSaving(false)
-    }
-  }
+  const transitionStep = (planId: string, planRevision: number, stepId: string, stepRevision: number, to: StepStatus) =>
+    openChange({ workId: work.workId, planId, stepId, expectedWorkRevision: work.revision, expectedPlanRevision: planRevision, expectedRevision: stepRevision, to })
 
+  const submitChange = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!change || stale || readOnly || saving || !reason.trim() || (needsDisposition && !disposition)) return
+    setPlanError(''); setSaving(true)
+    try {
+      const updated = await value('stepId' in change
+        ? api.transitionWorkStep({ ...change, reason: reason.trim() })
+        : api.transitionWorkPlan({ ...change, reason: reason.trim(), ...(needsDisposition && disposition ? { runtimeDisposition: disposition } : {}) }))
+      onWorkUpdated(updated); setChange(undefined)
+    } catch (error) { setPlanError(errorText(error)) }
+    finally { setSaving(false) }
+  }
   return <section className="twb-work-plans">
+    {change && <WorkReasonDialog className="twb-work-plan-transition" titleId="twb-plan-transition-title"
+      title={'stepId' in change ? '步骤：' + stepLabels[change.to] : '计划：' + planLabels[change.to]} reason={reason} saving={saving}
+      blocked={stale || readOnly || (needsDisposition && !disposition)} error={planError} onReason={setReason} onClose={() => setChange(undefined)} onSubmit={submitChange}>
+      {needsDisposition && <label className="twb-work-form-field">活动执行处理<select value={disposition || ''} disabled={saving} onChange={event => setDisposition(event.target.value as PlanTransitionRequest['runtimeDisposition'])}><option value="">请选择</option><option value="continue_active_runs">继续活动执行</option><option value="stop_and_replan">记录停止重规划（不立即停止）</option></select></label>}
+      {stale && <p role="alert">工作修订已变化，请重开。</p>}
+    </WorkReasonDialog>}
     <div className="twb-work-plans-heading">
       <div><h3>Work 自有计划与步骤</h3><p>与关联任务单的只读计划分开管理；步骤完成由验收记录确认。</p></div>
       {!readOnly && <button disabled={saving || openPlanExists} onClick={() => { setCreatingPlan(value => !value); setPlanError('') }}><Plus size={14} />新建计划</button>}

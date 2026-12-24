@@ -1,5 +1,5 @@
 import React, { Component, useEffect, useId, useRef, useState } from 'react'
-import { ArrowRight, CircleHelp, FileSearch, RefreshCw, Search } from 'lucide-react'
+import { ArrowRight, CircleHelp, FileSearch, RefreshCw, Search, X } from 'lucide-react'
 import type { AgentContext, AgentServices } from './agent.js'
 import type { SectionId } from './navigation.js'
 import type { ViewFilter, WorkbenchState, WorkbenchStore } from './store.js'
@@ -217,4 +217,22 @@ export function dialogKeys(element: React.RefObject<HTMLElement | null>, onClose
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); return }
     trapDialogTab(target, event)
   }
+}
+
+export function WorkReasonDialog({ className, titleId, title, reason, saving, blocked, error, placeholder, children, onReason, onClose, onSubmit, onClearError }: {
+  className: string; titleId: string; title: string; reason: string; saving: boolean; blocked?: boolean; error?: string; placeholder?: string
+  children?: React.ReactNode; onReason: (text: string) => void; onClose: () => void
+  onSubmit: (event: React.FormEvent<HTMLFormElement>) => void; onClearError?: () => void
+}) {
+  const dialog = useDialogFocus<HTMLFormElement>()
+  const close = () => { if (!saving) onClose() }
+  return <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
+    <form className={'twb-work-dialog ' + className} ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} onSubmit={onSubmit} onKeyDown={dialogKeys(dialog, close)}>
+      <header><div><h2 id={titleId}>{title}</h2><p>状态变更会写入任务历史，不能通过覆盖记录撤销。</p></div><button type="button" aria-label="关闭状态操作" disabled={saving} onClick={close}><X size={17} /></button></header>
+      {children}
+      <label className="twb-work-form-field"><span>变更原因 <i>必填</i></span><textarea required maxLength={1000} rows={4} data-dialog-initial-focus value={reason} disabled={saving} placeholder={placeholder} onChange={event => onReason(event.target.value)} /></label>
+      {error && <div className="twb-alert" role="alert"><strong>状态变更失败</strong><span>{error}</span>{onClearError && <button type="button" onClick={onClearError}>关闭</button>}</div>}
+      <footer><button type="button" disabled={saving} onClick={close}>取消</button><button type="submit" className="twb-primary" disabled={saving || blocked || !reason.trim()}>{saving ? '正在保存…' : '确认变更'}</button></footer>
+    </form>
+  </div>
 }

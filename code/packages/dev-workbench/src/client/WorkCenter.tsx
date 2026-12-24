@@ -13,7 +13,7 @@ import { WorkPlanSection } from './WorkPlanSection.js'
 import { WorkRunSection } from './WorkRunSection.js'
 import { WorkArtifactSection } from './WorkArtifactSection.js'
 import { WorkUiDesignSection } from './WorkUiDesignSection.js'
-import { WORK_STATUS_LABELS, Status, Badge, Card, Empty, Hint, Loading, formatTime, statusName, dialogKeys, useDialogFocus, type Tone } from './ui.js'
+import { WORK_STATUS_LABELS, Status, Badge, Card, Empty, Hint, Loading, formatTime, statusName, dialogKeys, useDialogFocus, WorkReasonDialog, type Tone } from './ui.js'
 import { ticketStageLabel, ticketStatusLabel, ticketWaitingLabel } from '../shared/task-labels.js'
 
 const statusLabels = WORK_STATUS_LABELS
@@ -631,7 +631,6 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
   const [transitionError, setTransitionError] = useState('')
-  const transitionDialog = useDialogFocus<HTMLFormElement>(!!target)
   const [ticketLinks, setTicketLinks] = useState<WorkTicketLink[]>([])
   const [ticketLinksLoading, setTicketLinksLoading] = useState(false)
   const [ticketLinksError, setTicketLinksError] = useState('')
@@ -803,15 +802,10 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
           <button type="button" className="twb-primary" disabled={!eligible || saving} onClick={() => { setTarget('completed'); setReason(''); setTransitionError('') }}>完成工作任务</button>
         </div>
       </div>}
-      {target && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !saving) setTarget('') }}>
-        <form className="twb-work-dialog twb-work-transition-dialog" ref={transitionDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="twb-work-transition-title" onSubmit={submitTransition} onKeyDown={dialogKeys(transitionDialog, () => { if (!saving) setTarget('') })}>
-          <header><div><h2 id="twb-work-transition-title">{transitionActionLabels[target] || `转为${transitionLabels[target]}`}</h2><p>状态变更会写入任务历史，不能通过覆盖记录撤销。</p></div><button type="button" aria-label="关闭状态操作" disabled={saving} onClick={() => setTarget('')}><X size={17} /></button></header>
-          <div className="twb-work-transition-change"><span>{statusLabels[work.status]}</span><ArrowRight size={15} /><WorkStatusBadge status={target} /></div>
-          <label className="twb-work-form-field"><span>变更原因 <i>必填</i></span><textarea required minLength={1} maxLength={1000} rows={4} data-dialog-initial-focus value={reason} disabled={saving} placeholder={target === 'blocked' ? '说明阻塞原因，以及需要什么条件才能解除。' : target === 'waiting_human' ? '说明需要你补充的信息或作出的决定。' : target === 'canceled' ? '说明取消原因。' : '说明为什么可以进行这次状态变更。'} onChange={event => setReason(event.target.value)} /></label>
-          {transitionError && <div className="twb-alert" role="alert"><strong>状态变更失败</strong><span>{transitionError}</span><button type="button" onClick={() => setTransitionError('')}>关闭</button></div>}
-          <footer><button type="button" disabled={saving} onClick={() => setTarget('')}>取消</button><button type="submit" className="twb-primary" disabled={saving || !reason.trim() || (target === 'completed' && !eligible)}>{saving ? '正在保存…' : '确认变更'}</button></footer>
-        </form>
-      </div>}
+      {target && <WorkReasonDialog className="twb-work-transition-dialog" titleId="twb-work-transition-title"
+        title={transitionActionLabels[target] || '转为' + transitionLabels[target]} reason={reason} saving={saving} blocked={target === 'completed' && !eligible}
+        placeholder={target === 'blocked' ? '说明阻塞原因，以及需要什么条件才能解除。' : target === 'waiting_human' ? '说明需要你补充的信息或作出的决定。' : target === 'canceled' ? '说明取消原因。' : '说明为什么可以进行这次状态变更。'}
+        error={transitionError} onReason={setReason} onClose={() => setTarget('')} onSubmit={submitTransition} onClearError={() => setTransitionError('')}><div className="twb-work-transition-change"><span>{statusLabels[work.status]}</span><ArrowRight size={15} /><WorkStatusBadge status={target} /></div></WorkReasonDialog>}
     </section>}
     <details className="twb-work-history">
       <summary className="twb-work-history-heading"><h3>状态历史</h3><span>{work.statusHistory.length} 条记录</span></summary>

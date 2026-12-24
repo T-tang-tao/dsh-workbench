@@ -32,7 +32,7 @@ audience: 维护者与 AI coding agents
 - `failed → ready`
 - `completed` 与 `canceled` 为终态。
 
-状态变化不是执行系统的副作用投影。Ticket/Session/Task/Run 完成不能直接把 Work 标为 completed；客户端也不能提交“可完成”布尔值代替服务端门禁。
+Work 计划、步骤状态操作使用桌面内确认表单，必须填写原因、明确目标状态、保留修订号；替代有活跃步骤的计划，另需显式选择继续活动执行或记录停止并重规划意图。取消或失败不改写状态，失败保留输入。状态变化不是执行系统的副作用投影。Ticket/Session/Task/Run 完成不能直接把 Work 标为 completed；客户端也不能提交“可完成”布尔值代替服务端门禁。
 
 ### 2.1 归档与删除
 
