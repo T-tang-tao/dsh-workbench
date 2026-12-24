@@ -1,4 +1,6 @@
-import { requirementVersionBinding } from '../superagent/host/requirement-bindings.ts'
+import { requirementVersionBinding, sameRequirementScope } from '../superagent/host/requirement-bindings.ts'
+import { formalRunRequirementExecutionSchema } from '../shared/requirement-binding.ts'
+import type { FormalRunRequirementExecution } from '../superagent/shared/api.ts'
 import type { RequirementDeliveryTrace } from '../superagent/shared/requirement-trace.ts'
 import type { RequirementActivationReceiverPort } from '../shared/ports.ts'
 import { sourceRevisionSchema } from '../shared/source-revision.ts'
@@ -86,7 +88,7 @@ const packageRoot=dirname(createRequire(import.meta.url).resolve('dsh-dev-workbe
 const packageVersion=(():string=>{try{return (JSON.parse(readFileSync(join(packageRoot,'package.json'),'utf8')) as {version?:string}).version||'0.0.0'}catch{return '0.0.0'}})()
 type RuntimeRemoteCode='dev-workbench/runtime'|'dev-workbench/runtime-not-ready'|'dev-workbench/runtime-installing'|'dev-workbench/runtime-failed'
 const commandSchema=z.object({executable:z.string(),argv:z.array(z.string()),cwd:z.string(),display:z.string()})
-const taskSchema=z.object({taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),startedAt:z.string().optional(),finishedAt:z.string(),outputDir:z.string(),workRunId:z.string().optional(),workspaceRoot:z.string(),archiveComplete:z.boolean(),effectivePass:z.boolean(),sourceRevision:sourceRevisionSchema.optional(),environmentRevision:z.string().optional(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
+const taskSchema=z.object({requirementExecution:formalRunRequirementExecutionSchema.optional(),taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),startedAt:z.string().optional(),finishedAt:z.string(),outputDir:z.string(),workRunId:z.string().optional(),workspaceRoot:z.string(),archiveComplete:z.boolean(),effectivePass:z.boolean(),sourceRevision:sourceRevisionSchema.optional(),environmentRevision:z.string().optional(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
 const tasksDomain=defineDomain({name:'dev_workbench',version:1,tables:{tasks:domainTable(taskSchema)}})
 function errorOf(error:unknown):RemoteError<RuntimeRemoteCode> {
   if(error instanceof RuntimeNotReadyError){
@@ -192,23 +194,7 @@ export class TestWorkbench extends TypertRemoteService {
         return receipt.ok && receipt.requirementId === requirementId
           && typeof visibleVersionId === 'string' && visibleVersionId === receipt.latestVersionId ? visibleVersionId : undefined
       },
-      activeRequirementBinding: async (projectId,requirementId) => {
-        const config=this.snapshot()
-        const listRaw=await this.payload<Record<string,unknown>>('requirement-versions',projectId,{action:'list',requirementId,limit:1},undefined,false,config)
-        const list=requirementVersionResult<RequirementVersionListResult>(listRaw,'list')
-        if(!list.ok||list.requirementId!==requirementId)throw new Error(`需求 ${requirementId} 版本台账不可核验`)
-        if(!list.activeVersionId)return undefined
-        const requirementVersionId=list.activeVersionId
-        let version=list.versions?.find(row=>row.requirementVersionId===requirementVersionId)
-        if(!version){
-          const raw=await this.payload<Record<string,unknown>>('requirement-versions',projectId,{action:'get',requirementId,requirementVersionId},undefined,false,config)
-          const result=requirementVersionResult<RequirementVersionGetResult>(raw,'get',{requirementId,requirementVersionId})
-          if(!result.ok||!result.version)throw new Error(`需求 ${requirementId} 生效版本不可核验`)
-          version=result.version
-        }
-        if(version.requirementVersionId!==requirementVersionId||workspaceIdentity(config.workspaceRoot)!==workspaceIdentity(this.snapshot().workspaceRoot))throw new Error('需求版本读取范围已变化')
-        return requirementVersionBinding(requirementId,version)
-      },
+      activeRequirementBinding: (projectId,requirementId) => this.readActiveRequirementBinding(projectId,requirementId),
       task: (taskId) => this.task(taskId) as unknown as Promise<Record<string, unknown> | undefined>,
       recoverActivationDeliveries: (projectId) => this.payload<Record<string, unknown>>('requirement-versions', projectId, {action:'recover-activation-deliveries'}),
       acknowledgeActivationDelivery: (projectId, event, receiptId) => this.payload<Record<string, unknown>>('requirement-versions', projectId, {
@@ -2169,6 +2155,31 @@ export class TestWorkbench extends TypertRemoteService {
   async requirementVersionGet(request:RequirementVersionGetRequest):Promise<RequirementVersionGetResult>{
     assertAgentRemoteCall('requirementVersionGet',this.ctx)
     const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'get',requirementId:request.requirementId,requirementVersionId:request.requirementVersionId},undefined,false);return requirementVersionResult<RequirementVersionGetResult>(raw,'get',request)}
+  private async readActiveRequirementBinding(projectId:string,requirementId:string,config=this.snapshot()){
+    const listRaw=await this.payload<Record<string,unknown>>('requirement-versions',projectId,{action:'list',requirementId,limit:1},undefined,false,config)
+    const list=requirementVersionResult<RequirementVersionListResult>(listRaw,'list')
+    if(!list.ok||list.requirementId!==requirementId)throw new Error(`需求 ${requirementId} 版本台账不可核验`)
+    if(!list.activeVersionId)return undefined
+    const requirementVersionId=list.activeVersionId
+    let version=list.versions?.find(row=>row.requirementVersionId===requirementVersionId)
+    if(!version){
+      const raw=await this.payload<Record<string,unknown>>('requirement-versions',projectId,{action:'get',requirementId,requirementVersionId},undefined,false,config)
+      const result=requirementVersionResult<RequirementVersionGetResult>(raw,'get',{requirementId,requirementVersionId})
+      if(!result.ok||!result.version)throw new Error(`需求 ${requirementId} 生效版本不可核验`)
+      version=result.version
+    }
+    if(version.requirementVersionId!==requirementVersionId||workspaceIdentity(config.workspaceRoot)!==workspaceIdentity(this.snapshot().workspaceRoot))throw new Error('需求版本读取范围已变化')
+    return requirementVersionBinding(requirementId,version)
+  }
+  private async verifyFormalRequirementExecution(execution:FormalRunRequirementExecution,config:RuntimeConfig,projectId:string,projectRoot:string):Promise<boolean>{
+    if(workspaceIdentity(this.snapshot().workspaceRoot)!==workspaceIdentity(config.workspaceRoot))return false
+    const currentProject=await this.query<ProjectView>('project',['--project',projectId],new AbortController().signal,{...config})
+    if(currentProject.project.id!==projectId||workspaceIdentity(currentProject.project.projectRoot)!==workspaceIdentity(projectRoot))return false
+    const bindings:FormalRunRequirementExecution['scope']['bindings']=[],unboundRequirementIds:string[]=[]
+    const ids=[...new Set([...execution.scope.bindings.map(row=>row.requirementId),...execution.scope.unboundRequirementIds])].sort()
+    for(const id of ids){const binding=await this.readActiveRequirementBinding(projectId,id,config);if(binding)bindings.push(binding);else unboundRequirementIds.push(id)}
+    return workspaceIdentity(this.snapshot().workspaceRoot)===workspaceIdentity(config.workspaceRoot)&&sameRequirementScope(execution.scope,{bindings,unboundRequirementIds})
+  }
   @Remote('requirementDeliveryTrace')
   async requirementDeliveryTrace(projectId:string,requirementId:string,cursor:string|undefined,limit:number|undefined,signal:AbortSignal):Promise<RequirementDeliveryTrace>{
     assertAgentRemoteCall('requirementDeliveryTrace',this.ctx)
@@ -2428,9 +2439,12 @@ export class TestWorkbench extends TypertRemoteService {
         }else if(request.environmentOverride){
           request={...request,environmentOverride:undefined}
         }
+        const caller=callerSessionId()
+        const readPort=caller&&internalRegistry.has('superagent-read')?internalRegistry.require<RawSuperagent>('superagent-read'):undefined
+        const requirementExecution=caller?await readPort?.formalRunRequirementScope?.(caller,request.projectId,project.project.projectRoot):undefined
         return this.manager.start(request,config,workRunId,timeoutMs,project.sourceCheckoutPath
           ? {checkoutPath:project.sourceCheckoutPath,projectRoot:project.project.projectRoot}
-          : undefined)
+          : undefined,requirementExecution?{execution:requirementExecution,verify:()=>this.verifyFormalRequirementExecution(requirementExecution,config,request.projectId,project.project.projectRoot)}:undefined)
       },'execution')
       this.invalidate(this.cacheScope({...this.snapshot(),workspaceRoot:task.workspaceRoot},task.projectId))
       void this.manager.wait(task.taskId).then(()=>this.observeTerminal(this.manager.task(task.taskId))).catch(()=>{})

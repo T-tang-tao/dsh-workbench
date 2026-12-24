@@ -156,6 +156,7 @@ describe('submitReview', () => {
         instruction: '审代码', expectedOutput: 'review', status: assignmentStatus, sessionIds: [SESSION],
         currentSessionId: SESSION, attempt: 1, createdAt: 'x', role: assignmentRole,
         stepId: assignmentRole === 'review' ? 'step-review' : 'step-exec',
+        requirementScope: requirementEval?.requirementScope,
       }),
       session: () => ({
         sessionId: SESSION, assignmentId: sessionAssignmentId, ticketId: ticket.ticketId,
@@ -347,6 +348,18 @@ describe('submitReview', () => {
     await expect(service.advanceTicket(ticket.ticketId, 'human')).resolves.toMatchObject({ status: 'COMPLETED' })
   })
 
+
+  it('issues an exact formal run scope only to the current Worker and rejects stale or foreign project binding',async()=>{
+    ticket=makeTicket({projectRoot:root,stage:'testing',status:'IN_PROGRESS',links:[{kind:'requirement',id:'LOGIN-REQ-001',title:'fixture'}]})
+    assignmentStage='testing';assignmentRole='execute';currentRequirementVersion='rv-current'
+    const scope={bindings:[{requirementId:'LOGIN-REQ-001',versionId:'rv-current',contentHash:'a'.repeat(64),acIds:['AC-1']}],unboundRequirementIds:[]}
+    requirementEval={evalId:'scope-fixture',ticketId:ticket.ticketId,assignmentId:'asg-1',stage:'testing',gate:'PASS',checks:[],summary:'fixture',createdAt:'x',requirementScope:scope}
+    const service=makeService()
+    expect(await service.formalRunRequirementScope(SESSION,ticket.projectId,root)).toEqual({ticketId:ticket.ticketId,assignmentId:'asg-1',scope,verified:false})
+    expect(await service.formalRunRequirementScope('foreign-session',ticket.projectId,root)).toBeUndefined()
+    await expect(service.formalRunRequirementScope(SESSION,'foreign-project',root)).rejects.toThrow(/范围不一致/)
+    currentRequirementVersion='rv-changed';await expect(service.formalRunRequirementScope(SESSION,ticket.projectId,root)).rejects.toThrow(/版本已变化/)
+  })
 
   it('keeps a prior passed execution historical when the active requirement changes before human advancement',async()=>{
     ticket=makeTicket({projectRoot:root,stage:'development',status:'REVIEW',latestEvalId:'eval-approval',stages:[{name:'development',status:'REVIEW'}],plan:[],links:[{kind:'requirement',id:'LOGIN-REQ-001',title:'fixture'}]})

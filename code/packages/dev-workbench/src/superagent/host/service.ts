@@ -1,3 +1,4 @@
+import { prRequirementVersionProofs } from './requirement-run-proof.ts'
 import { captureRequirementScope, sameRequirementScope, requirementScopeStatus } from './requirement-bindings.ts'
 import { confirmedMergeActor } from './gh.ts'
 import type { RequirementActivationEvent } from '../../shared/ports.ts'
@@ -3198,6 +3199,18 @@ export class SuperagentService {
     if(status==='changed'||status==='unavailable')throw new Error('需求生效版本已变化或不可核验；保留原证据，请重新确认执行范围')
   }
 
+  /** Internal Host-only binding for a formal test launched by the current trusted Worker session. */
+  async formalRunRequirementScope(sessionId:string,projectId:string,projectRoot:string){
+    const identity=this.policy.identity(sessionId)
+    if(!identity||identity.role!=='worker')return undefined
+    this.assertLiveAuthority(sessionId,identity.ticketId)
+    const ticket=this.mustTicket(identity.ticketId),assignment=this.store.assignment(identity.assignmentId)
+    if(ticket.projectId!==projectId||relative(ticket.projectRoot,projectRoot)!==''||!assignment||assignment.ticketId!==ticket.ticketId||assignment.currentSessionId!==sessionId)throw new Error('正式运行的任务/项目/分派范围不一致')
+    if(!assignment.requirementScope)return undefined
+    if(!sameRequirementScope(assignment.requirementScope,await this.captureAssignmentRequirements(ticket)))throw new Error('当前需求版本已变化；不得使用旧分派启动正式运行')
+    return {ticketId:ticket.ticketId,assignmentId:assignment.assignmentId,scope:structuredClone(assignment.requirementScope),verified:false}
+  }
+
   private async captureAssignmentRequirements(ticket:TicketRecord){
     if(!this.workbench.activeRequirementBinding)return undefined
     let projectPromise:ReturnType<WorkbenchPort['project']>|undefined
@@ -3482,6 +3495,7 @@ export class SuperagentService {
         }
         const formalEvidence = [...this.store.evals(ticketId)].reverse()
           .find(row => row.formalQuality?.source === 'workbench-run' && row.formalQuality.sourceCommit === head)?.formalQuality
+        const versionProofs=prRequirementVersionProofs(this.store.evals(ticketId),head,await this.captureAssignmentRequirements(ticket).catch(()=>undefined))
         const body = buildPrBody({ ticket, review: codeReview, evalRecord, formalEvidence, head, base: review.base, files: diff.files })
         const created = await this.github.createPr(executionRoot, {
           title: `${ticket.ticketId} ${ticket.title}`,
@@ -3500,6 +3514,7 @@ export class SuperagentService {
             branch,
             state: 'OPEN',
             createdSourceCommit: head,
+            ...(versionProofs.length?{createdRequirementVersions:versionProofs}:{}),
             ...(review.baseCommit ? {createdBaseCommit:review.baseCommit}:{}),
             ...(codeReview?.result==='PASS'&&codeReview.commit===head ? {createdReviewId:codeReview.reviewId,createdReviewAssignmentId:codeReview.assignmentId}:{}),
             createdAt: new Date().toISOString(),
@@ -3559,6 +3574,7 @@ export class SuperagentService {
         const mergedState=await this.github.viewPr(executionRoot,pr.number,github).catch(()=>undefined)
         const mergedBy=mergedState?confirmedMergeActor(mergedState,github,{number:pr.number,branch,head:currentHead,base,mergeCommit}):undefined
         const mergedReview=this.latestCodeReview(ticketId)
+        const mergedVersionProofs=prRequirementVersionProofs(this.store.evals(ticketId),currentHead,await this.captureAssignmentRequirements(ticket).catch(()=>undefined))
         let syncWarning: string | undefined
         try {
           await syncBaseAfterMerge(executionRoot, base, input.remote ?? 'origin')
@@ -3575,6 +3591,7 @@ export class SuperagentService {
             branch,
             state: 'MERGED',
             mergedSourceCommit: currentHead,
+            mergedRequirementVersions:mergedVersionProofs.length?mergedVersionProofs:undefined,
             mergedBaseCommit: review.baseCommit,
             ...(mergedReview?.result==='PASS'&&mergedReview.commit===currentHead ? {mergedReviewId:mergedReview.reviewId,mergedReviewAssignmentId:mergedReview.assignmentId}:{}),
             mergedBy,

@@ -1,4 +1,4 @@
-import { assignmentRequirementScopeSchema } from '../../shared/requirement-binding.ts'
+import { assignmentRequirementScopeSchema, requirementVersionBindingSchema } from '../../shared/requirement-binding.ts'
 import { sourceRevisionSchema } from '../../shared/source-revision.ts'
 import { z } from 'zod'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
@@ -113,6 +113,8 @@ const pullRequestSchema = z.object({
   mergedReviewId: z.string().optional(),
   mergedReviewAssignmentId: z.string().optional(),
   mergedBy: z.string().optional(),
+  createdRequirementVersions:z.array(requirementVersionBindingSchema).optional(),
+  mergedRequirementVersions:z.array(requirementVersionBindingSchema).optional(),
 })
 
 export const ticketSchema = z.object({
@@ -393,7 +395,8 @@ const formalQualitySchema = z.object({
   source: z.enum(['workbench-run', 'development-side', 'none']),
   sourceCommit: z.string().optional(),
   sourceRevision: sourceRevisionSchema.optional(),
-  records: z.array(z.object({ locator: z.string(), status: formalQualityStatusSchema, acIds: z.array(z.string()).optional() })),
+  records: z.array(z.object({ locator: z.string(), status: formalQualityStatusSchema, acIds: z.array(z.string()).optional(), requirementVersions:z.array(requirementVersionBindingSchema).optional() })),
+  versionEvidenceComplete:z.boolean().optional(),
 })
 
 export const evalSchema = z.object({

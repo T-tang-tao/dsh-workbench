@@ -48,12 +48,14 @@ export function buildRequirementTrace(input: Input): RequirementDeliveryTrace {
       for(const record of quality.records){
         const reference=record.locator.startsWith('run:')?record.locator.slice(4):''
         if(!ref.test(reference))continue
-        runs.push({reference,kind:'formal-task',status:record.status,acIds:record.acIds??[],evalId:evaluation.evalId,assignmentId:evaluation.assignmentId,recordedAt:evaluation.createdAt,sourceCommit:quality.sourceCommit&&sha.test(quality.sourceCommit)?quality.sourceCommit:undefined,versionBinding:'unknown'})
+        const requirementVersion=record.status==='passed'?record.requirementVersions?.find(proof=>proof.requirementId===requirementId):undefined
+        runs.push({reference,kind:'formal-task',status:record.status,acIds:record.acIds??[],evalId:evaluation.evalId,assignmentId:evaluation.assignmentId,recordedAt:evaluation.createdAt,sourceCommit:quality.sourceCommit&&sha.test(quality.sourceCommit)?quality.sourceCommit:undefined,versionBinding:requirementVersion?'verified':'unknown',...(requirementVersion?{requirementVersion}:{})})
       }
     }
     const pr=ticket.pullRequest
     const commit=(value:string|undefined)=>value&&sha.test(value)?value:undefined
-    const pullRequest=pr?{number:pr.number,url:pullRequestUrl(pr.url,pr.number),branch:pr.branch,base:pr.base,state:pr.state,mergeCommit:commit(pr.mergeCommit),createdSourceCommit:commit(pr.createdSourceCommit),createdBaseCommit:commit(pr.createdBaseCommit),mergedSourceCommit:commit(pr.mergedSourceCommit),mergedBaseCommit:commit(pr.mergedBaseCommit),mergedBy:pr.state==='MERGED'&&commit(pr.mergeCommit)?pr.mergedBy:undefined,versionBinding:'unknown' as const}:undefined
+    const createdRequirementVersion=pr?.createdRequirementVersions?.find(row=>row.requirementId===requirementId),mergedRequirementVersion=pr?.mergedRequirementVersions?.find(row=>row.requirementId===requirementId)
+    const pullRequest=pr?{number:pr.number,url:pullRequestUrl(pr.url,pr.number),branch:pr.branch,base:pr.base,state:pr.state,mergeCommit:commit(pr.mergeCommit),createdSourceCommit:commit(pr.createdSourceCommit),createdBaseCommit:commit(pr.createdBaseCommit),mergedSourceCommit:commit(pr.mergedSourceCommit),mergedBaseCommit:commit(pr.mergedBaseCommit),mergedBy:pr.state==='MERGED'&&commit(pr.mergeCommit)?pr.mergedBy:undefined,versionBinding:createdRequirementVersion||mergedRequirementVersion?'verified' as const:'unknown' as const,...(createdRequirementVersion?{createdRequirementVersion}:{}),...(mergedRequirementVersion?{mergedRequirementVersion}:{})}:undefined
     return {ticketId:ticket.ticketId,title:ticket.title,status:ticket.status,verifiedVersions:verified,reportedVersions:reported,assignmentVersions,acceptance:ticket.acceptance.map(({acId,text,status})=>({acId,text,status})),runs,pullRequest}
   })
   return {projectId,requirementId,total:matches.length,tickets,...(offset+tickets.length<matches.length?{nextCursor:tickets.at(-1)?.ticketId}:{})}

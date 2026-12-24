@@ -179,6 +179,7 @@ export class Superagent extends TypertRemoteService {
     this.domain = await this.ctx.storageDomain.open(superagentDomain)
     this.store = new Store(this.domain, ticketId => this.service?.noteChange(ticketId))
     internalRegistry.set<RawSuperagent>('superagent-read', {
+      formalRunRequirementScope:(sessionId,projectId,projectRoot)=>this.service?.formalRunRequirementScope(sessionId,projectId,projectRoot)??Promise.resolve(undefined),
       requirementTrace: (projectId,projectRoot,requirementId,cursor,limit) => {
         if (!this.store) throw new Error('SuperAgent trace storage unavailable')
         return buildRequirementTrace({projectId,projectRoot,requirementId,cursor,limit,tickets:this.store.tickets(),evalsFor:id=>this.store!.evals(id),deliverablesFor:id=>this.store!.deliverables(id),assignmentsFor:id=>this.store!.assignments(id)})

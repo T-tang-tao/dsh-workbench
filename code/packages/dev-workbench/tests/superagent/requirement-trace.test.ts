@@ -41,6 +41,9 @@ describe('authoritative requirement delivery trace',()=>{
     const result=buildRequirementTrace({projectId:'P',projectRoot:resolve('fixture-project'),requirementId:'REQ-1',tickets:[raw],evalsFor:()=>evals,deliverablesFor:()=>[],assignmentsFor:()=>[assignment,{...assignment,ticketId:'foreign',assignmentId:'forged'}]})
     expect(result.tickets[0].assignmentVersions).toEqual([{assignmentId:'asg-bound',stage:'testing',versionId:'V2',contentHash:'b'.repeat(64),acIds:['AC1'],recordedAt:'2026-12-24'}])
     expect(result.tickets[0].runs.every(run=>run.versionBinding==='unknown')).toBe(true)
+    const binding=assignment.requirementScope!.bindings[0];const confirmed={...evals[2],formalQuality:{...evals[2].formalQuality!,records:[{locator:'run:verified',status:'passed',acIds:['AC1'],requirementVersions:[binding]}]}} as EvalRecord
+    const proved=buildRequirementTrace({projectId:'P',projectRoot:resolve('fixture-project'),requirementId:'REQ-1',tickets:[{...raw,pullRequest:{...raw.pullRequest!,createdRequirementVersions:[binding]}}],evalsFor:()=>[confirmed],deliverablesFor:()=>[],assignmentsFor:()=>[assignment]})
+    expect(proved.tickets[0].runs[0]).toMatchObject({versionBinding:'verified',requirementVersion:binding});expect(proved.tickets[0].pullRequest?.createdRequirementVersion).toEqual(binding)
   })
   it('lists all matching tickets in bounded stable pages and rejects missing cursors',()=>{
     const rows=Array.from({length:101},(_,i)=>ticket('T'+String(i).padStart(3,'0')))

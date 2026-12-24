@@ -1,3 +1,5 @@
+import type { FormalRunRequirementExecution } from '../superagent/shared/api.ts'
+import { formalRunRequirementExecutionSchema } from '../shared/requirement-binding.ts'
 import { randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { mkdir, open } from 'node:fs/promises'
@@ -14,6 +16,7 @@ import { sameSourceRevision, sourceRevision, type RunSourceLocation } from '../s
 export interface StoredTask extends TaskView { config: RuntimeConfig; logPath: string; cancelRequested: boolean }
 export interface TaskStore { entries(): StoredTask[]; get(id:string): StoredTask|undefined; put(task:StoredTask):Promise<void> }
 export type Spawn = (spec:SubprocessSpawnSpec)=>SubprocessHandle
+export interface RequirementExecutionCheck {execution:FormalRunRequirementExecution;verify:()=>Promise<boolean>}
 interface ActiveTask {
   taskId:string
   workspaceRoot:string
@@ -29,6 +32,7 @@ interface ActiveTask {
   cancelRequested:boolean
   timeoutMs?:number
   sourceLocation?:RunSourceLocation
+  requirementExecutionCheck?:RequirementExecutionCheck
   timedOut?:boolean
 }
 const activeStates=new Set(['starting','running','cancelling','cleanup-failed'])
@@ -70,19 +74,21 @@ export class TaskManager {
   isBusy(workspaceRoot:string,projectId:string):boolean {
     return !!this.active&&workspaceIdentity(this.active.workspaceRoot)===workspaceIdentity(workspaceRoot)&&this.active.projectId===projectId
   }
-  async start(request:RunRequest,configOverride?:RuntimeConfig,workRunId?:string,timeoutMs?:number,sourceLocation?:RunSourceLocation):Promise<TaskView> {
+  async start(request:RunRequest,configOverride?:RuntimeConfig,workRunId?:string,timeoutMs?:number,sourceLocation?:RunSourceLocation,requirementExecutionCheck?:RequirementExecutionCheck):Promise<TaskView> {
     // 会话归属在入口同步读取：调用方会话只在这一层可见，落盘后才能判断该记录是否还该展示。
     const sessionId=callerSessionId()
     await this.ready
     if(this.closing)throw new Error('Workbench is stopping')
     if(timeoutMs!==undefined&&(!Number.isSafeInteger(timeoutMs)||timeoutMs<1))throw new Error('timeoutMs must be a positive safe integer')
     const config=structuredClone(configOverride??this.config())
+    const requirementExecution=requirementExecutionCheck?formalRunRequirementExecutionSchema.parse({...structuredClone(requirementExecutionCheck.execution),verified:false}):undefined
     if(workRunId) {
       const existing=this.store.entries().find(task=>task.workRunId===workRunId)
       if(existing) {
         const candidate=runCommand(config,request,existing.runId)
         const sameRequest=existing.projectId===request.projectId&&existing.env===request.env&&existing.suite===request.suite&&existing.workspaceRoot===config.workspaceRoot&&existing.timeoutMs===timeoutMs&&JSON.stringify(existing.command.argv)===JSON.stringify(candidate.argv)&&existing.command.cwd===candidate.cwd
-        if(!sameRequest)throw new Error(`Work Run idempotency conflict: ${workRunId} already belongs to a different Workbench request`)
+        const sameScope=JSON.stringify(existing.requirementExecution&&{...existing.requirementExecution,verified:false})===JSON.stringify(requirementExecution)
+        if(!sameRequest||!sameScope)throw new Error(`Work Run idempotency conflict: ${workRunId} already belongs to a different Workbench request`)
         return view(existing)
       }
     }
@@ -94,11 +100,11 @@ export class TaskManager {
     let resolvePrepared!:()=>void;let rejectPrepared!:(error:unknown)=>void
     const prepared=new Promise<void>((resolve,reject)=>{resolvePrepared=resolve;rejectPrepared=reject})
     void started.catch(()=>{})
-    const slot:ActiveTask={taskId,workspaceRoot:config.workspaceRoot,projectId:request.projectId,completion:Promise.resolve(),started,resolveStarted,rejectStarted,prepared,resolvePrepared,rejectPrepared,cancelRequested:false,...(timeoutMs?{timeoutMs}:{}),...(sourceLocation?{sourceLocation}:{})}
+    const slot:ActiveTask={taskId,workspaceRoot:config.workspaceRoot,projectId:request.projectId,completion:Promise.resolve(),started,resolveStarted,rejectStarted,prepared,resolvePrepared,rejectPrepared,cancelRequested:false,...(timeoutMs?{timeoutMs}:{}),...(sourceLocation?{sourceLocation}:{}),...(requirementExecutionCheck?{requirementExecutionCheck}:{})}
     this.active=slot
     const command=runCommand(config,request,runId)
     const logPath=join(config.workspaceRoot,'.dev-workbench','logs',`${taskId}.log`)
-    const task:StoredTask={taskId,runId,projectId:request.projectId,env:request.env,suite:request.suite,status:'starting',createdAt:new Date().toISOString(),finishedAt:'',outputDir:request.output??'',workspaceRoot:config.workspaceRoot,archiveComplete:false,effectivePass:false,message:'Starting',exitCode:null,command,config,logPath,cancelRequested:false,...(sessionId?{sessionId}:{}),...(workRunId?{workRunId}:{}),...(timeoutMs?{timeoutMs}:{}),...(request.environmentOverride?{environmentOverride:request.environmentOverride}:{})}
+    const task:StoredTask={taskId,runId,projectId:request.projectId,env:request.env,suite:request.suite,status:'starting',createdAt:new Date().toISOString(),finishedAt:'',outputDir:request.output??'',workspaceRoot:config.workspaceRoot,archiveComplete:false,effectivePass:false,message:'Starting',exitCode:null,command,config,logPath,cancelRequested:false,...(requirementExecution?{requirementExecution}:{}),...(sessionId?{sessionId}:{}),...(workRunId?{workRunId}:{}),...(timeoutMs?{timeoutMs}:{}),...(request.environmentOverride?{environmentOverride:request.environmentOverride}:{})}
     slot.completion=this.launch(task,request,slot)
     // Completion errors are recorded; this observer prevents an abandoned rejection.
     void slot.completion.catch(()=>{})
@@ -196,11 +202,15 @@ export class TaskManager {
       const sourceAfter=observedRun && sourceBefore ? await sourceRevision(slot.sourceLocation) : undefined
       const checkedSource=sameSourceRevision(sourceBefore,sourceAfter)
         ? sourceAfter : undefined
+      const archiveComplete=observedRun
+      const wouldPass=outcome.exitCode===0 && archiveComplete && result.effectivePass===true
+      const versionProof=Boolean(!this.record(initial.taskId).cancelRequested&&wouldPass&&checkedSource&&environmentRevision&&initial.requirementExecution&&slot.requirementExecutionCheck&&await slot.requirementExecutionCheck.verify().catch(()=>false))
+      // The version recheck is asynchronous; cancellation can win while it is running.
       const current=this.record(initial.taskId)
       const cancelled=current.cancelRequested
-      const archiveComplete=observedRun
-      const effectivePass=!cancelled && outcome.exitCode===0 && archiveComplete && result.effectivePass===true
-      await this.store.put({...current,status:cancelled?'cancelled':outcome.exitCode===0?'completed':'failed',finishedAt:new Date().toISOString(),outputDir:matchingRunIdentity&&typeof result.outputDir==='string'?result.outputDir:current.outputDir,archiveComplete,effectivePass,...(checkedSource && !cancelled ? {sourceRevision:checkedSource} : {}),...(environmentRevision && !cancelled ? {environmentRevision} : {}),exitCode:outcome.exitCode,message:cancelled?'Cancelled':errors.join('\n')||result.state||'Completed'})
+      const effectivePass=!cancelled&&wouldPass
+      const requirementExecution=initial.requirementExecution?{...initial.requirementExecution,verified:!cancelled&&versionProof}:undefined
+      await this.store.put({...current,status:cancelled?'cancelled':outcome.exitCode===0?'completed':'failed',finishedAt:new Date().toISOString(),outputDir:matchingRunIdentity&&typeof result.outputDir==='string'?result.outputDir:current.outputDir,archiveComplete,effectivePass,...(requirementExecution?{requirementExecution}:{}),...(checkedSource && !cancelled ? {sourceRevision:checkedSource} : {}),...(environmentRevision && !cancelled ? {environmentRevision} : {}),exitCode:outcome.exitCode,message:cancelled?'Cancelled':errors.join('\n')||result.state||'Completed'})
     } catch(error) {
       if(handle && !cleanupComplete) {
         try { handle.terminate();cleanupComplete=await handle.waitForExit();await handle.done.catch(()=>{}) } catch(cleanupError) { error=new Error(`${messageOf(error)}; cleanup: ${messageOf(cleanupError)}`) }

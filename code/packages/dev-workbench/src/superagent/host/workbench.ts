@@ -1,3 +1,4 @@
+import { formalRunRequirementExecutionSchema } from '../../shared/requirement-binding.ts'
 import { readSourceRevision } from '../../shared/source-revision.ts'
 import type { ProjectOption } from '../shared/api.ts'
 import type { CapabilityView, ProjectContextRequest, ProjectContextView } from '../../shared/api.ts'
@@ -193,6 +194,7 @@ export class WorkbenchAdapter implements WorkbenchPort {
         && archive?.env === view.env && archive?.suite === view.suite
         && typeof view.environmentRevision === 'string' && archive?.envRevision === view.environmentRevision
         && archive?.archiveComplete === true
+      const requirementExecution=formalRunRequirementExecutionSchema.safeParse(view.requirementExecution)
       return {
         taskId: String(view.taskId ?? taskId),
         projectId: typeof view.projectId === 'string' ? view.projectId : undefined,
@@ -201,6 +203,7 @@ export class WorkbenchAdapter implements WorkbenchPort {
         environment: typeof view.env === 'string' && view.env && typeof view.environmentRevision === 'string'
           && /^[a-f0-9]{64}$/.test(view.environmentRevision) ? { id: view.env, revision: view.environmentRevision } : undefined,
         sourceRevision: readRevision(view.sourceRevision),
+        ...(confirmed&&view.effectivePass===true&&archive?.effectivePass===true&&readRevision(view.sourceRevision)&&requirementExecution.success&&requirementExecution.data.verified?{requirementExecution:requirementExecution.data}:{}),
         ...(confirmed && Array.isArray(archive?.passedCases) && archive.passedCases.length <= 1024 ? {
           passedCases: archive.passedCases.flatMap(item => {
             if (!item || typeof item.caseId !== 'string' || !item.caseId || !Array.isArray(item.acceptanceCriteria)

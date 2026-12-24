@@ -44,3 +44,13 @@ it('revalidates the exact formal archive rather than trusting the old task flag'
   await expect(adapter.run('task-1')).resolves.toMatchObject({ archiveComplete: false, effectivePass: false })
   await expect(new WorkbenchAdapter({ task } as unknown as RawWorkbench).run('task-1')).resolves.toMatchObject({ archiveComplete: false, effectivePass: false })
 })
+
+it('does not expose requirement run proof if the trusted task scope or exact archive is unverified',async()=>{
+ const execution={ticketId:'T1',assignmentId:'A1',scope:{bindings:[{requirementId:'REQ',versionId:'V1',contentHash:'a'.repeat(64),acIds:['AC1']}],unboundRequirementIds:[]},verified:true}
+ const view={taskId:'task-1',runId:'run-1',projectId:'demo',env:'test',suite:'api',status:'completed',sourceRevision:{root:'/repo',commit:'b'.repeat(40)},environmentRevision:'c'.repeat(64),archiveComplete:true,effectivePass:true,requirementExecution:execution}
+ const archive={runId:'run-1',projectId:'demo',env:'test',suite:'api',envRevision:'c'.repeat(64),archiveComplete:true,effectivePass:true,passedCases:[{caseId:'C1',requirementIds:['REQ'],acceptanceCriteria:['AC1']}]}
+ const task=vi.fn().mockResolvedValue(view),runArchive=vi.fn().mockResolvedValue(archive),adapter=new WorkbenchAdapter({task,runArchive} as unknown as RawWorkbench)
+ expect((await adapter.run('task-1'))?.requirementExecution).toEqual(execution)
+ task.mockResolvedValueOnce({...view,requirementExecution:{...execution,verified:false}});expect((await adapter.run('task-1'))?.requirementExecution).toBeUndefined()
+ runArchive.mockResolvedValueOnce({...archive,envRevision:'d'.repeat(64)});expect((await adapter.run('task-1'))?.requirementExecution).toBeUndefined()
+})

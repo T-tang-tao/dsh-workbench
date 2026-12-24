@@ -1,7 +1,7 @@
 import type { SourceRevision } from './source-revision.js'
 import type { RequirementDeliveryTrace } from '../superagent/shared/requirement-trace.ts'
 /** Internal port types shared by TestWorkbench and SuperAgent inside one plugin. */
-import type { CapabilityView, ProjectOption, RequirementVersionBinding } from '../superagent/shared/api.ts'
+import type { CapabilityView, ProjectOption, RequirementVersionBinding, FormalRunRequirementExecution } from '../superagent/shared/api.ts'
 import type { ProjectContextRequest, ProjectContextView, ReleasesView } from './api.ts'
 
 export interface WorkbenchProject {
@@ -33,6 +33,7 @@ export interface RequirementActivationAck {
 }
 
 export interface WorkbenchRun {
+  requirementExecution?: FormalRunRequirementExecution
   taskId: string
   status?: string
   environmentOverride?: boolean
@@ -219,6 +220,7 @@ export interface SuperagentExecutionPort {
 export interface RawSuperagent {
   tickets(): LegacyTicketSnapshot[]
   requirementTrace?(projectId:string,projectRoot:string,requirementId:string,cursor?:string,limit?:number):RequirementDeliveryTrace
+  formalRunRequirementScope?(sessionId:string,projectId:string,projectRoot:string):Promise<FormalRunRequirementExecution|undefined>
 }
 
 /** A linked Project the main control may read; missing links are reported separately. */

@@ -241,3 +241,27 @@ it('binds a complete matching runtime receipt to its unchanged registered source
   expect(tasks.task(task.taskId)).toMatchObject({archiveComplete:true,effectivePass:true,environmentRevision:envRevision,sourceRevision:{kind:'directory',digest:expect.stringMatching(/^[a-f0-9]{64}$/)}})
   await tasks.close()
 })
+
+it('records a requirement version proof only after exact run, source and after-run version recheck',async()=>{
+  for(const valid of [true,false]){
+    const f=await fixture();const path=join(f.workspaceRoot,'bound-source');await mkdir(path);await writeFile(join(path,'app.py'),'print(1)')
+    const scope={ticketId:'T1',assignmentId:'A1',scope:{bindings:[{requirementId:'REQ-1',versionId:'V1',contentHash:'a'.repeat(64),acIds:['AC1']}],unboundRequirementIds:[]},verified:false}
+    const manager=new TaskManager(f.store,spec=>{const runId=spec.argv[spec.argv.indexOf('--run-id')+1];return {...f.spawn(),stdout:Readable.from([JSON.stringify({runId,projectId:request.projectId,env:request.env,envRevision:'c'.repeat(64),outputDir:'reports/current',archiveComplete:true,effectivePass:true,state:'completed',errors:[]})])}},()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))
+    const verify=vi.fn(async()=>valid);const task=await manager.start(request,undefined,undefined,undefined,{checkoutPath:path,projectRoot:f.workspaceRoot},{execution:scope,verify})
+    expect(manager.task(task.taskId).requirementExecution).toMatchObject({verified:false,ticketId:'T1',assignmentId:'A1'})
+    f.finish({exitCode:0,signal:null});f.release();await manager.wait(task.taskId)
+    expect(manager.task(task.taskId)).toMatchObject({archiveComplete:true,effectivePass:true,requirementExecution:{...scope,verified:valid}})
+    expect(verify).toHaveBeenCalledOnce();await manager.close()
+  }
+})
+
+it('never publishes a version proof if cancellation wins during the after-run version recheck',async()=>{
+  const f=await fixture();const path=join(f.workspaceRoot,'bound-source');await mkdir(path);await writeFile(join(path,'app.py'),'print(1)')
+  const scope={ticketId:'T1',assignmentId:'A1',scope:{bindings:[{requirementId:'REQ-1',versionId:'V1',contentHash:'a'.repeat(64),acIds:['AC1']}],unboundRequirementIds:[]},verified:false}
+  const manager=new TaskManager(f.store,spec=>{const runId=spec.argv[spec.argv.indexOf('--run-id')+1];return {...f.spawn(),stdout:Readable.from([JSON.stringify({runId,projectId:request.projectId,env:request.env,envRevision:'c'.repeat(64),outputDir:'reports/current',archiveComplete:true,effectivePass:true,state:'completed',errors:[]})])}},()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))
+  let entered!:()=>void,release!:()=>void;const checking=new Promise<void>(r=>entered=r),pending=new Promise<boolean>(r=>release=()=>r(true))
+  const task=await manager.start(request,undefined,undefined,undefined,{checkoutPath:path,projectRoot:f.workspaceRoot},{execution:scope,verify:()=>{entered();return pending}})
+  f.finish({exitCode:0,signal:null});f.release();await checking
+  const stopping=manager.stop(task.taskId);await vi.waitFor(()=>expect(f.store.get(task.taskId)?.cancelRequested).toBe(true));release();await stopping
+  expect(manager.task(task.taskId)).toMatchObject({status:'cancelled',effectivePass:false,requirementExecution:{verified:false}});await manager.close()
+})

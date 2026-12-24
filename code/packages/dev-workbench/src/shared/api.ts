@@ -1,3 +1,4 @@
+import type { FormalRunRequirementExecution } from '../superagent/shared/api.js'
 import type { SourceRevision } from './source-revision.js'
 import type { FormalPassedCase } from './ports.js'
 export type * from './files.js'
@@ -75,6 +76,7 @@ export interface CollectedItem { nodeid: string; caseId: string; title: string; 
 export interface CollectionView { items: CollectedItem[]; errors: string[]; collectedAt?: string; cacheHit?: boolean }
 export interface CommandView { executable: string; argv: string[]; cwd: string; display: string }
 export interface TaskView {
+  requirementExecution?: FormalRunRequirementExecution
   taskId: string; runId: string; projectId: string; env: string; suite: string
   status: string; createdAt: string; startedAt?: string; finishedAt: string; outputDir: string
   /** Work Run that owns this Task, when launched through the Work execution adapter. */

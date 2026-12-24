@@ -28,6 +28,18 @@ const input = (over: Partial<EvalInput> = {}): EvalInput => ({
 })
 
 describe('evaluate', () => {
+  it('keeps an actually passing run but blocks current-version acceptance until trusted assignment proof covers the AC',()=>{
+    const source={root:'/p',commit:'a'.repeat(40)},scope={bindings:[{requirementId:'REQ-1',versionId:'V1',contentHash:'b'.repeat(64),acIds:['AC-1']}],unboundRequirementIds:[]}
+    const boundAssignment={...assignment,stage:'testing' as const,requirementScope:scope}
+    const testTicket=ticket({stage:'testing',acceptance:[{acId:'AC-1',text:'a',status:'pending'}]})
+    const testReport=report({evidence:[{acId:'AC-1',kind:'test',locator:'run:bound-run',note:'pass'}]})
+    const run={taskId:'bound-run',projectId:'p',status:'completed',sourceRevision:source,archiveComplete:true,effectivePass:true,environment:{id:'test',revision:'c'.repeat(64)},passedCases:[{caseId:'case-1',acceptanceCriteria:['AC-1'],requirementIds:['REQ-1']}]}
+    const assess=(candidate:typeof run & Partial<import('../../src/shared/ports.ts').WorkbenchRun>)=>evaluate(input({ticket:testTicket,assignment:boundAssignment,report:testReport,formalSource:source,runs:[candidate]}))
+    const manual=assess(run);expect(manual.formalQuality.status).toBe('passed');expect(manual.checks.find(c=>c.name==='formal-test')?.ok).toBe(false)
+    const exact=assess({...run,requirementExecution:{ticketId:'SA-1',assignmentId:'asg-1',scope,verified:true}})
+    expect(exact.checks.find(c=>c.name==='formal-test')?.ok).toBe(true);expect(exact.formalQuality.records[0].requirementVersions).toEqual(scope.bindings)
+  })
+
   it('rejects a passing formal run that executed a case for a different AC', () => {
     const source = { root: '/p', commit: 'a'.repeat(40) }
     const run = { taskId: 'formal-run', projectId: 'p', sourceRevision: source, archiveComplete: true, effectivePass: true,

@@ -403,11 +403,15 @@ export interface PullRequestView {
   mergedReviewAssignmentId?: string
   /** GitHub-confirmed actor; absent when post-merge verification was unavailable. */
   mergedBy?: string
+  createdRequirementVersions?:RequirementVersionBinding[]
+  mergedRequirementVersions?:RequirementVersionBinding[]
 }
 
 /** Host snapshot of the exact active requirement version and canonical AC IDs. */
 export interface RequirementVersionBinding { requirementId:string; versionId:string; contentHash:string; acIds:string[] }
 export interface AssignmentRequirementScope { bindings:RequirementVersionBinding[]; unboundRequirementIds:string[] }
+/** Exact Host worker assignment, captured before a formal run and rechecked after execution. */
+export interface FormalRunRequirementExecution { ticketId:string; assignmentId:string; scope:AssignmentRequirementScope; verified:boolean }
 
 export interface AssignmentView {
   requirementScope?: AssignmentRequirementScope
@@ -505,7 +509,8 @@ export interface FormalQualityView {
   source: 'workbench-run' | 'development-side' | 'none'
   sourceCommit?: string
   sourceRevision?: SourceRevision
-  records: { locator: string; status: FormalQualityStatus; acIds?: string[] }[]
+  records: { locator: string; status: FormalQualityStatus; acIds?: string[]; requirementVersions?:RequirementVersionBinding[] }[]
+  versionEvidenceComplete?:boolean
 }
 export interface EvalCheck { name: string; ok: boolean; detail: string }
 export type RequirementScopeStatus = 'current' | 'legacy-unbound' | 'unverified' | 'changed' | 'unavailable'

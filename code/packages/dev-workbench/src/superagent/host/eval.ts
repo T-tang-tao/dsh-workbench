@@ -1,3 +1,4 @@
+import { formalRunVersionProof } from './requirement-run-proof.ts'
 import type { FormalPassedCase } from '../../shared/ports.ts'
 import type { AssignmentRecord, EvalRecord, ReportRecord, ReviewRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { DevSideTestEvidence } from './devEvidence.ts'
@@ -233,7 +234,9 @@ export function evaluate(input: EvalInput): EvalResult {
   if (testClaim) {
     const records = runLocators.map(locator => {
       const acIds = [...new Set(evidence.filter(item => item.locator === locator).map(item => item.acId))]
-      return { locator, acIds, status: acIds.length ? formalRunStatus(locator, input, acIds) : 'missing' as const }
+      const status=acIds.length?formalRunStatus(locator,input,acIds):'missing' as const
+      const requirementVersions=status==='passed'?formalRunVersionProof(locator,input,acIds):[]
+      return {locator,acIds,status,...(requirementVersions.length?{requirementVersions}:{})}
     })
     const unverifiedRuns = records.filter(item => item.status !== 'passed').map(item => item.locator)
     const passed = records.length > 0 && unverifiedRuns.length === 0
@@ -246,6 +249,10 @@ export function evaluate(input: EvalInput): EvalResult {
         records: records.slice(0, 32),
       }
       : { status: 'missing', source: 'none', records: [] }
+    const citedAcIds=new Set(records.flatMap(row=>row.acIds))
+    const requiredVersionAcs=(input.assignment?.requirementScope?.bindings??[]).flatMap(binding=>binding.acIds.filter(acId=>input.ticket.acceptance.some(ac=>ac.acId===acId)&&(input.ticket.stage==='testing'||citedAcIds.has(acId))).map(acId=>({requirementId:binding.requirementId,versionId:binding.versionId,acId})))
+    const missingVersionAcs=requiredVersionAcs.filter(required=>!records.some(row=>row.requirementVersions?.some(proof=>proof.requirementId===required.requirementId&&proof.versionId===required.versionId&&proof.acIds.includes(required.acId))))
+    if(records.length&&requiredVersionAcs.length)formalQuality.versionEvidenceComplete=missingVersionAcs.length===0
     const dev = input.devTestEvidence
     const devOk = Boolean(dev && dev.tests > 0 && dev.failures === 0 && dev.errors === 0 && dev.exitCode === 0 && dev.artifacts.length >= 2)
     testOk = passed || (testingPurpose !== 'verify' && runLocators.length === 0 && devOk)
@@ -270,6 +277,10 @@ export function evaluate(input: EvalInput): EvalResult {
       testDetail = `测试结论缺少 Workbench 正式运行证据，开发侧证据也不完整：${gaps.join('；')}`
     } else {
       testDetail = '测试结论缺少 Workbench 正式运行证据，也没有可解析的开发侧证据（junit 或 pytest 摘要 + 含 exit=0 的运行清单）'
+    }
+    if(passed&&missingVersionAcs.length){
+      testOk=false
+      testDetail+=`；正式运行本身已通过，但缺少本次分派固定需求版本的证据：${missingVersionAcs.map(item=>`${item.requirementId}/${item.acId}`).join('、')}`
     }
   }
   add('formal-test', testOk, testDetail)
