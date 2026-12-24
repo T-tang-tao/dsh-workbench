@@ -1373,6 +1373,8 @@ export const workPageRequestSchema = z.object({
   cursor: z.string().max(512).optional(),
   limit: z.number().int().min(1).max(100).optional(),
   includeArchived: z.boolean().optional(),
+  /** Opt-in read-only direct Ticket activity projection for the Work list. */
+  includeExecutionLinks: z.boolean().optional(),
 }).strict()
 
 export type WorkPageRequest = z.infer<typeof workPageRequestSchema>
@@ -1383,6 +1385,8 @@ export interface WorkPage {
   total: number
   hasMore: boolean
   nextCursor?: string
+  executionLinks?: WorkTicketLink[]
+  executionLinksUnavailable?: boolean
 }
 
 export type WorkStatus = z.infer<typeof workStatusSchema>

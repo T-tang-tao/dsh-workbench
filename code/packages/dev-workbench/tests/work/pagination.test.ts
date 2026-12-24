@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { WorkService } from '../../src/work/service.ts'
 import type { WorkRepositoryPort } from '../../src/work/repository.ts'
 import type { WorkRecord, WorkProjectAccessResolver } from '../../src/work/model.ts'
+import type { LegacyTicketSnapshot } from '../../src/shared/ports.ts'
 
-function setup(access?: WorkProjectAccessResolver) {
+function setup(access?: WorkProjectAccessResolver, legacy?: () => Promise<LegacyTicketSnapshot[]>) {
   const records = new Map<string, WorkRecord>()
   const repository: WorkRepositoryPort = {
     get: id => records.get(id),
@@ -21,7 +22,7 @@ function setup(access?: WorkProjectAccessResolver) {
   }
   let tick = 0
   const clock = () => new Date(Date.UTC(2026, 10, 28) + tick++ * 1000).toISOString()
-  return { records, service: new WorkService(repository, clock, undefined, undefined, access) }
+  return { records, service: new WorkService(repository, clock, undefined, legacy, access) }
 }
 
 async function seed(service: WorkService, count: number): Promise<void> {
@@ -36,6 +37,31 @@ async function seed(service: WorkService, count: number): Promise<void> {
 }
 
 describe('WorkService 列表分页', () => {
+  it('opts in to a single read-only batch of direct execution links, excluding denied projects', async () => {
+    let calls=0, snapshots:LegacyTicketSnapshot[]=[]
+    const {service}=setup(async input=>input.projectId!=='denied',async()=>{calls++;return snapshots})
+    await seed(service,2)
+    const items=(await service.listPage()).items
+    const owner=items[0], other=items[1]
+    const base={title:'Paused',status:'PAUSED',stage:'requirements',revision:1,createdAt:owner.createdAt,updatedAt:owner.updatedAt,waitingOn:'human'}
+    snapshots=[{...base,ticketId:'visible',projectId:'allowed',links:[{kind:'work',id:owner.workId,title:owner.title}]},{...base,ticketId:'hidden',projectId:'denied',links:[{kind:'work',id:other.workId,title:other.title}]}]
+    const page=await service.listPage({includeExecutionLinks:true})
+    expect(calls).toBe(1)
+    expect(page.executionLinks?.map(link=>[link.workId,link.ticketId,link.status])).toEqual([[owner.workId,'visible','PAUSED']])
+    expect(page.items.find(w=>w.workId===owner.workId)?.status).toBe('draft')
+    expect((await service.listPage()).executionLinks).toBeUndefined()
+    expect(calls).toBe(1)
+  })
+
+  it('keeps the Work page readable when execution projection is unavailable', async()=>{
+    const {service}=setup(undefined,async()=>{throw Error('host unavailable')})
+    await seed(service,1)
+    const page=await service.listPage({includeExecutionLinks:true})
+    expect(page.items).toHaveLength(1)
+    expect(page.executionLinksUnavailable).toBe(true)
+    expect(page.executionLinks).toBeUndefined()
+  })
+
   it('walks every Work exactly once beyond the first 100 rows', async () => {
     const { service } = setup()
     await seed(service, 120)

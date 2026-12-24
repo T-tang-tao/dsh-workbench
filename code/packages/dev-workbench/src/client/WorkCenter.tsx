@@ -106,21 +106,42 @@ function goalText(work: Work): string {
   return work.goal.trim() === work.title.trim() ? '' : work.goal
 }
 
-export function workListGroups(works: readonly Work[]) {
-  const showUnstarted = !works.some(work => ['waiting_human', 'blocked', 'failed', 'in_progress'].includes(work.status))
+/** A linked Ticket is execution evidence, not an automatic Work lifecycle transition. */
+export function workExecutionStatus(work: Work, links: readonly WorkTicketLink[]): WorkStatus {
+  if (work.archivedAt || ['completed','canceled','waiting_human','blocked','failed'].includes(work.status)) return work.status
+  const direct=links.filter(link=>link.workId===work.workId&&link.matchKind!=='shared_origin')
+  const active=direct.filter(link=>link.open===true||(link.open!==false&&!['COMPLETED','FAILED','CANCELLED'].includes(link.status)))
+  if(active.some(link=>link.status==='BLOCKED'))return 'blocked'
+  if(active.some(link=>['PAUSED','REVIEW'].includes(link.status)||link.waitingOn==='human'||link.waitingOn==='review'))return 'waiting_human'
+  if(active.some(link=>['ASSIGNED','IN_PROGRESS'].includes(link.status)))return 'in_progress'
+  if(active.some(link=>['READY','PLANNING','CREATED'].includes(link.status)))return 'ready'
+  if(!active.length&&direct.some(link=>['COMPLETED','FAILED','CANCELLED'].includes(link.status)))return 'waiting_human'
+  return work.status
+}
+function ticketActivityText(links: readonly WorkTicketLink[]): string {
+  const direct=links.filter(link=>link.matchKind!=='shared_origin')
+  if(!direct.length)return ''
+  if(direct.length===1)return `任务单：${ticketStatusLabel(direct[0].status)}`
+  return `关联任务单 ${direct.length} 项`
+}
+
+export function workListGroups(works: readonly Work[], executionLinks: readonly WorkTicketLink[] = []) {
+  const showUnstarted = !works.some(work => ['waiting_human', 'blocked', 'failed', 'in_progress'].includes(workExecutionStatus(work,executionLinks)))
   return [
     { label: '待处理', statuses: ['waiting_human', 'blocked', 'failed'], expanded: true },
     { label: '进行中', statuses: ['in_progress'], expanded: true },
     { label: '未开始', statuses: ['draft', 'ready'], expanded: showUnstarted },
     { label: '已结束', statuses: ['completed', 'canceled'], expanded: false },
     { label: '状态待核实', statuses: [], expanded: true },
-  ].map(group => ({ ...group, works: works.filter(work => group.label === '状态待核实' ? !statusOptions.includes(work.status) : group.statuses.includes(work.status)) }))
+  ].map(group => ({ ...group, works: works.filter(work => group.label === '状态待核实' ? !statusOptions.includes(workExecutionStatus(work,executionLinks)) : group.statuses.includes(workExecutionStatus(work,executionLinks))) }))
     .filter(group => group.works.length > 0)
 }
 
 export function WorkCenter({ api, services, projects = [], initialWorkId, onInitialWorkOpened, workspaceRoot = '' }: { api: WorkbenchRemote; services?: AgentServices; projects?: readonly ProjectLabel[]; initialWorkId?: string; onInitialWorkOpened?: () => void; workspaceRoot?: string }) {
   const [remembered] = useState(() => readWorkCenterPrefs(workspaceRoot))
   const [works, setWorks] = useState<Work[]>([])
+  const [executionLinks, setExecutionLinks] = useState<WorkTicketLink[]>([])
+  const [executionLinksUnknown, setExecutionLinksUnknown] = useState(false)
   const [totalWorks, setTotalWorks] = useState(0)
   const [hasMore, setHasMore] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -191,6 +212,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
     try {
       const page = await value(api.listWorkPage({
         limit: 100,
+        includeExecutionLinks: true,
         ...(showArchived ? { includeArchived: true } : {}),
         ...(statusFilter ? { status: statusFilter } : {}),
         ...(priorityFilter ? { priority: priorityFilter } : {}),
@@ -201,6 +223,10 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
       setWorks(current => append
         ? [...current, ...page.items.filter(item => !current.some(existing => existing.workId === item.workId))]
         : page.items)
+      const itemIds = new Set(page.items.map(item=>item.workId))
+      const links = (page.executionLinks ?? []).filter(link=>itemIds.has(link.workId)&&link.matchKind!=='shared_origin')
+      setExecutionLinks(current=>append?[...current.filter(link=>!itemIds.has(link.workId)),...links]:links)
+      setExecutionLinksUnknown(current=>Boolean(page.executionLinksUnavailable||!page.executionLinks||(append&&current)))
       cursorRef.current = page.nextCursor ?? ''
       setHasMore(page.hasMore)
       setTotalWorks(page.total)
@@ -256,11 +282,11 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
     )
   }, [works, query, statusFilter, priorityFilter])
   const hasFilters = !!(query.trim() || statusFilter || priorityFilter || showArchived)
-  const workGroups = workListGroups(visibleWorks)
-  const activeWorks = works.filter(work => work.status === 'in_progress' || work.status === 'waiting_human').length
-  const draftWorks = works.filter(work => work.status === 'draft').length
+  const workGroups = workListGroups(visibleWorks,executionLinks)
+  const activeWorks = works.filter(work => ['in_progress','waiting_human','blocked'].includes(workExecutionStatus(work, executionLinks))).length
+  const draftWorks = works.filter(work => workExecutionStatus(work,executionLinks) === 'draft').length
   const describeWorks = totalWorks > 0
-    ? `共 ${totalWorks} 个工作任务 · 进行中 ${activeWorks} · 草稿 ${draftWorks}${hasFilters ? ` · 匹配 ${totalWorks} 个` : ''}${showArchived ? ' · 含已归档' : ''}`
+    ? `共 ${totalWorks} 个工作任务 · 已加载进行中/待处理 ${activeWorks} · 无执行草稿 ${draftWorks}${hasFilters ? ` · 匹配 ${totalWorks} 个` : ''}${showArchived ? ' · 含已归档' : ''}`
     : ''
 
   const resetCreate = () => {
@@ -500,7 +526,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
             {query && <button type="button" className="twb-work-search-clear" aria-label="清空搜索" onClick={() => setQuery('')}><X size={14} /></button>}
           </div>
         </div>
-        <label className="twb-work-filter"><span>状态</span><select aria-label="按状态筛选" value={statusFilter} onChange={event => setStatusFilter(event.target.value as WorkStatus | '')}><option value="">全部状态</option>{statusOptions.map(status => <option key={status} value={status}>{statusLabels[status]}</option>)}</select></label>
+        <label className="twb-work-filter"><span>工作记录状态</span><select aria-label="按工作记录状态筛选" value={statusFilter} onChange={event => setStatusFilter(event.target.value as WorkStatus | '')}><option value="">全部状态</option>{statusOptions.map(status => <option key={status} value={status}>{statusLabels[status]}</option>)}</select></label>
         <label className="twb-work-filter"><span>优先级</span><select aria-label="按优先级筛选" value={priorityFilter} onChange={event => setPriorityFilter(event.target.value as WorkPriority | '')}><option value="">全部优先级</option>{priorityOptions.map(priority => <option key={priority} value={priority}>{priorityLabels[priority]}</option>)}</select></label>
         <label className="twb-work-archived-toggle"><input type="checkbox" checked={showArchived} onChange={event => setShowArchived(event.target.checked)} />显示已归档</label>
         {hasFilters && <button className="twb-work-clear" onClick={() => { setQuery(''); setStatusFilter(''); setPriorityFilter(''); setShowArchived(false) }}>清除筛选</button>}
@@ -517,12 +543,14 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
             <p>{hasFilters ? '试着调整关键词或筛选条件。' : '从一个清晰的目标开始。新建后，工作任务会保存在独立工作域中，不依赖某个项目。'}</p>
           </Empty>
         : <div className="twb-work-state-groups" aria-label="按状态分组的工作任务">
+            {executionLinksUnknown && <p role="status" className="twb-muted">部分关联任务单状态暂不可读取；未核实不等于未执行。</p>}
             {workGroups.map(group => <details key={group.label} open={group.expanded || !!statusFilter || !!query.trim()}>
               <summary>{group.label} · {group.works.length}</summary>
               <div className="twb-work-list" role="list" aria-label={group.label}>
               {group.works.map(work => <WorkRow
               key={work.workId}
               work={work}
+              executionLinks={executionLinks.filter(link=>link.workId===work.workId)}
               projects={projects}
               busy={busyWorkId === work.workId}
               onOpen={() => setSelectedId(work.workId)}
@@ -542,7 +570,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
   </div>
 }
 
-export function WorkRow({ work, projects, busy, onOpen, onArchive, onRestore, onDelete }: { work: Work; projects: readonly ProjectLabel[]; busy: boolean; onOpen: () => void; onArchive: () => void; onRestore: () => void; onDelete: () => void }) {
+export function WorkRow({ work, projects, busy, onOpen, onArchive, onRestore, onDelete, executionLinks = [] }: { executionLinks?: readonly WorkTicketLink[]; work: Work; projects: readonly ProjectLabel[]; busy: boolean; onOpen: () => void; onArchive: () => void; onRestore: () => void; onDelete: () => void }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const archived = !!work.archivedAt
   const archiveBlockers = workArchiveBlockers(work)
@@ -552,7 +580,7 @@ export function WorkRow({ work, projects, busy, onOpen, onArchive, onRestore, on
   return <div className="twb-work-row-wrap" role="listitem">
     <button className="twb-work-row" onClick={onOpen} aria-label={`打开工作任务：${work.title}`}>
       <span className="twb-work-row-main">
-        <span className="twb-work-row-heading"><strong>{work.title}</strong><WorkStatusBadge status={work.status} />{work.mainControl && <Badge tone="blue">已交给主控</Badge>}{work.priority !== 'normal' && <WorkPriorityBadge priority={work.priority} />}{archived && <ArchivedBadge />}</span>
+        <span className="twb-work-row-heading"><strong>{work.title}</strong>{ticketActivityText(executionLinks)&&<span className="twb-muted">工作记录</span>}<WorkStatusBadge status={work.status} />{ticketActivityText(executionLinks)&&<Badge tone="amber">{ticketActivityText(executionLinks)}</Badge>}{work.mainControl && <Badge tone="blue">已交给主控</Badge>}{work.priority !== 'normal' && <WorkPriorityBadge priority={work.priority} />}{archived && <ArchivedBadge />}</span>
         {goal && <span className="twb-work-row-goal">{goal}</span>}
         <span className="twb-work-row-meta">
           <span>{projectText(work, projects)}</span>
@@ -647,7 +675,7 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
   return <section className="twb-card twb-work-detail">
     <div className="twb-work-detail-heading">
       <div>
-        <div className="twb-work-row-heading"><WorkStatusBadge status={work.status} />{(work.priority !== 'normal' || readOnly) && <WorkPriorityBadge priority={work.priority} />}{readOnly && <ArchivedBadge />}</div>
+        <div className="twb-work-row-heading">{ticketActivityText(ticketLinks)&&<span className="twb-muted">工作记录</span>}<WorkStatusBadge status={work.status} />{ticketActivityText(ticketLinks)&&<Badge tone="amber">{ticketActivityText(ticketLinks)}</Badge>}{(work.priority !== 'normal' || readOnly) && <WorkPriorityBadge priority={work.priority} />}{readOnly && <ArchivedBadge />}</div>
         <h2>{work.title}</h2>
         {goal && <p>{goal}</p>}
       </div>
@@ -703,6 +731,7 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
     </section>
     {!!work.labels.length && <div className="twb-work-detail-labels"><strong>标签</strong>{work.labels.map(label => <Badge key={label} tone="gray">{label}</Badge>)}</div>}
     <WorkPlanSection api={api} work={work} readOnly={readOnly} onWorkUpdated={onWorkUpdated} />
+    {ticketActivityText(ticketLinks)&&<p className="twb-muted" role="status">工作记录状态与关联任务单执行状态分别保留。任务单执行记录请打开上方关联任务单或在 Agent 中心 · 执行记录查看；下方仅是本 Work 自身的执行账。</p>}
     <WorkRunSection api={api} work={work} readOnly={readOnly} />
     <WorkArtifactSection api={api} work={work} readOnly={readOnly} onWorkUpdated={onWorkUpdated} />
     <WorkUiDesignSection api={api} work={work} readOnly={readOnly} onWorkUpdated={onWorkUpdated} />

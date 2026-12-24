@@ -350,7 +350,18 @@ export class WorkService {
     const page = remaining.slice(0, limit)
     const hasMore = remaining.length > limit
     const last = page[page.length - 1]
+    let executionLinks: WorkTicketLink[] | undefined
+    let executionLinksUnavailable = false
+    if (request.includeExecutionLinks) {
+      try {
+        const snapshots = (await this.legacyTickets()).filter(ticket => !request.projectId || ticket.projectId === request.projectId)
+        const readableTickets = (await Promise.all(snapshots.map(async ticket => await readable(ticket.projectId) ? ticket : undefined))).filter((row): row is LegacyTicketSnapshot => Boolean(row))
+        executionLinks = page.flatMap(record => projectLegacyTicketLinks(publicWork(record), readableTickets).filter(link => link.matchKind !== 'shared_origin'))
+      } catch { executionLinksUnavailable = true }
+    }
     return {
+      ...(executionLinks ? { executionLinks } : {}),
+      ...(executionLinksUnavailable ? { executionLinksUnavailable } : {}),
       items: page.map(publicWork),
       total: matched.length,
       hasMore,
