@@ -262,12 +262,17 @@ def history_page(context, offset, limit):
 def artifact(args, context):
     from runner.artifacts import find_run_directory
     from security.ids import validate_run_id
-    from security.paths import ensure_within
+    from security.paths import PathViolation, ensure_within
     run_id = validate_run_id(args.run_id)
-    directory = find_run_directory(context.output_dir, run_id, context.project_id, allow_damaged=True)
-    if not args.name:
-        raise ValueError("--name is required for artifact")
-    path = ensure_within(directory / args.name, directory, label="artifact")
+    try:
+        directory = find_run_directory(context.output_dir, run_id, context.project_id, allow_damaged=True)
+        if not args.name:
+            raise ValueError("--name is required for artifact")
+        path = ensure_within(directory / args.name, directory, label="artifact")
+    except PathViolation:
+        # The shared path guard includes absolute filesystem diagnostics. Do not
+        # expose them through the public evidence-reading interface.
+        raise PathViolation("Artifact path must stay inside the run archive") from None
     if not path.is_file():
         raise ValueError("Artifact does not exist")
     content_type = {".json": "application/json", ".html": "text/html", ".xml": "application/xml"}.get(path.suffix, "text/plain")

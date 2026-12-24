@@ -909,3 +909,28 @@ def test_formal_archive_case_proof_uses_only_verified_executed_passes(asset_proj
     (directory / "result.json").write_text("{}", encoding="utf-8")
     damaged = cli.artifact(SimpleNamespace(run_id="case-proof", name="run-manifest.json"), context)["run"]
     assert damaged["archiveComplete"] is False and "passedCases" not in damaged
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_artifact_path_violation_hides_local_paths(asset_project, absolute):
+    from runner.project import project_context
+    from security.paths import PathViolation
+    from dev_workbench import cli
+
+    context = project_context(asset_project[1])
+    directory = context.output_dir / "wanted"
+    directory.mkdir(parents=True)
+    (directory / "run-manifest.json").write_text(
+        json.dumps({"identity": {"run_id": "wanted", "project": "demo"}}), encoding="utf-8"
+    )
+    outside = context.output_dir / "private-fixture.txt"
+    outside.write_text("SYNTHETIC-OUTSIDE-CONTENT", encoding="utf-8")
+    requested = str(outside) if absolute else "../private-fixture.txt"
+    with pytest.raises(PathViolation) as failure:
+        cli.artifact(SimpleNamespace(run_id="wanted", name=requested), context)
+    message = str(failure.value)
+    assert message == "Artifact path must stay inside the run archive"
+    assert str(context.output_dir) not in message
+    assert str(outside) not in message
+    assert "private-fixture.txt" not in message
+    assert "SYNTHETIC-OUTSIDE-CONTENT" not in message
