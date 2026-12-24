@@ -35,6 +35,7 @@ export const Config: schema<any, Config> = schema.object({
   maxAttempts: schema.number().default(DEFAULT_CONFIG.maxAttempts).description('同一 Ticket 的最大执行次数'),
   permissionCeiling: schema.union(['read-only', 'workspace-write', 'danger-full-access'] as const).default(DEFAULT_CONFIG.permissionCeiling).description('宿主允许的最高权限预设'),
   allowDangerFullAccess: schema.boolean().default(DEFAULT_CONFIG.allowDangerFullAccess).description('是否允许 danger-full-access（仍需人工逐次批准）'),
+  strictNativeToolScope: schema.boolean().default(DEFAULT_CONFIG.strictNativeToolScope).description('严格工具范围：限制原生读写到当前租约，禁用通用命令和递归扫描；不是操作系统读沙箱'),
   promptMaxBytes: schema.number().default(DEFAULT_CONFIG.promptMaxBytes).description('派发提示词上限'),
   stopTimeoutMs: schema.number().default(DEFAULT_CONFIG.stopTimeoutMs).description('等待 Runtime 停止确认的上限（毫秒），超时进入 quarantine'),
   stopPollMs: schema.number().default(DEFAULT_CONFIG.stopPollMs).description('停止状态观察轮询间隔（毫秒）'),

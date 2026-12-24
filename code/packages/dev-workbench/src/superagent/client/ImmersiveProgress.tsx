@@ -24,6 +24,7 @@ type Props = {
   readWorkspace: () => Promise<SuperagentWorkspaceView>
   readTickets: (projectId: string) => Promise<TicketView[]>
   sessions: ISessions
+  bindController: (workId: string, sessionId: string) => Promise<string>
   SessionProvider: (props: SessionAreaProps) => ReactNode
   renderConversation: () => ReactNode
   renderBoard: (sessionId: string, open: (id: string) => void) => ReactNode
@@ -56,6 +57,23 @@ export function WorkConversation({ sessionId, sessions, SessionProvider, renderC
   }, [sessionId, sessions])
   if (!reference) return <p role={failed ? 'alert' : 'status'}>{failed ? '这条会话暂时无法打开。' : '正在打开当前会话…'}</p>
   return <SessionProvider session={reference} empty={() => <p>没有可显示的会话。</p>}>{renderConversation()}</SessionProvider>
+}
+
+/** A persisted SessionReference is not a current Host authorization. Bind first, never queue a prompt. */
+function PreparedWorkConversation({ workId, sessionId, bindController, ...props }: Pick<Props, 'sessions' | 'SessionProvider' | 'renderConversation' | 'bindController'> & { workId: string; sessionId: string }) {
+  const [attempt, setAttempt] = useState(0)
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  useEffect(() => {
+    let active = true
+    void Promise.resolve().then(() => bindController(workId, sessionId)).then(boundId => {
+      if (boundId !== sessionId) throw new Error('Work control binding mismatch')
+      if (active) setState('ready')
+    }).catch(() => { if (active) setState('failed') })
+    return () => { active = false }
+  }, [workId, sessionId, bindController, attempt])
+  if (state === 'failed') return <div role="alert">暂时无法恢复当前工作主控。<button type="button" onClick={() => { setState('loading'); setAttempt(value => value + 1) }}>重试恢复主控</button></div>
+  if (state !== 'ready') return <p role="status">正在恢复当前工作主控…</p>
+  return <WorkConversation sessionId={sessionId} {...props} />
 }
 
 export function ImmersiveProgress(props: Props) {
@@ -103,6 +121,11 @@ export function ImmersiveProgress(props: Props) {
   const isDraft = !!selected && stateOf(selected) === 'draft'
   const conversation = isDraft && draftChat !== selected ? null : visibleWorkConversation(selected, controller, worker)
   const viewingWorker = !!conversation && conversation !== controller
+  // Paused work may resume; terminal history/archived work and Worker views must not acquire a new control grant.
+  const controlWork = current?.work
+  const paused = visibleList?.tickets?.some(ticket => ticket.status === 'PAUSED' && ticket.links.some(link => link.kind === 'work' && link.id === selected))
+  const prepareController = !viewingWorker && !!controlWork && !controlWork.archivedAt
+    && !['completed', 'canceled', 'failed'].includes(controlWork.status) && (stateOf(selected) !== 'history' || paused)
   const row = (work: Work) => <button className="twb-progress-work" key={work.workId} type="button" aria-current={selected === work.workId ? 'true' : undefined} onClick={() => select(work.workId)} title={work.title}><span>{work.title.split(/[。\n]/u, 1)[0]}</span></button>
   const select = (id: string) => {
     if (id === workId) return
@@ -142,7 +165,7 @@ export function ImmersiveProgress(props: Props) {
     </div>
     {conversation && <aside className="twb-progress-chat" aria-label={viewingWorker ? '执行会话' : '当前工作主控对话'}>
       <header><h2>{viewingWorker ? '执行会话' : '主控对话'}</h2>{viewingWorker && <button type="button" onClick={() => setWorker(null)}>返回主控对话</button>}</header>
-      <div className="sa-chat-tab"><WorkConversation key={conversation} sessionId={conversation} {...props} /></div>
+      <div className="sa-chat-tab">{prepareController ? <PreparedWorkConversation key={selected + ':' + conversation} workId={selected} sessionId={conversation} {...props} /> : <WorkConversation key={conversation} sessionId={conversation} {...props} />}</div>
     </aside>}
   </section>
 }

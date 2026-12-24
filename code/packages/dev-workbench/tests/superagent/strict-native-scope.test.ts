@@ -1,0 +1,50 @@
+import { mkdtempSync, mkdirSync, writeFileSync, linkSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { PolicyEngine } from '../../src/superagent/host/policy.ts'
+import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
+import type { Store } from '../../src/superagent/host/store.ts'
+
+const worker = {sessionId:'sa-worker-strict',ticketId:'T',assignmentId:'A',agentId:'agent-developer',role:'worker' as const,preset:'development-engineer'}
+const fixture = (root:string, stage='development', strict=true) => {
+  const ticket={ticketId:'T',projectId:'P',projectRoot:root,stage,status:'IN_PROGRESS',kind:'analysis',activeAssignmentId:'A'}
+  const assignment={assignmentId:'A',ticketId:'T',currentSessionId:worker.sessionId,status:'RUNNING',isolationId:'I'}
+  const lease={isolationId:'I',ticketId:'T',assignmentId:'A',sessionId:worker.sessionId,executionRoot:root,status:'leased',intent:'write'}
+  const session={...worker,executionRoot:root,isolationId:'I',status:'RUNNING'}
+  const store={ticket:()=>ticket,assignment:()=>assignment,session:()=>session,isolation:()=>lease,policy:()=>({version:1,permissionCeiling:'workspace-write',allowedTools:[],deniedTools:[],network:false}),mandates:()=>[{operation:'pwsh',scope:'ticket',policyVersion:1}]} as unknown as Store
+  const engine=new PolicyEngine(store,{...DEFAULT_CONFIG,strictNativeToolScope:strict});engine.register(worker)
+  return {engine,assignment,lease,ticket}
+}
+const reject=(engine:PolicyEngine,tool:string,args:unknown)=>expect(engine.check(worker.sessionId,tool,args)?.hard).toBe(true)
+
+describe('strict native tool scope (not an OS read sandbox)',()=>{
+  it('allows only explicit regular lease files and rejects reads outside the lease, aliases, traversal, and arbitrary execution before approvals',()=>{
+    const temp=mkdtempSync(join(tmpdir(),'strict-workbench-'));const root=join(temp,'project'),other=join(temp,'other');mkdirSync(root);mkdirSync(other)
+    const inside=join(root,'todo.py'),outside=join(other,'synthetic.txt'),alias=join(root,'hardlink.txt');writeFileSync(inside,'fixture');writeFileSync(outside,'synthetic');linkSync(outside,alias)
+    try{
+      const {engine,lease,assignment,ticket}=fixture(root)
+      expect(engine.check(worker.sessionId,'read',{file_path:inside})).toBeUndefined()
+      expect(engine.check(worker.sessionId,'write',{file_path:join(root,'new.py'),content:'x'})).toBeUndefined()
+      for(const path of [outside,alias,'todo.py',join(root,'missing'),root+'/../other/synthetic.txt'])reject(engine,'read',{file_path:path})
+      for(const tool of ['pwsh','bash','glob','grep','run_code','terminal','external_plugin_tool'])reject(engine,tool,{command:'Get-Location',path:root})
+      reject(engine,'write',{file_path:outside,content:'x'});reject(engine,'write',{file_path:join(root,'.git'),content:'x'})
+      expect(engine.check(worker.sessionId,'dsh_dev_get_project',{projectId:'P'})).toBeUndefined();reject(engine,'dsh_dev_get_project',{projectId:'Q'});reject(engine,'dsh_dev_get_project',{projectId:'P',workspaceRoot:other});reject(engine,'dsh_dev_get_workspace',{});reject(engine,'dsh_dev_collect_cases',{projectId:'P'})
+      expect(engine.check(worker.sessionId,'skill',{name:'requirement-writing'})).toBeUndefined();reject(engine,'skill',{name:'unrelated-private-skill'})
+      reject(engine,'dsh_superagent_git',{ticketId:'T',op:'push'}) // host Git requires separate execution authorization
+      lease.status='released';reject(engine,'read',{file_path:inside});lease.status='leased';assignment.status='PAUSED';reject(engine,'read',{file_path:inside});assignment.status='RUNNING';ticket.status='PAUSED';reject(engine,'read',{file_path:inside})
+    }finally{rmSync(temp,{recursive:true,force:true})}
+  })
+  it('blocks native writes in analysis, and leaves explicitly legacy non-strict behavior unchanged',()=>{
+    const temp=mkdtempSync(join(tmpdir(),'strict-workbench-'));const f=join(temp,'todo.py');writeFileSync(f,'x')
+    try{const {engine}=fixture(temp,'analysis');reject(engine,'write',{file_path:f,content:'x'});expect(engine.check(worker.sessionId,'read',{file_path:f})).toBeUndefined();expect(fixture(temp,'analysis',false).engine.check(worker.sessionId,'pwsh',{command:'Get-Location'})).toBeUndefined()}finally{rmSync(temp,{recursive:true,force:true})}
+  })
+  it('does not confer broad project or native filesystem access on a strict orchestrator',()=>{
+    const store={ticket:(id:string)=>({ticketId:id,projectId:id==='A'?'P':'Q'})} as unknown as Store
+    const engine=new PolicyEngine(store,{...DEFAULT_CONFIG,strictNativeToolScope:true});engine.register({sessionId:'sa-control',ticketId:'',assignmentId:'',agentId:'agent-orchestrator',role:'orchestrator',preset:'workbench-orchestrator',projectIds:['P']})
+    expect(engine.check('sa-control','dsh_superagent_read',{ticketId:'A'})).toBeUndefined()
+    expect(engine.check('sa-control','dsh_superagent_read',{ticketId:'B'})?.hard).toBe(true)
+    expect(engine.check('sa-control','dsh_dev_get_project',{projectId:'P',workspaceRoot:'other'})?.hard).toBe(true)
+    expect(engine.check('sa-control','read',{file_path:'unscoped'})?.hard).toBe(true)
+  })
+})

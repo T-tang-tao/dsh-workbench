@@ -4240,7 +4240,7 @@ export class SuperagentService {
       ticket,
       agentName,
       permission,
-      instruction,
+      instruction: this.config.strictNativeToolScope ? instruction + '\n当前宿主启用了严格工具范围。仅允许当前租约内显式普通文件的绝对路径读取；开发/设计写租约允许限定文件写入。使用项目级工作台工具、已登记 Skill 和当前任务报告。不能使用通用 shell、递归扫描、任意代码运行、Git 命令、跨项目或工作区覆盖；缺少能力或环境门禁时立即报告 blocked，不要反复探测或绕过。' : instruction,
       stagePlan,
       origin,
       imported,

@@ -386,12 +386,16 @@ export function apply(ctx: Context): void {
     scoped.inject(['remote.testWorkbench'], progress => {
       const readWorkspace = () => workbenchValue(progress.remote.superagent.workspace())
       const readTickets = (projectId: string) => workbenchValue(progress.remote.superagent.tickets(projectId))
+      const bindController = async (workId: string, sessionId: string): Promise<string> => {
+        const bound = await workbenchValue(progress.remote.superagent.bindWorkControl(workId, sessionId))
+        return bound.sessionId
+      }
       progress.slots.inject('workbench.mode.progress', () => progress.slots.register({
         name: 'workbench.mode.progress',
         children: { 'workbench.mode.session': { kind: 'single', scope: 'session' } },
       }, ({ SessionProvider, renderSlot, manageWork, initializations }) => React.createElement(ImmersiveProgress, {
         api: progress.remote.testWorkbench, sessions: progress.sessions, SessionProvider, manageWork, initializations,
-        readWorkspace, readTickets,
+        readWorkspace, readTickets, bindController,
         preferredProject: () => preferredProject, rememberProject: projectId => { preferredProject = projectId },
         preferredWork: () => preferredWork, rememberWork: workId => { preferredWork = workId },
         renderConversation: () => renderSlot('workbench.mode.session', {}),

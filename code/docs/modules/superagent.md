@@ -472,7 +472,7 @@ Worker 通过唯一受控工具 `dsh_superagent_git` 执行标准 Git 流程，�
 effective = ticketPolicy ∩ hostCeiling ∩ activeMandates
 ```
 
-- 默认 Worker `workspace-write`；主控 `read-only`；网络关闭。
+- 默认 Worker `workspace-write`、主控 `read-only`，策略网络关闭；Windows 原生沙箱仅限制写，不保证读或网络隔离。隔离验收在独立宿主 `dev-workbench.config` 明确启用 `strictNativeToolScope: true`（默认 false，仅为兼容旧宿主）：主控限绑定项目的工作台工具；Worker 校验分派/租约/项目，原生文件只读租约内显式普通绝对路径，开发/设计写租约可写限定文件；禁止链接、凭据/Git 元数据、工作区覆盖、通用命令、递归扫描、未知工具、Worker Git 和任意测试收集/执行，硬拒绝不可审批覆盖，必要操作走明确人工门禁。此为工具级约束，不保证对抗并发文件替换/恶意子进程；要求任意代码执行且严格读隔离时须独立且经验证的容器/虚拟机/远程执行世界。
 - 配置默认值：
 
 ```text

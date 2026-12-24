@@ -1,3 +1,4 @@
+import { strictNativeDenial } from './strict-native-scope.ts'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { SuperagentConfig } from './config.ts'
 import type { Store } from './store.ts'
@@ -113,6 +114,10 @@ export class PolicyEngine {
     if (!identity) {
       // A session whose name belongs to this plugin must never execute unregistered. Other plugins' sessions pass.
       return sessionId.startsWith('sa-') ? { reason: 'SuperAgent 会话未注册，拒绝执行', hard: true, operation: tool } : undefined
+    }
+    if (this.config.strictNativeToolScope) {
+      const denied = strictNativeDenial(this.store, identity, tool, args)
+      if (denied) return denied
     }
     if (identity.role === 'orchestrator' && !identity.ticketId) {
       // The orchestrator is project-scoped, not ticket-scoped: it may plan and ask,

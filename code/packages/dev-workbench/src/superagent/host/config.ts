@@ -5,6 +5,8 @@ export interface SuperagentConfig {
   maxAttempts: number
   permissionCeiling: 'read-only' | 'workspace-write' | 'danger-full-access'
   allowDangerFullAccess: boolean
+  /** Opt-in bounded tools; Windows workspace-write alone does not isolate reads. */
+  strictNativeToolScope: boolean
   promptMaxBytes: number
   /** 等待 Runtime 给出停止确认的上限；超时进入 quarantine。 */
   stopTimeoutMs: number
@@ -27,6 +29,7 @@ export const DEFAULT_CONFIG: SuperagentConfig = {
   maxAttempts: 3,
   permissionCeiling: 'workspace-write',
   allowDangerFullAccess: false,
+  strictNativeToolScope: false,
   promptMaxBytes: 65536,
   stopTimeoutMs: 15_000,
   stopPollMs: 250,
