@@ -75,7 +75,7 @@ audience: 维护者与 AI coding agents
 
 ## 6. Work 完成门禁
 
-服务端重算完成资格，客户端不能提交布尔值绕过。最新 Plan 必须为 `completed`，至少包含一个 Step，且有绑定该 Plan 版本与 revision、未过期的已批准接受 Decision；Plan 不得有待处理 Decision。每个 Step 必须 `succeeded`，或由非系统主体带理由显式 `skipped`；succeeded Step 必须绑定同一 Step 的最新成功 Run。测试 Run 必须有完整归档、`effectivePass=true` 和 test_result EvidenceRef；声明预期成果的 Step 必须具备足量 output/report/review/test-result evidence 且对应 Artifact 已 accepted；Agent Run 需保留 report/eval/review 证据；其他执行器 Run 需保留至少一个证据引用。Work 不得有 pending Artifact Decision 或未成功 Promotion，并且当前状态需允许转为 completed。任何条件不满足时返回具体 blocker。
+服务端重算完成资格，客户端不能提交布尔值绕过。最新 Plan 必须为 `completed`，至少包含一个 Step，且有绑定该 Plan 版本与 revision、未过期的已批准接受 Decision；Plan 不得有待处理 Decision。每个 Step 必须 `succeeded`，或由非系统主体带理由显式 `skipped`；succeeded Step 必须绑定同一 Step 的最新成功 Run。测试 Run 必须有完整归档、`effectivePass=true` 和 test_result EvidenceRef；声明预期成果的 Step 必须具备足量 output/report/review/test-result evidence 且对应 Artifact 已 accepted；Agent Run 需保留 report/eval/review 证据；其他执行器 Run 需保留至少一个证据引用。Work 不得有 pending Artifact Decision 或未成功 Promotion，并且当前状态需允许转为 completed。任何条件不满足时返回具体 blocker。 工作详情对进行中的 Work 读取此服务端门禁，显示当前修订对应的缺项及可重新检查入口；读取失败、未知、修订不匹配或任一阻塞时不允许提交完成。仅门禁明确允许时可填写原因并确认「完成工作任务」，提交后服务端再次按同一修订校验；失败保留原因与原状态，不自动重试或改写执行证据。
 
 ## 7. 边界
 

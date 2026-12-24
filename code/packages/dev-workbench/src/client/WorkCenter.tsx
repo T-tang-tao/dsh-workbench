@@ -1,7 +1,7 @@
 import { WorkScenarioConfirmation } from './WorkScenarioConfirmation.js'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, ArrowLeft, ArrowRight, Clock3, ListTodo, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, Trash2, X } from 'lucide-react'
-import type { Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
+import type { Work, WorkCompletionGate, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
 import { workArchiveBlockers, workDeletable, workDeleteBlockers } from '../shared/work-lifecycle.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { readWorkCenterPrefs, writeWorkCenterPrefs } from './workCenterPrefs.js'
@@ -58,6 +58,27 @@ const transitionActionLabels: Partial<Record<WorkStatus, string>> = {
   blocked: '标记阻塞',
   canceled: '取消工作任务',
   failed: '标记不可恢复失败',
+  completed: '完成工作任务',
+}
+const completionBlockerLabels: Record<string, string> = {
+  PLAN_REQUIRED: '尚未创建计划',
+  PLAN_INCOMPLETE: '最新计划尚未完成',
+  STEPS_REQUIRED: '最新计划缺少执行步骤',
+  PLAN_NOT_APPROVED: '最新计划未获有效批准',
+  DECISION_PENDING: '计划仍有待处理决定',
+  SKIP_NOT_AUTHORIZED: '跳过步骤缺少明确授权',
+  STEP_INCOMPLETE: '必需步骤尚未验收',
+  STEP_RUN_REQUIRED: '缺少最新且已验收的成功执行',
+  TEST_EVIDENCE_REQUIRED: '缺少完整有效通过的正式测试归档',
+  TEST_REPORT_REQUIRED: '缺少保留的测试结果证据',
+  ARTIFACT_EVIDENCE_REQUIRED: '缺少步骤预期产物证据',
+  ARTIFACT_NOT_ACCEPTED: '预期成果尚未全部验收',
+  AGENT_REVIEW_REQUIRED: 'Agent 执行缺少报告或审核证据',
+  EVIDENCE_REQUIRED: '缺少已验收执行的证据',
+  ARTIFACT_DECISION_PENDING: '成果仍有待评审决定',
+  ARTIFACT_PROMOTION_INCOMPLETE: '项目资产晋升尚未成功',
+  'ui-baseline-required': '尚未接受所需的 UI 设计基线',
+  STATUS_INVALID: '当前工作状态不可完成',
 }
 const originLabels: Record<string, string> = {
   'work-home': '工作入口',
@@ -617,6 +638,14 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
   const [controlBusy, setControlBusy] = useState(false)
   const [controlError, setControlError] = useState('')
   const [ticketRefresh, setTicketRefresh] = useState(0)
+  const [completionGate, setCompletionGate] = useState<WorkCompletionGate>()
+  const [completionError, setCompletionError] = useState('')
+  const [completionLoading, setCompletionLoading] = useState(true)
+  const [completionReload, setCompletionReload] = useState(0)
+  const checkCompletion = () => {
+    setCompletionGate(undefined); setCompletionError(''); setCompletionLoading(true)
+    setCompletionReload(current => current + 1)
+  }
   const readOnly = !!work.archivedAt
   useEffect(() => {
     let current = true
@@ -633,6 +662,25 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
     })
     return () => { current = false }
   }, [api, work.workId, work.revision, ticketRefresh, refreshToken])
+  useEffect(() => {
+    let current = true
+    setCompletionGate(undefined); setCompletionError('')
+    if (readOnly || work.status !== 'in_progress') { setCompletionLoading(false); return }
+    setCompletionLoading(true)
+    void value(api.getWorkCompletionGate(work.workId)).then(result => {
+      if (!current) return
+      if (result.workId !== work.workId || result.workRevision !== work.revision) {
+        throw new Error('完成条件对应的工作修订不一致，请刷新详情后重试。')
+      }
+      setCompletionGate(result)
+    }).catch(error => {
+      if (current) setCompletionError(errorText(error))
+    }).finally(() => { if (current) setCompletionLoading(false) })
+    return () => { current = false }
+  }, [api, work.workId, work.revision, work.status, readOnly, completionReload, refreshToken])
+  const eligible = !readOnly && work.status === 'in_progress' && !completionLoading &&
+    completionGate?.workId === work.workId && completionGate.workRevision === work.revision &&
+    completionGate.canComplete === true && completionGate.blockers.length === 0
   const actions = transitionTargets[work.status] ?? []
   const goal = goalText(work)
   const openControl = async (): Promise<void> => {
@@ -660,7 +708,7 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
   }
   const submitTransition = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!target || !reason.trim() || saving) return
+    if (!target || !reason.trim() || saving || (target === 'completed' && !eligible)) return
     setSaving(true)
     setTransitionError('')
     try {
@@ -669,6 +717,7 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
       setReason('')
     } catch (error) {
       setTransitionError(errorText(error))
+      if (target === 'completed') checkCompletion()
     } finally {
       setSaving(false)
     }
@@ -741,14 +790,26 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
       {actions.length
         ? <div className="twb-work-transition-actions">{actions.map(next => <button key={next} className={next === 'canceled' || next === 'failed' ? 'twb-danger' : next === 'ready' || next === 'in_progress' ? 'twb-primary' : ''} onClick={() => { setTarget(next); setReason(''); setTransitionError('') }}>{transitionActionLabels[next] || `转为${transitionLabels[next]}`}</button>)}</div>
         : <p className="twb-work-no-actions">{work.status === 'completed' ? '此工作任务已完成，状态不可再次修改。' : work.status === 'canceled' ? '此工作任务已取消，状态不可再次修改。' : '当前状态没有可执行的状态动作。'}</p>}
-      {work.status === 'in_progress' && <p className="twb-work-gate-note">完成需要计划、步骤验收和执行证据全部满足；执行成功不等于工作任务已完成。</p>}
+      {work.status === 'in_progress' && <div className="twb-work-gate-note">
+        <p>完成需通过计划、步骤及证据门禁，执行成功不等于工作完成。</p>
+        {completionLoading ? <p role="status">正在检查完成条件…</p>
+          : completionError ? <p role="alert">完成条件读取失败：{completionError}</p>
+          : eligible ? <p role="status">当前修订满足完成条件，可确认完成。</p>
+          : completionGate?.workRevision === work.revision && completionGate.blockers.length
+            ? <ul>{completionGate.blockers.map((item, i) => <li key={i}>{item.stepId && work.steps.find(step => step.stepId === item.stepId)?.title ? `${work.steps.find(step => step.stepId === item.stepId)?.title}：` : ''}{completionBlockerLabels[item.code.replace(/^WORK_COMPLETION_/, '')] || errorText(item.message)}</li>)}</ul>
+            : <p role="status">完成条件暂不可用，不能确认完成。</p>}
+        <div className="twb-inline-actions">
+          <button type="button" disabled={completionLoading || saving} onClick={checkCompletion}>重新检查完成条件</button>
+          <button type="button" className="twb-primary" disabled={!eligible || saving} onClick={() => { setTarget('completed'); setReason(''); setTransitionError('') }}>完成工作任务</button>
+        </div>
+      </div>}
       {target && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !saving) setTarget('') }}>
         <form className="twb-work-dialog twb-work-transition-dialog" ref={transitionDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="twb-work-transition-title" onSubmit={submitTransition} onKeyDown={dialogKeys(transitionDialog, () => { if (!saving) setTarget('') })}>
           <header><div><h2 id="twb-work-transition-title">{transitionActionLabels[target] || `转为${transitionLabels[target]}`}</h2><p>状态变更会写入任务历史，不能通过覆盖记录撤销。</p></div><button type="button" aria-label="关闭状态操作" disabled={saving} onClick={() => setTarget('')}><X size={17} /></button></header>
           <div className="twb-work-transition-change"><span>{statusLabels[work.status]}</span><ArrowRight size={15} /><WorkStatusBadge status={target} /></div>
           <label className="twb-work-form-field"><span>变更原因 <i>必填</i></span><textarea required minLength={1} maxLength={1000} rows={4} data-dialog-initial-focus value={reason} disabled={saving} placeholder={target === 'blocked' ? '说明阻塞原因，以及需要什么条件才能解除。' : target === 'waiting_human' ? '说明需要你补充的信息或作出的决定。' : target === 'canceled' ? '说明取消原因。' : '说明为什么可以进行这次状态变更。'} onChange={event => setReason(event.target.value)} /></label>
           {transitionError && <div className="twb-alert" role="alert"><strong>状态变更失败</strong><span>{transitionError}</span><button type="button" onClick={() => setTransitionError('')}>关闭</button></div>}
-          <footer><button type="button" disabled={saving} onClick={() => setTarget('')}>取消</button><button type="submit" className="twb-primary" disabled={saving || !reason.trim()}>{saving ? '正在保存…' : '确认变更'}</button></footer>
+          <footer><button type="button" disabled={saving} onClick={() => setTarget('')}>取消</button><button type="submit" className="twb-primary" disabled={saving || !reason.trim() || (target === 'completed' && !eligible)}>{saving ? '正在保存…' : '确认变更'}</button></footer>
         </form>
       </div>}
     </section>}
