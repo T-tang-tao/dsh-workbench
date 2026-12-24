@@ -2,6 +2,8 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentRecords } from '../../src/client/modules/AgentRecords.js'
+import { recordedTickets, recordedSessions } from '../../src/client/modules/agentCenter/SuperagentExecutionRecords.js'
+import type { RunCenterView, TicketDetailView } from '../../src/superagent/shared/api.js'
 import { WorkbenchStore } from '../../src/client/store.js'
 import type { AgentServices } from '../../src/client/agent.js'
 import type { ModuleProps } from '../../src/client/ui.js'
@@ -32,6 +34,39 @@ async function fixture(tasks: TaskView[]) {
 }
 
 describe('agent execution records', () => {
+  it('distinguishes SuperAgent execution history from the empty formal-test ledger', async () => {
+    const { props } = await fixture([])
+    const html = renderToStaticMarkup(React.createElement(AgentRecords, { ...props, services: { ...props.services!, agentCenter: {} } as unknown as AgentServices }))
+    expect(html).toContain('SuperAgent 执行记录')
+    expect(html).toContain('正式测试 Agent 任务')
+    expect(html).not.toContain('工作区尚无 Agent 任务记录')
+  })
+
+  it('groups only actual assignments and refuses cross-project run-center responses', () => {
+    const runs = [
+      { projectId: 'demo', ticketId: 'ticket', assignmentId: 'first', ticketStatus: 'PAUSED' },
+      { projectId: 'demo', ticketId: 'ticket', assignmentId: 'first', ticketStatus: 'PAUSED' },
+      { projectId: 'demo', ticketId: 'ticket', assignmentId: 'second', ticketStatus: 'PAUSED' },
+      { projectId: 'demo', ticketId: 'never-dispatched' },
+    ]
+    const view = { project: { id: 'demo' }, runs } as unknown as RunCenterView
+    expect(recordedTickets(view, 'demo').map(item=>[item.ticketId,item.runs.length])).toEqual([['ticket',2]])
+    expect(()=>recordedTickets(view,'other')).toThrow()
+    expect(()=>recordedTickets({ ...view,runs:[{ ...view.runs[0], projectId:'other' }] }, 'demo')).toThrow()
+  })
+
+  it('keeps old attempts under their assignment, without fabricating missing tool evidence', () => {
+    const detail = { ticket: { ticketId: 'ticket', projectId: 'demo' }, assignments: [{ticketId:'ticket',assignmentId:'a',stage:'requirements'}], sessions:[
+      {ticketId:'ticket',assignmentId:'a',sessionId:'old',status:'FAILED',startedAt:'2026-12-23T00:00:00Z'},
+      {ticketId:'ticket',assignmentId:'a',sessionId:'new',status:'INTERRUPTED',startedAt:'2026-12-24T00:00:00Z',toolEvidence:[]},
+      {ticketId:'ticket',assignmentId:'a',sessionId:'old',status:'FAILED',startedAt:'2026-12-23T00:00:00Z'},
+    ] } as unknown as TicketDetailView
+    const rows = recordedSessions(detail,'demo','ticket')
+    expect(rows.map(row=>[row.session.sessionId,row.session.status,row.session.toolEvidence?.length])).toEqual([['new','INTERRUPTED',0],['old','FAILED',undefined]])
+    expect(()=>recordedSessions(detail,'other','ticket')).toThrow()
+    expect(()=>recordedSessions({...detail,sessions:[{...detail.sessions[0],assignmentId:'unlinked'}]},'demo','ticket')).toThrow()
+  })
+
   it('lists the workbench task ledger with status and effective pass', async () => {
     const { props } = await fixture([task('aaaaaaaa-1', '2026-10-26T10:00:00', 'completed'), task('bbbbbbbb-2', '2026-10-25T10:00:00', 'cancelled')])
     const html = renderToStaticMarkup(React.createElement(AgentRecords, props))
