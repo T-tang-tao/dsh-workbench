@@ -3,6 +3,7 @@ import type { TicketDetailView } from '../../../../superagent/shared/api.js'
 import { REVIEW_RESULT_LABEL, time } from '../../../../superagent/client/labels.js'
 import { TicketExecutionEvidence } from './TicketExecutionEvidence.js'
 import { Badge } from '../../../ui.js'
+import { redactEvidenceText as redact } from '../../../../shared/evidence-redaction.js'
 import {
   COVERAGE_STATUS_LABEL, EVAL_GATE_LABEL, REPORT_STATE_LABEL, REVIEW_CATEGORY_LABEL, REVIEW_SEVERITY_LABEL,
   REVIEW_TARGET_TEXT, Block, EmptyBlock, label, toneOf,
@@ -29,9 +30,9 @@ export function TicketArtifactsTab({ detail, onOpenWork }: { detail: TicketDetai
         ? <p className="twb-ac-muted">没有交付物记录。</p>
         : <ul className="twb-ac-artifact-list">{detail.deliverables.map(item => <li key={item.deliverableId}>
           <div>
-            <strong>{item.name || item.deliverableId}</strong>
+            <strong>{redact(item.name || item.deliverableId)}</strong>
             <p className="twb-ac-muted">类型 {item.kind || '未记录'} · 版本 v{item.version}{item.assetKind ? ` · 资产 ${item.assetKind}` : ''}{item.assetId ? ` · ${item.assetId}` : ''}</p>
-            {item.path && <code>{item.path}</code>}
+            {item.path && <code>{redact(item.path)}</code>}
           </div>
           <span className="twb-ac-muted">{time(item.createdAt)}</span>
         </li>)}</ul>}
@@ -49,10 +50,10 @@ export function TicketArtifactsTab({ detail, onOpenWork }: { detail: TicketDetai
               <code>{report.reportId}</code>
               <span className="twb-ac-muted">{time(report.createdAt)}</span>
             </div>
-            {report.receiptError && <p className="twb-ac-warn-text">{report.receiptError}</p>}
-            <p>{report.summary || '未填写汇报摘要'}</p>
-            {report.unresolved.length > 0 && <p className="twb-ac-warn-text">未解决：{report.unresolved.join('；')}</p>}
-            {report.humanAction && <p className="twb-ac-warn-text">需要人工：{report.humanAction}</p>}
+            {report.receiptError && <p className="twb-ac-warn-text">{redact(report.receiptError)}</p>}
+            <p>{report.summary ? redact(report.summary) : '未填写汇报摘要'}</p>
+            {report.unresolved.length > 0 && <p className="twb-ac-warn-text">未解决：{report.unresolved.map(redact).join('；')}</p>}
+            {report.humanAction && <p className="twb-ac-warn-text">需要人工：{redact(report.humanAction)}</p>}
             <p className="twb-ac-muted">Assignment {report.assignmentId} · Session {report.sessionId} · 证据 {report.evidence.length} 条</p>
           </div>
         </li>)}</ul>}
@@ -68,12 +69,12 @@ export function TicketArtifactsTab({ detail, onOpenWork }: { detail: TicketDetai
               <span>{label(REVIEW_TARGET_TEXT, review.targetKind)}</span>
               <span className="twb-ac-muted">第 {review.round} 轮 · {time(review.createdAt)}</span>
             </div>
-            <p>{review.summary || '未填写审核摘要'}</p>
+            <p>{review.summary ? redact(review.summary) : '未填写审核摘要'}</p>
             <p className="twb-ac-muted">审核 Agent {review.reviewerAgentId} · 阶段 {review.stage} · 会话 {review.sessionId}</p>
             {review.findings.length > 0 && <ul className="twb-ac-findings">{review.findings.map(finding => <li key={finding.id}>
               <Badge tone={finding.severity === 'BLOCKER' || finding.severity === 'CRITICAL' ? 'red' : finding.severity === 'MAJOR' ? 'amber' : 'gray'}>{label(REVIEW_SEVERITY_LABEL, finding.severity)}</Badge>
               <Badge tone="gray">{label(REVIEW_CATEGORY_LABEL, finding.category)}</Badge>
-              <span>{finding.problem}{finding.file ? `（${finding.file}${finding.line ? `:${finding.line}` : ''}）` : ''}</span>
+              <span>{redact(finding.problem)}{finding.file ? `（${redact(finding.file)}${finding.line ? `:${finding.line}` : ''}）` : ''}</span>
             </li>)}</ul>}
             {review.coverage && review.coverage.length > 0 && <p className="twb-ac-muted">AC 覆盖：{review.coverage.map(item => `${item.acId} ${label(COVERAGE_STATUS_LABEL, item.status)}`).join(' · ')}</p>}
           </div>
@@ -88,11 +89,11 @@ export function TicketArtifactsTab({ detail, onOpenWork }: { detail: TicketDetai
             <code>{detail.eval.evalId}</code>
             <span className="twb-ac-muted">{time(detail.eval.createdAt)}</span>
           </div>
-          <p>{detail.eval.summary || '未填写评测摘要'}</p>
+          <p>{detail.eval.summary ? redact(detail.eval.summary) : '未填写评测摘要'}</p>
           <ul className="twb-ac-checks">{detail.eval.checks.map(check => <li key={check.name}>
             <Badge tone={check.ok ? 'green' : 'red'}>{check.ok ? '通过' : '未通过'}</Badge>
             <span>{check.name}</span>
-            {check.detail && <span className="twb-ac-muted">{check.detail}</span>}
+            {check.detail && <span className="twb-ac-muted">{redact(check.detail)}</span>}
           </li>)}</ul>
         </div>
         : <p className="twb-ac-muted">没有评测记录；这不等于评测通过。</p>}
@@ -104,8 +105,8 @@ export function TicketArtifactsTab({ detail, onOpenWork }: { detail: TicketDetai
         : <ul className="twb-ac-artifact-list">{evidence.map((item, index) => <li key={`${item.reportId}:${item.acId}:${index}`}>
           <div>
             <strong>{item.acId || '未关联 AC'} · {item.kind || '未记录类型'}</strong>
-            <code>{item.locator || '未记录定位'}</code>
-            {item.note && <p className="twb-ac-muted">{item.note}</p>}
+            <code>{item.locator ? redact(item.locator) : '未记录定位'}</code>
+            {item.note && <p className="twb-ac-muted">{redact(item.note)}</p>}
             <p className="twb-ac-muted">来自汇报 {item.reportId}</p>
           </div>
         </li>)}</ul>}

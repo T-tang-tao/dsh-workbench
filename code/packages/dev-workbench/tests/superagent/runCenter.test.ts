@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRunCenter } from '../../src/superagent/host/run-center.ts'
+import { buildRunCenter, redactRunCenterText } from '../../src/superagent/host/run-center.ts'
 
 const project = { id: 'p1', name: 'Demo', projectRoot: 'C:/demo' }
 
@@ -24,6 +24,16 @@ function source(overrides: Record<string, unknown> = {}) {
 }
 
 describe('P6-004 Run Center projection', () => {
+  it('redacts local absolute paths and secrets without hiding relative locators or HTTPS URLs', () => {
+    const source = String.raw`path=D:\private\workspace\secret.txt; quoted="C:\Users\Jane Doe\project\file.txt"; unc=\\server\share\local.txt; posix=/home/private/example; file=file:///C:/Users/private.txt; docs/requirements.yaml:12; https://example.com/a/b; token=secret123`
+    const result = redactRunCenterText(source)
+    expect(result).not.toMatch(/private|Jane Doe|server\\share|secret123/)
+    expect(result).toContain('[REDACTED_PATH]')
+    expect(result).toContain('docs/requirements.yaml:12')
+    expect(result).toContain('https://example.com/a/b')
+    expect(source).toContain('secret123')
+  })
+
   it('exposes correlated execution, leased resources, diagnostics, and safe actions', () => {
     const view = buildRunCenter(project, source())
     expect(view.summary).toMatchObject({ total: 1, active: 1, attention: 0, leasedResources: 1 })

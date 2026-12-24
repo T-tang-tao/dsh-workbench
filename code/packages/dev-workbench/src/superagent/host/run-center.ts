@@ -8,6 +8,7 @@ import type {
 
 import { resolveWorkflowRoute } from './workflow-route.ts'
 import { assessWorkflow } from './workflow-metrics.ts'
+import { redactEvidenceText } from '../../shared/evidence-redaction.ts'
 
 const TERMINAL_TICKET_STATUSES = new Set<TicketStatus>(['COMPLETED', 'FAILED', 'CANCELLED'])
 const ACTIVE_ASSIGNMENT_STATUSES = new Set<AssignmentStatus>(['DISPATCHING', 'RUNNING'])
@@ -27,12 +28,7 @@ export interface RunCenterSource {
 }
 
 /** Best-effort presentation redaction; the ledger must never be treated as a secret store. */
-export function redactRunCenterText(text: string): string {
-  return text
-    .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s,;]+/gi, '$1[REDACTED]')
-    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret)\s*[:=]\s*)["']?[^"'\s,;]+/gi, '$1[REDACTED]')
-    .replace(/\beyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\b/g, '[REDACTED_JWT]')
-}
+export const redactRunCenterText = redactEvidenceText
 
 function at(value: string | undefined): number | undefined {
   if (!value) return undefined
