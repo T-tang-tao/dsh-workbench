@@ -224,6 +224,7 @@ export class SuperagentService {
       isolation: this.isolation,
       timeoutMs: this.config.stopTimeoutMs,
       pollMs: this.config.stopPollMs,
+      onReleasedIsolation: record => this.reconcileReleasedWorkspace(record),
       onSettled: () => {
         if (!this.suppressWorkerDrain) void this.drainWorkerQueue().catch(() => undefined)
       },
@@ -393,6 +394,7 @@ export class SuperagentService {
     // 上一次宿主进程留下的 running 记录不会自己回到队列，必须在本次 drain 前回收。
     await this.effects.recover()
     await this.executionIsolation.reconcile(new Set(this.store.allSessions().filter(item => ['STARTING', 'RUNNING'].includes(item.status)).map(item => item.sessionId)))
+    for(const record of this.store.isolations()) await this.reconcileReleasedWorkspace(record).catch(() => undefined)
     await this.reconcileWorkspaces()
     await this.effects.drain().catch(() => undefined)
     this.queueActivationRecovery()
@@ -402,6 +404,18 @@ export class SuperagentService {
     this.effects.stop()
     if (this.queueTimer) { clearInterval(this.queueTimer); this.queueTimer = undefined }
     this.monitor.close()
+  }
+
+  private async reconcileReleasedWorkspace(record: IsolationRecord): Promise<void> {
+    if(record.status!=='released'||record.stop?.state!=='stop-confirmed'||typeof this.runtime.releaseExecutionWorkspace!=='function')return
+    const session=this.store.session(record.sessionId)
+    if(!session||session.ticketId!==record.ticketId||session.assignmentId!==record.assignmentId||session.stop?.state!=='stop-confirmed')return
+    const result=await this.runtime.releaseExecutionWorkspace(record)
+    if(result.state==='removed')await this.store.appendEvent(record.ticketId,'execution.workspace-released',`Native execution workspace removed: ${record.isolationId}; session history retained`)
+    if(result.state==='pending'||result.state==='unsupported') {
+      const message=`Native execution workspace cleanup pending: ${record.isolationId}; ${result.reason??'Host capability unsupported'}`
+      if(!this.store.events(record.ticketId).some(event=>event.type==='execution.workspace-cleanup-pending'&&event.message===message))await this.store.appendEvent(record.ticketId,'execution.workspace-cleanup-pending',message)
+    }
   }
 
   /** Historical Worker sessions created before the host passed a workspace id need a one-time repair.

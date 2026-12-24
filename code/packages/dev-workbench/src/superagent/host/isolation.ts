@@ -101,6 +101,19 @@ function recordedLeaseRoot(projectBucket: string, record: IsolationRecord): stri
   return matches[0]
 }
 
+/** Only the exact stopped, released checkout may lose its native workspace membership.
+ * A historic lease can have a different temp base, but both durable roots and its
+ * deterministic project/lease identity must match. This never removes files. */
+export function releasedExecutionCheckout(record: IsolationRecord): string | undefined {
+  if(record.status!=='released'||record.stop?.state!=='stop-confirmed'||record.mode==='shared-readonly')return undefined
+  if(record.isolationId!==`iso-${record.ticketId}-${record.assignmentId}-${record.sessionId}`||!record.sessionId.startsWith('sa-worker-'))throw new Error('Invalid execution lease identity')
+  const checkout=resolve(record.executionRoot), lease=dirname(checkout), leases=dirname(lease), bucket=dirname(leases), root=dirname(bucket)
+  if(basename(root)!=='dsh-workbench-superagent-isolation'||basename(bucket)!==hashProject(record.projectRoot)||basename(leases)!=='leases'||basename(checkout)!=='worktree'||relative(resolve(record.projectRoot),checkout)==='')throw new Error('Execution checkout is not an owned lease')
+  if(relative(join(recordedLeaseRoot(bucket,record),'worktree'),checkout)!=='')throw new Error('Execution checkout path does not match lease')
+  if(record.mode==='worktree'&&(!record.worktreePath||relative(checkout,resolve(record.worktreePath))!==''))throw new Error('Git worktree path does not match lease')
+  return checkout
+}
+
 /** Git worktree 命令固定启用 Windows 长路径，避免项目深路径与隔离根拼接超过 MAX_PATH。 */
 export function worktreeGitArgs(action: 'add' | 'remove', worktreePath: string, seedCommit = 'HEAD'): string[] {
   if (seedCommit !== 'HEAD' && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(seedCommit)) throw new Error('Invalid worktree seed commit')

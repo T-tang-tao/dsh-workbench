@@ -167,6 +167,27 @@ function coordinator(store: ReturnType<typeof memoryStore>, options: {
 }
 
 describe('StopCoordinator', () => {
+  it('cleans native membership only after confirmed stop and durable lease release', async()=>{
+    const store=memoryStore(), calls:string[]=[]
+    const value=new StopCoordinator({store:store as unknown as Store,runtime:{stop:async()=>{calls.push('stop');return outcome('confirmed')}},policy:{unregister:()=>undefined},
+      isolation:{release:async id=>{calls.push('release');return store.updateIsolation(id, row=>({...row,status:'released'}))}},
+      onReleasedIsolation:async record=>{expect(record.status).toBe('released');expect(record.stop?.state).toBe('stop-confirmed');calls.push('workspace')}
+    })
+    expect((await value.stop({sessionId:'S1',assignmentId:'A1',ticketId:'T1',reason:'done',requestedBy:'cancel'})).state).toBe('confirmed')
+    expect(calls).toEqual(['stop','release','workspace'])
+  })
+
+  it('does not clean native workspace membership when stop or lease release fails',async()=>{
+    for(const mode of ['stop','release']){
+      const store=memoryStore(), calls:string[]=[]
+      const value=new StopCoordinator({store:store as unknown as Store,runtime:{stop:async()=>outcome(mode==='stop'?'timeout':'confirmed')},policy:{unregister:()=>undefined},
+        isolation:{release:async()=>{throw Error('lease release failed')}},onReleasedIsolation:async()=>{calls.push('workspace')}
+      })
+      await value.stop({sessionId:'S1',assignmentId:'A1',ticketId:'T1',reason:'done',requestedBy:'cancel'})
+      expect(calls).toEqual([])
+    }
+  })
+
   it('先撤销授权并同步发出停止，确认后才释放隔离', async () => {
     const store = memoryStore()
     const { value, released, calls } = coordinator(store)

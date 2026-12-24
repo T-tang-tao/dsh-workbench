@@ -330,6 +330,21 @@ describe('startup recovery verifies running executions', () => {
     await rm(isolationRoot, { recursive: true, force: true })
   })
 
+  it('reconciles previously released native workspace membership on startup without changing Session history', async()=>{
+    await seed('SA-R20','sess-r20','epoch-old')
+    const stop={state:'stop-confirmed' as const,requestedAt:NOW,confirmedAt:NOW,reason:'done',requestedBy:'report' as const}
+    await store.updateSession('sess-r20',row=>({...row,status:'INTERRUPTED',stop}))
+    await store.updateIsolation('iso-SA-R20-sess-r20',row=>({...row,status:'released',stop,releasedAt:NOW}))
+    const calls:string[]=[]
+    const runtime=Object.assign(fakeRuntime(stopped),{releaseExecutionWorkspace:async(record:IsolationRecord)=>{calls.push(record.isolationId);return {state:'removed' as const}}})
+    service=buildService(runtime)
+    await service.initialize()
+    expect(calls).toEqual(['iso-SA-R20-sess-r20'])
+    expect(store.session('sess-r20')?.status).toBe('INTERRUPTED')
+    expect(store.isolation('iso-SA-R20-sess-r20')?.status).toBe('released')
+    expect(store.events('SA-R20').some(row=>row.type==='execution.workspace-released')).toBe(true)
+  })
+
   it('keeps the lease and quarantines when a terminal Session is still running', async () => {
     await seed('SA-R10', 'sess-r10', 'epoch-old')
     service = buildService(fakeRuntime(unknown))

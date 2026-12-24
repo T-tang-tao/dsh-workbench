@@ -382,7 +382,7 @@ domain 版本当前保持 1：兼容扩展限于新增表及可选字段；旧�
 5. 通过 `AgentDelivery` 发送冻结消息：`messageId = MessageId('sa:assignment:' + assignmentId)`，`source = {kind:'dsh-workbench-superagent', form:'assignment', ticketId, assignmentId}`，`sessionPersistence` 去重（重复派发不产生第二条消息）。
 6. Ticket `ASSIGNED → IN_PROGRESS`，Assignment `RUNNING`；用户可直接在 Worker 会话发消息接管，记 `agent/inbox/claimed`、状态不变，最终仍需 Report。
 
-**启动期历史会话工作区修复（2026-11-17）**：历史 Worker 会话可能早于「Host 传 workspaceId」的版本创建，启动时只尝试修复未使用隔离目录的历史会话成员关系。有隔离标识或执行根的会话不在启动时重新登记原生工作区，工作台继续按任务保留其记录；修复失败必须收敛，不在每次启动重复尝试。`sessions` 表记录可选字段 `workspaceRepair`（`{at, reason}`，domain 版本不变）：写入后启动修复直接跳过该会话，不再调 `workspaceRegistry.create`/`attachSession`；失败（如项目目录已删除、`realpath` 报 `ENOENT`）时写该标记（`reason` 为不含堆栈的可读原因）并给该 Ticket 记一条 `session.workspace-unavailable` 事件，同一 Session 不重复记录事件与日志。`SessionView` 透出 `workspaceRepair`，任务详情的会话列表在会话号后显示「工作区不可用」并以 `title` 给出原因；不把失效会话伪装成可用，也不因此阻断该 Ticket 的其它操作。修复成功不改写既有字段，不新建 Session、不改 Assignment 状态。
+**启动期历史会话工作区修复（2026-11-17）**：历史 Worker 会话可能早于「Host 传 workspaceId」的版本创建，启动时只尝试修复未使用隔离目录的历史会话成员关系。有隔离标识或执行根的会话不在启动时重新登记原生工作区，工作台继续按任务保留其记录；修复失败必须收敛，不在每次启动重复尝试。`sessions` 表记录可选字段 `workspaceRepair`（`{at, reason}`，domain 版本不变）：写入后启动修复直接跳过该会话，不再调 `workspaceRegistry.create`/`attachSession`；失败（如项目目录已删除、`realpath` 报 `ENOENT`）时写该标记（`reason` 为不含堆栈的可读原因）并给该 Ticket 记一条 `session.workspace-unavailable` 事件，同一 Session 不重复记录事件与日志。`SessionView` 透出 `workspaceRepair`，任务详情的会话列表在会话号后显示「工作区不可用」并以 `title` 给出原因；不把失效会话伪装成可用，也不因此阻断该 Ticket 的其它操作。修复成功不改写既有字段，不新建 Session、不改 Assignment 状态。 对已确认停止且已释放的独占执行租约，核对工作树不存在、路径及唯一 Worker 成员后，仅通过宿主 workspaceRegistry.delete 清理原生工作区登记；保留 Session 数据与任务证据。宿主能力缺失、成员不符或删除未确认，记为 workspace-cleanup-pending，启动时复查，不删除文件或常驻项目。
 
 ### 6.3 Worker 汇报
 

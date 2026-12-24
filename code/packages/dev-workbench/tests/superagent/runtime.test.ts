@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
+import { createHash } from 'node:crypto'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import type { IsolationRecord } from '../../src/superagent/host/schema.ts'
 import { Runtime, type AgentHandle, type SessionControllerPort, type WorkspaceHandle, type WorkspaceRegistryPort } from '../../src/superagent/host/runtime.ts'
 
 function agent(id: string): AgentHandle {
@@ -75,6 +80,51 @@ describe('Runtime workspace membership', () => {
     await expect(runtime.ensureSession({ sessionId: 's3', projectRoot: 'F:/repo', preset: 'p', permission: 'read-only', title: 't' })).resolves.toBeDefined()
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()
+  })
+})
+
+describe('released execution workspace registry cleanup', () => {
+  it.each(['legacy','compact'])('removes only the stopped and released owned %s checkout record, preserving other workspaces', async layout => {
+    const root=await mkdtemp(join(tmpdir(),'sa-workspace-cleanup-'))
+    try {
+      const projectRoot=join(root,'project'), sessionId='sa-worker-test', isolationId='iso-ticket-assignment-'+sessionId
+      const bucket=createHash('sha256').update(resolve(projectRoot).toLowerCase()).digest('hex').slice(0,16)
+      const seg=layout==='legacy'?isolationId:'l-'+createHash('sha256').update(isolationId).digest('hex').slice(0,24)
+      const lease=join(root,'dsh-workbench-superagent-isolation',bucket,'leases',seg), executionRoot=join(lease,'worktree')
+      const record={isolationId,ticketId:'ticket',assignmentId:'assignment',projectRoot,sessionId,executionRoot,worktreePath:executionRoot,dataRoot:join(lease,'test-data'),reportRoot:join(lease,'reports'),status:'released',mode:'worktree',stop:{state:'stop-confirmed'}} as IsolationRecord
+      const deletion=vi.fn(async()=>true)
+      const runtime=new Runtime({} as Context,{workspaceRegistry:{create:async()=>{throw Error('must never create')},list:()=>[
+        {id:'owned',path:executionRoot,sessionIds:[sessionId],attachSession:async()=>undefined},
+        {id:'project',path:projectRoot,sessionIds:['sa-work-parent'],attachSession:async()=>undefined},
+        {id:'other',path:join(root,'other'),sessionIds:[sessionId],attachSession:async()=>undefined},
+      ],delete:deletion} as unknown as WorkspaceRegistryPort})
+      expect(await runtime.releaseExecutionWorkspace(record)).toMatchObject({state:'removed'})
+      expect(deletion).toHaveBeenCalledExactlyOnceWith('owned')
+      deletion.mockClear()
+      expect(await runtime.releaseExecutionWorkspace({...record,status:'leased'})).toMatchObject({state:'skipped'})
+      expect(await runtime.releaseExecutionWorkspace({...record,mode:'shared-readonly'})).toMatchObject({state:'skipped'})
+      expect(await runtime.releaseExecutionWorkspace({...record,stop:undefined})).toMatchObject({state:'skipped'})
+      expect(await runtime.releaseExecutionWorkspace({...record,executionRoot:projectRoot})).toMatchObject({state:'pending'})
+      await mkdir(executionRoot,{recursive:true})
+      expect(await runtime.releaseExecutionWorkspace(record)).toMatchObject({state:'pending'})
+      expect(deletion).not.toHaveBeenCalled()
+    } finally {await rm(root,{recursive:true,force:true})}
+  })
+
+  it('does not delete a matched record containing any foreign session or unsupported registry', async()=>{
+    const root=await mkdtemp(join(tmpdir(),'sa-workspace-foreign-'))
+    try {
+      const projectRoot=join(root,'project'), sessionId='sa-worker-test', isolationId='iso-ticket-assignment-'+sessionId
+      const bucket=createHash('sha256').update(resolve(projectRoot).toLowerCase()).digest('hex').slice(0,16)
+      const lease=join(root,'dsh-workbench-superagent-isolation',bucket,'leases',isolationId), executionRoot=join(lease,'worktree')
+      const record={isolationId,ticketId:'ticket',assignmentId:'assignment',projectRoot,sessionId,executionRoot,worktreePath:executionRoot,dataRoot:join(lease,'test-data'),reportRoot:join(lease,'reports'),status:'released',mode:'worktree',stop:{state:'stop-confirmed'}} as IsolationRecord
+      const deletion=vi.fn(async()=>true), foreign={id:'foreign',path:executionRoot,sessionIds:[sessionId,'user-session'],attachSession:async()=>undefined}
+      const runtime=new Runtime({} as Context,{workspaceRegistry:{create:async()=>foreign,list:()=>[foreign],delete:deletion} as unknown as WorkspaceRegistryPort})
+      expect(await runtime.releaseExecutionWorkspace(record)).toMatchObject({state:'pending'})
+      expect(deletion).not.toHaveBeenCalled()
+      const oldRuntime=new Runtime({} as Context,{workspaceRegistry:{create:async()=>foreign}})
+      expect(await oldRuntime.releaseExecutionWorkspace(record)).toMatchObject({state:'unsupported'})
+    } finally { await rm(root,{recursive:true,force:true}) }
   })
 })
 

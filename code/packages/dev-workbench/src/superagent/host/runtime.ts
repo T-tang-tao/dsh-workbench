@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { lstat } from 'node:fs/promises'
+import { relative, resolve } from 'node:path'
+import { releasedExecutionCheckout } from './isolation.ts'
 import type { Context } from '@deepseek-ai/cordis'
-import type { StopObservation, StopObservationState } from './schema.ts'
+import type { IsolationRecord, StopObservation, StopObservationState } from './schema.ts'
 
 export interface SessionControllerPort {
   create(request: Record<string, unknown>): Promise<{ sessionId: string; agentPreset?: string }>
@@ -35,11 +38,16 @@ export interface AgentsPort {
 export interface WorkspaceHandle {
   /** DSH `Workspace.id`; the registry does not expose a `workspaceId` field. */
   id: string
+  path?: string
+  sessionIds?: readonly string[]
   attachSession(sessionId: string): Promise<void>
 }
 
 export interface WorkspaceRegistryPort {
   create(cwd: string): Promise<WorkspaceHandle>
+  list?(): readonly WorkspaceHandle[]
+  /** Registry membership only. This does not delete Session persistence or project files. */
+  delete?(id: string): Promise<boolean>
 }
 
 export interface PermissionPresetsPort {
@@ -67,6 +75,8 @@ export interface EnsureSessionOptions {
   title: string
   roleText?: string
 }
+
+export interface WorkspaceCleanupResult { state: 'removed' | 'absent' | 'skipped' | 'pending' | 'unsupported'; reason?: string }
 
 export interface RuntimeOptions {
   hostEpoch?: string
@@ -130,6 +140,31 @@ export class Runtime {
     const workspace = await this.services.workspaceRegistry.create(projectRoot)
     this.workspaces.set(projectRoot, workspace)
     return workspace
+  }
+
+  /** Remove only the native registry row of a proven released execution checkout. */
+  async releaseExecutionWorkspace(record: IsolationRecord): Promise<WorkspaceCleanupResult> {
+    let checkout: string | undefined
+    try { checkout = releasedExecutionCheckout(record) } catch (error) { return { state: 'pending', reason: reasonOf(error) } }
+    if (!checkout) return { state: 'skipped' }
+    const registry = this.services.workspaceRegistry
+    if (!registry?.list || !registry.delete) return { state: 'unsupported' }
+    try {
+      try { await lstat(checkout); return { state: 'pending', reason: 'Execution directory still exists' } }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+      const workspaces = registry.list()
+      if (workspaces.some(row => typeof row.path !== 'string')) return { state: 'pending', reason: 'Workspace registry path unavailable' }
+      const matches = workspaces.filter(row => relative(checkout!,resolve(row.path!)) === '')
+      if (!matches.length) return { state: 'absent' }
+      if (matches.length !== 1) return { state: 'pending', reason: 'Ambiguous execution workspace path' }
+      const workspace = matches[0]
+      // A missing-directory candidate still exposes the stored Session membership on supported Hosts.
+      // Never remove foreign or unowned membership, even when its path looks like a lease.
+      if (!workspace.sessionIds || workspace.sessionIds.length !== 1 || workspace.sessionIds[0] !== record.sessionId) return { state: 'pending', reason: 'Workspace membership is not exactly the released Worker' }
+      if (!await registry.delete(workspace.id)) return { state: 'pending', reason: 'Workspace registry deletion not confirmed' }
+      for (const [path, cached] of this.workspaces) if (cached.id === workspace.id) this.workspaces.delete(path)
+      return { state: 'removed' }
+    } catch (error) { return { state: 'pending', reason: reasonOf(error) } }
   }
 
   async workspaceId(projectRoot: string): Promise<string> {

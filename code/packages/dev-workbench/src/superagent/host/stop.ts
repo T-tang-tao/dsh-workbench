@@ -46,6 +46,8 @@ export interface StopCoordinatorDeps {
   pollMs?: number
   /** 每次停止落定后回调；用于停止确认后重新计算槽位并补队列。 */
   onSettled?: (result: StopResult) => void
+  /** Best-effort registry membership cleanup after the filesystem lease is durably released. */
+  onReleasedIsolation?: (record: IsolationRecord) => Promise<void>
 }
 
 function reasonOf(error: unknown): string {
@@ -282,6 +284,11 @@ export class StopCoordinator {
     await this.event(ticketId, 'execution.stop-confirmed',
       `停止已确认 ${input.sessionId}（${observation.source}/${observation.state}）`)
     for (const isolationId of released) {
+      const record = this.store.isolation(isolationId)
+      if(record?.status==='released'&&this.deps.onReleasedIsolation) {
+        try { await this.deps.onReleasedIsolation(record) }
+        catch(error) { await this.event(ticketId,'execution.workspace-cleanup-pending',`Workspace for ${isolationId}: ${reasonOf(error)}`).catch(()=>undefined) }
+      }
       await this.event(ticketId, 'isolation.released', `隔离 ${isolationId} 已释放`)
     }
     return { state: 'confirmed', outcome: { kind: 'confirmed', observation } }
