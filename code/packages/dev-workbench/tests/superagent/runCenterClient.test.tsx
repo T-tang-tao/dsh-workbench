@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { RunCenter } from '../../src/superagent/client/RunCenter.tsx'
 import { SuperagentStore, type SuperagentApi } from '../../src/superagent/client/store.ts'
-import type { EventView } from '../../src/superagent/shared/api.ts'
+import type { EventView, RunCenterRunView } from '../../src/superagent/shared/api.ts'
 
 vi.mock('react', async importOriginal => {
   const actual = await importOriginal<typeof import('react')>()
@@ -13,11 +13,11 @@ vi.mock('react', async importOriginal => {
   }
 })
 
-function renderRunCenter(events: EventView[]) {
+function renderRunCenter(events: EventView[], runs: RunCenterRunView[] = []) {
   const store = new SuperagentStore({} as SuperagentApi)
   const runCenter = {
     project: { id: 'p', name: '项目', projectRoot: '/p' },
-    runs: [],
+    runs,
     events,
     summary: { total: 0, queued: 0, active: 0, attention: 0, terminal: 0, leasedResources: 0 },
     revision: 1,
@@ -52,4 +52,14 @@ describe('standalone Run Center project event history', () => {
     expect(html).toContain('尚无项目事件')
     expect(html).not.toContain('下一页')
   })
+})
+
+
+it('keeps historical assignment controls read-only on the standalone Run Center', () => {
+  const html = renderRunCenter([], [{current: false, runId: 'old', ticketId: 'T-1', projectId: 'p', title: 'Historical run', stage: 'analysis', ticketStatus: 'PAUSED', assignmentId: 'old', assignmentStatus: 'ENDED', assignmentEndReason: 'INTERRUPTED', events: [], diagnostics: [], actions: {canCancel: true, canResume: true, canRetry: true}}])
+  expect(html).toContain('被中断')
+  expect(html).toContain('历史执行')
+  expect(html).not.toContain('已暂停')
+  expect(html).not.toContain('新会话重试')
+  expect(html).not.toContain('>恢复</button>')
 })

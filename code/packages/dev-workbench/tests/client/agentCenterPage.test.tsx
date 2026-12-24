@@ -308,3 +308,15 @@ describe('Agent Center run center', () => {
     expect(html).toContain('隔离租约 1')
   })
 })
+
+
+it('renders a historical run as read-only with its own end reason, never the current Ticket pause', () => {
+  const view: RunCenterView = { project: project(), revision: 1, updatedAt: '2026-12-24T00:00:00Z', events: [], summary: {total: 1, active: 0, attention: 0, terminal: 1, queued: 0, leasedResources: 0}, runs: [{current: false, runId: 'historical', ticketId: 'T-1', projectId: 'p1', title: 'Historical run', stage: 'analysis', ticketStatus: 'PAUSED', assignmentId: 'A-old', assignmentStatus: 'ENDED', assignmentEndReason: 'COMPLETED', events: [], diagnostics: [], actions: {canCancel: true, canResume: true, canRetry: true}}] }
+  const html = renderToStaticMarkup(<AgentCenterRunCenter projects={[project()]} projectId="p1" view={view} loading={false} onSelectProject={vi.fn()} onRefresh={vi.fn()} onAction={vi.fn()} onRetry={vi.fn()} onOpenTicket={vi.fn()} />)
+  expect(html).toContain('正常完成')
+  expect(html).toContain('历史执行')
+  expect(html).not.toContain('已暂停')
+  expect(html).not.toContain('新会话重试')
+  expect(html).not.toContain('>恢复</button>')
+  expect(html).toContain('完整记录')
+})

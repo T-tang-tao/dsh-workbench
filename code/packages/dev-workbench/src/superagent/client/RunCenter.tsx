@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { EventView, RunCenterRunView, RunCenterWorkflowKind, WorkflowDurationSample } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
+import { historicalRunLabel, matchesRunFilter } from '../shared/run-center-filters.ts'
 import { duration, STAGE_LABEL, statusClass, STATUS_LABEL, time } from './labels.ts'
 
 const ROUTE_LABEL: Record<RunCenterWorkflowKind, string> = {
@@ -33,16 +34,12 @@ export function RunCenter({ store, onOpenRecord, onClose }: { store: SuperagentS
   const view = snap.runCenter
   const runs = useMemo(() => {
     if (!view) return []
-    return view.runs.filter(item => {
-      if (filter === 'active') return item.actions.canCancel
-      if (filter === 'attention') return item.actions.canResume || item.diagnostics.some(diagnostic => diagnostic.severity !== 'info')
-      if (filter === 'terminal') return !item.actions.canCancel && !item.actions.canResume
-      return true
-    })
+    return view.runs.filter(item => matchesRunFilter(item, filter))
   }, [filter, view])
 
   const reload = async (): Promise<void> => { await store.loadRunCenter() }
   const action = async (item: RunCenterRunView, kind: 'cancel' | 'resume' | 'retry'): Promise<void> => {
+    if (item.current === false) return
     setBusy(`${item.runId}:${kind}`)
     try {
       const result = kind === 'retry'
@@ -67,7 +64,7 @@ export function RunCenter({ store, onOpenRecord, onClose }: { store: SuperagentS
     const snapshot = {
       schemaVersion: 1, capturedAt: view.updatedAt,
       runs: view.runs.map(run => ({
-        ticketId: run.ticketId, ticketStatus: run.ticketStatus,
+        ticketId: run.ticketId, ticketStatus: run.ticketStatus, ...(run.current === undefined ? {} : { current: run.current }),
         ...(run.assignmentId ? { assignmentId: run.assignmentId, assignmentStatus: run.assignmentStatus } : {}),
         ...(run.assignmentEndReason ? { assignmentEndReason: run.assignmentEndReason } : {}),
         ...(run.sessionId ? { sessionId: run.sessionId } : {}),
@@ -177,18 +174,18 @@ function RunCenterRow({ item, busy, onAction, onOpenRecord }: { item: RunCenterR
     <article className="sa-run-row">
       <header>
         <div><button className="sa-link" onClick={() => onOpenRecord(item.ticketId)}>{item.title}</button><p className="sa-meta"><code>{item.runId}</code> · 任务单 <code>{item.ticketId}</code> · {STAGE_LABEL[item.stage as keyof typeof STAGE_LABEL] ?? item.stage}{item.assignmentId ? ` · 分派 ${item.assignmentId}` : ''}{item.sessionId ? ` · 会话 ${item.sessionId}` : ''}</p></div>
-        <span className={`sa-pill ${statusClass(item.ticketStatus)}`}>{STATUS_LABEL[item.ticketStatus] ?? item.ticketStatus}</span>
+        <span className={`sa-pill ${statusClass(item.current === false ? item.assignmentEndReason ?? item.assignmentStatus ?? '' : item.ticketStatus)}`}>{item.current === false ? `历史执行 · ${historicalRunLabel(item)}` : STATUS_LABEL[item.ticketStatus] ?? item.ticketStatus}</span>
       </header>
       <div className="sa-run-row-grid">
         <div><strong>诊断</strong>{latest ? <p className={`sa-run-diagnostic ${tone(latest.severity)}`}>{latest.code} · {latest.message}</p> : <p className="sa-muted">暂无诊断</p>}<p className="sa-meta">耗时 {item.durationMs === undefined ? '—' : duration(item.durationMs)} · {item.startedAt ? time(item.startedAt) : '未启动'}</p></div>
         <div><strong>资源</strong>{item.resource ? <p className="sa-meta">{item.resource.mode} · {item.resource.status} · <code>{item.resource.executionRoot}</code>{item.resource.port ? ` · 端口 ${item.resource.port}` : ''}</p> : <p className="sa-muted">无隔离资源记录</p>}<p className="sa-meta">data <code>{item.resource?.dataRoot ?? '—'}</code> · report <code>{item.resource?.reportRoot ?? '—'}</code></p>{item.resource?.retainedOutputs && <p className="sa-meta">已保留运行产出：{item.resource.retainedOutputs.roots.map(root => `${root.kind === 'data' ? '数据' : '报告'} ${root.files} 文件`).join(' · ')}；清单 <code>{item.resource.retainedOutputs.manifestSha256}</code></p>}</div>
-        <div><strong>最近事件</strong>{item.events[0] ? <p className="sa-meta"><code>{item.events[0].type}</code> · {item.events[0].message}</p> : <p className="sa-muted">尚无事件</p>}<p className="sa-meta">等待：{item.waitingOn ?? 'none'}</p></div>
+        <div><strong>{item.current === false ? '分派事件' : '最近任务事件'}</strong>{item.events[0] ? <p className="sa-meta"><code>{item.events[0].type}</code> · {item.events[0].message}</p> : <p className="sa-muted">{item.current === false ? '未记录分派级事件' : '尚无事件'}</p>}{item.current !== false && <p className="sa-meta">等待：{item.waitingOn ?? 'none'}</p>}</div>
       </div>
       {item.latestReport && <p className="sa-run-report">汇报：{item.latestReport.state} · {item.latestReport.summary}{item.latestReport.unresolved.length ? ` · 未解决：${item.latestReport.unresolved.join('；')}` : ''}</p>}
       <footer className="sa-run-actions">
-        {item.actions.canCancel && <button className="sa-btn small danger" disabled={busy === `${item.runId}:cancel`} onClick={() => void onAction(item, 'cancel')}>{busy === `${item.runId}:cancel` ? '取消中…' : '取消'}</button>}
-        {item.actions.canResume && <button className="sa-btn small" disabled={busy === `${item.runId}:resume`} onClick={() => void onAction(item, 'resume')}>{busy === `${item.runId}:resume` ? '恢复中…' : '恢复'}</button>}
-        {item.actions.canRetry && <button className="sa-btn small" disabled={busy === `${item.runId}:retry`} onClick={() => void onAction(item, 'retry')}>{busy === `${item.runId}:retry` ? '重试中…' : '新会话重试'}</button>}
+        {item.current !== false && item.actions.canCancel && <button className="sa-btn small danger" disabled={busy === `${item.runId}:cancel`} onClick={() => void onAction(item, 'cancel')}>{busy === `${item.runId}:cancel` ? '取消中…' : '取消'}</button>}
+        {item.current !== false && item.actions.canResume && <button className="sa-btn small" disabled={busy === `${item.runId}:resume`} onClick={() => void onAction(item, 'resume')}>{busy === `${item.runId}:resume` ? '恢复中…' : '恢复'}</button>}
+        {item.current !== false && item.actions.canRetry && <button className="sa-btn small" disabled={busy === `${item.runId}:retry`} onClick={() => void onAction(item, 'retry')}>{busy === `${item.runId}:retry` ? '重试中…' : '新会话重试'}</button>}
         <button className="sa-text-btn" onClick={() => onOpenRecord(item.ticketId)}>完整记录</button>
       </footer>
     </article>

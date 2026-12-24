@@ -61,7 +61,7 @@ describe('P6-004 Run Center projection', () => {
       sessions: [{ ...source().sessions[0], status: 'FAILED', error: 'password=hunter2' }],
       events: [{ eventId: 'E-2', ticketId: 'T-1', at: '2026-11-21T10:01:00.000Z', type: 'failure', message: 'Authorization: Bearer abc123' }],
     })
-    expect(rebuilt.runs[0].actions).toMatchObject({ canCancel: false, canResume: true, canRetry: true })
+    expect(rebuilt.runs[0].actions).toMatchObject({ canCancel: false, canResume: false, canRetry: true })
     expect(rebuilt.runs[0].diagnostics.map(item => item.message).join(' ')).not.toContain('hunter2')
     expect(rebuilt.events[0].message).toContain('[REDACTED]')
     expect(rebuilt.events[0].message).not.toContain('abc123')
@@ -104,7 +104,7 @@ describe('P6-004 Run Center projection', () => {
   })
 
   it('keeps queued and empty projects distinguishable', () => {
-    const queued = buildRunCenter(project, source({ status: 'READY', activeAssignmentId: undefined, activeStepId: undefined, queuedAt: '2026-11-21T10:00:00.000Z' }))
+    const queued = buildRunCenter(project, { ...source({ status: 'READY', activeAssignmentId: undefined, activeStepId: undefined, queuedAt: '2026-11-21T10:00:00.000Z' }), assignments: [], sessions: [], isolations: [] })
     expect(queued.summary).toMatchObject({ total: 1, queued: 1, active: 0 })
     expect(queued.runs[0].actions).toMatchObject({ canCancel: true, canResume: false })
     expect(buildRunCenter(project, { tickets: [], assignments: [], sessions: [], isolations: [], reports: [], events: [], now: '2026-11-21T10:01:00.000Z' })).toMatchObject({ runs: [], summary: { total: 0 } })
@@ -131,4 +131,41 @@ describe('P6-004 Run Center projection', () => {
     expect(codes).toContain('RUNTIME_UNKNOWN')
     expect(view.runs[0].resource?.status).toBe('leased')
   })
+})
+it('separates a paused current Ticket from ended assignments and preserves historical stage and outcomes', async () => {
+  const base = source({ status: 'PAUSED' })
+  const ended = { ...base.assignments[0], status: 'ENDED' as const, endReason: 'INTERRUPTED' as const, endedAt: base.now }
+  const previous = { ...ended, assignmentId: 'old', stage: 'analysis' as const, endReason: 'COMPLETED' as const, sessionIds: ['old-session'], currentSessionId: 'old-session', isolationId: undefined }
+  const view = buildRunCenter(project, { ...base, assignments: [previous, ended], sessions: [{ ...base.sessions[0], status: 'INTERRUPTED', endedAt: base.now }], isolations: [{ ...base.isolations[0], status: 'released' }] })
+  expect(view.summary).toMatchObject({ total: 3, active: 0, attention: 1, terminal: 2, queued: 0, leasedResources: 0 })
+  expect(view.runs[0]).toMatchObject({ runId: 'T-1', current: true, ticketStatus: 'PAUSED', stage: 'development', actions: { canResume: true, canRetry: false, canCancel: false } })
+  expect(view.runs[0].assignmentId).toBeUndefined()
+  const history = view.runs.filter(item => item.current === false)
+  expect(history).toHaveLength(2)
+  expect(history.find(item => item.runId === 'old')).toMatchObject({ stage: 'analysis', assignmentEndReason: 'COMPLETED', actions: { canResume: false, canRetry: false, canCancel: false } })
+  expect(history.every(item => item.events.length === 0 && item.diagnostics.every(d => d.code !== 'PAUSED'))).toBe(true)
+  const { matchesRunFilter } = await import('../../src/superagent/shared/run-center-filters.ts')
+  expect(view.runs.filter(item => matchesRunFilter(item, 'terminal')).map(item=>item.runId).sort()).toEqual(['A-1', 'old'])
+  expect(view.runs.filter(item => matchesRunFilter(item, 'attention')).map(item=>item.runId)).toEqual(['T-1'])
+})
+
+it('does not advertise a new-session retry after the current step reaches its attempt cap', () => {
+  const base = source({ status: 'BLOCKED', maxAttempts: 3 })
+  const view = buildRunCenter(project, { ...base, assignments: [{ ...base.assignments[0], status: 'ENDED', endReason: 'FAILED', sessionIds: ['S-1','S-2','S-3'], currentSessionId: 'S-3', endedAt: base.now }], sessions: [], isolations: [] })
+  const current = view.runs.find(item=>item.current === true)
+  expect(current?.actions).toEqual({ canCancel: false, canResume: false, canRetry: false })
+  expect(current?.diagnostics.some(item=>item.code === 'ATTEMPT_LIMIT')).toBe(true)
+})
+
+
+it('retains attention for a logically ended historical Assignment with an active session or unreleased lease', async () => {
+  const base = source({ status: 'PAUSED' })
+  const view = buildRunCenter(project, { ...base, assignments: [{ ...base.assignments[0], status: 'ENDED', endReason: 'INTERRUPTED', endedAt: base.now }] })
+  const historical = view.runs.find(item => item.current === false)!
+  expect(historical.diagnostics.some(item=>item.code==='UNCORRELATED_ASSIGNMENT')).toBe(true)
+  expect(historical.actions).toEqual({canCancel:false,canResume:false,canRetry:false})
+  const { matchesRunFilter, historicalRunLabel } = await import('../../src/superagent/shared/run-center-filters.ts')
+  expect(matchesRunFilter(historical, 'attention')).toBe(true)
+  expect(matchesRunFilter(historical, 'terminal')).toBe(false)
+  expect(historicalRunLabel(historical)).toBe('结束待确认')
 })

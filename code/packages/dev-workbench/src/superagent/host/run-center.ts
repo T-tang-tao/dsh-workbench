@@ -9,6 +9,8 @@ import type {
 import { resolveWorkflowRoute } from './workflow-route.ts'
 import { assessWorkflow } from './workflow-metrics.ts'
 import { redactEvidenceText } from '../../shared/evidence-redaction.ts'
+import { stepAttemptCount } from './plan.ts'
+import { matchesRunFilter } from '../shared/run-center-filters.ts'
 
 const TERMINAL_TICKET_STATUSES = new Set<TicketStatus>(['COMPLETED', 'FAILED', 'CANCELLED'])
 const ACTIVE_ASSIGNMENT_STATUSES = new Set<AssignmentStatus>(['DISPATCHING', 'RUNNING'])
@@ -76,14 +78,14 @@ function waitingOn(ticket: TicketRecord, assignment: AssignmentRecord | undefine
   return 'none'
 }
 
-function actions(ticket: TicketRecord, assignment: AssignmentRecord | undefined, session: SessionRecord | undefined): RunCenterActions {
+function actions(ticket: TicketRecord, assignment: AssignmentRecord | undefined, session: SessionRecord | undefined, attempts: number): RunCenterActions {
   if (ticket.queuedRetry && ticket.queuedAt) return { canCancel: true, canResume: false, canRetry: false }
   const activeTicket = ticket.status === 'READY' || ticket.status === 'ASSIGNED' || ticket.status === 'IN_PROGRESS'
   const active = activeTicket
     && (Boolean(ticket.queuedAt) || Boolean(assignment && (ACTIVE_ASSIGNMENT_STATUSES.has(assignment.status) || assignment.status === 'PENDING')) || Boolean(session && ACTIVE_SESSION_STATUSES.has(session.status)))
-  const canResume = ticket.status === 'BLOCKED' || ticket.status === 'PAUSED'
-  const canRetry = ticket.status === 'FAILED' || ticket.status === 'CANCELLED' || ticket.status === 'BLOCKED'
-    || Boolean(assignment?.endReason && ['FAILED', 'INTERRUPTED', 'TIMEOUT'].includes(assignment.endReason))
+  const handoffPending = ticket.versionHandoff?.state === 'pending'
+  const canResume = !handoffPending && !ticket.quarantine && ticket.status === 'PAUSED'
+  const canRetry = !handoffPending && !ticket.quarantine && ['BLOCKED', 'REVIEW'].includes(ticket.status) && attempts < ticket.maxAttempts
   return { canCancel: active, canResume, canRetry }
 }
 
@@ -91,9 +93,13 @@ function diagnostic(code: string, severity: RunDiagnosticSeverity, message: stri
   return { code, severity, message: redactRunCenterText(message) }
 }
 
-function diagnostics(ticket: TicketRecord, assignment: AssignmentRecord | undefined, session: SessionRecord | undefined, report: ReportRecord | undefined, resource: IsolationRecord | undefined) {
+function diagnostics(ticket: TicketRecord, assignment: AssignmentRecord | undefined, session: SessionRecord | undefined, report: ReportRecord | undefined, resource: IsolationRecord | undefined, current: boolean, attempts: number) {
   const result: RunCenterRunView['diagnostics'] = []
-  if (ticket.queuedAt && (ticket.status === 'READY' || ticket.queuedRetry)) result.push(diagnostic('QUEUED', 'info', ticket.queuedRetry ? '原 Assignment 重试正在排队' : '任务正在等待 Worker 槽位或项目写入租约释放'))
+  if (!current) {
+    if (assignment?.status !== 'ENDED' || (session && ACTIVE_SESSION_STATUSES.has(session.status))) result.push(diagnostic('UNCORRELATED_ASSIGNMENT', 'warning', '非当前分派的结束状态待确认'))
+    else if (assignment.endReason === 'FAILED' || assignment.endReason === 'TIMEOUT') result.push(diagnostic('FAILED', 'error', '历史分派失败结束'))
+    else result.push(diagnostic('TERMINAL', 'info', '历史分派已结束'))
+  } else if (ticket.queuedAt && (ticket.status === 'READY' || ticket.queuedRetry)) result.push(diagnostic('QUEUED', 'info', ticket.queuedRetry ? '原 Assignment 重试正在排队' : '任务正在等待 Worker 槽位或项目写入租约释放'))
   else if (session && ACTIVE_SESSION_STATUSES.has(session.status)) result.push(diagnostic('RUNNING', 'info', '执行会话正在运行'))
   else if (assignment && assignment.status === 'DISPATCHING') result.push(diagnostic('DISPATCHING', 'info', 'Assignment 正在启动'))
   else if (ticket.status === 'PAUSED') result.push(diagnostic('PAUSED', 'warning', '任务已暂停，等待人工恢复'))
@@ -101,13 +107,14 @@ function diagnostics(ticket: TicketRecord, assignment: AssignmentRecord | undefi
   else if (ticket.status === 'FAILED' || assignment?.endReason === 'FAILED' || session?.status === 'FAILED') result.push(diagnostic('FAILED', 'error', '执行失败，需要检查错误并决定是否重试'))
   else if (TERMINAL_TICKET_STATUSES.has(ticket.status) || (assignment?.endReason && TERMINAL_ASSIGNMENT_ENDS.has(assignment.endReason))) result.push(diagnostic('TERMINAL', 'info', `执行已结束：${ticket.status}`))
 
-  if (ticket.blockedReason && ticket.status !== 'BLOCKED') result.push(diagnostic('BLOCKED_REASON', 'warning', ticket.blockedReason))
+  if (current && ['BLOCKED', 'REVIEW'].includes(ticket.status) && attempts >= ticket.maxAttempts) result.push(diagnostic('ATTEMPT_LIMIT', 'warning', `当前步骤已达最大执行次数 ${ticket.maxAttempts}`))
+  if (current && ticket.blockedReason && ticket.status !== 'BLOCKED') result.push(diagnostic('BLOCKED_REASON', 'warning', ticket.blockedReason))
   if (session?.error) result.push(diagnostic('SESSION_ERROR', 'error', session.error))
   if (report?.unresolved.length) result.push(diagnostic('UNRESOLVED', 'warning', `未解决：${report.unresolved.join('；')}`))
   if (resource?.status === 'failed') result.push(diagnostic('RESOURCE_CLEANUP_FAILED', 'error', resource.releaseReason ?? '执行隔离资源清理失败'))
   if (resource?.status === 'leased' && resource.stop?.state === 'stop-confirmed' && resource.releaseReason) result.push(diagnostic('RESOURCE_CLEANUP_PENDING', 'warning', resource.releaseReason))
   if (resource?.stop?.state === 'stop-pending') result.push(diagnostic('STOP_PENDING', 'warning', '执行正在停止，隔离与槽位在确认前保持保留'))
-  if (ticket.quarantine) {
+  if (current && ticket.quarantine) {
     result.push(diagnostic('QUARANTINED', 'error', `停止未确认：${ticket.quarantine.reason}；隔离保留，需人工确认停止后重试停止或强制释放`))
     const observed = ticket.quarantine.lastObservation?.state
     if (!observed || observed === 'unknown') {
@@ -171,32 +178,40 @@ export function buildRunCenter(project: ProjectOption, source: RunCenterSource):
   for (const ticket of projectTickets) {
     const assignments = source.assignments.filter(item => item.ticketId === ticket.ticketId)
     const ticketSessions = source.sessions.filter(item => item.ticketId === ticket.ticketId)
-    const ticketRuns = assignments.length ? assignments : [undefined]
+    const liveAssignment = !TERMINAL_TICKET_STATUSES.has(ticket.status)
+      ? assignments.find(item => item.assignmentId === ticket.activeAssignmentId && item.status !== 'ENDED') : undefined
+    // An ended Assignment is immutable history, even when the Ticket still references it.
+    // A nonterminal Ticket without a live Assignment needs its own current status/action row.
+    const ticketRuns: (AssignmentRecord | undefined)[] = [...assignments]
+    if (!assignments.length || (!liveAssignment && !TERMINAL_TICKET_STATUSES.has(ticket.status))) ticketRuns.push(undefined)
+    const attempts = stepAttemptCount(ticket, assignments)
     for (const assignment of ticketRuns) {
-      const assignmentSessions = assignment ? ticketSessions.filter(item => item.assignmentId === assignment.assignmentId) : ticketSessions
+      const current = !assignment || assignment === liveAssignment
+      const assignmentSessions = assignment ? ticketSessions.filter(item => item.assignmentId === assignment.assignmentId) : assignments.length ? [] : ticketSessions
       const currentSession = assignment?.currentSessionId
         ? assignmentSessions.find(item => item.sessionId === assignment.currentSessionId)
         : undefined
       const session = currentSession ?? latestFor(assignmentSessions, item => item.startedAt)
       const isolation = (session?.isolationId ? source.isolations.find(item => item.isolationId === session.isolationId) : undefined)
         ?? (assignment?.isolationId ? source.isolations.find(item => item.isolationId === assignment.isolationId) : undefined)
-      const reports = source.reports.filter(item => item.ticketId === ticket.ticketId && (!assignment || item.assignmentId === assignment.assignmentId))
+      const reports = source.reports.filter(item => item.ticketId === ticket.ticketId && (assignment ? item.assignmentId === assignment.assignmentId : assignments.length === 0))
       const report = latestFor(reports, item => item.createdAt)
-      const events = allEvents.filter(item => item.ticketId === ticket.ticketId).slice(0, 20)
+      const events = current ? allEvents.filter(item => item.ticketId === ticket.ticketId).slice(0, 20) : [] // Ticket events have no Assignment identifier
       const startedAt = session?.startedAt ?? assignment?.startedAt
       const endedAt = session?.endedAt ?? assignment?.endedAt
       // 只有活动执行可用当前时间估算；历史缺结束记录不当作仍在执行。
-      const executing = !TERMINAL_TICKET_STATUSES.has(ticket.status)
+      const executing = current && !TERMINAL_TICKET_STATUSES.has(ticket.status)
         && (session ? ACTIVE_SESSION_STATUSES.has(session.status) : !!assignment && ACTIVE_ASSIGNMENT_STATUSES.has(assignment.status))
       const durationMs = duration(startedAt, endedAt, executing ? now : undefined)
       const item: RunCenterRunView = {
+        current,
         runId: assignment?.assignmentId ?? ticket.ticketId,
         ticketId: ticket.ticketId,
         projectId: ticket.projectId,
         title: ticket.title,
-        stage: ticket.stage,
+        stage: assignment?.stage ?? ticket.stage,
         ticketStatus: ticket.status,
-        waitingOn: waitingOn(ticket, assignment),
+        waitingOn: current ? waitingOn(ticket, assignment) : 'none',
         ...(assignment ? {
           assignmentId: assignment.assignmentId,
           assignmentStatus: assignment.status,
@@ -208,10 +223,10 @@ export function buildRunCenter(project: ProjectOption, source: RunCenterSource):
         ...(endedAt ? { endedAt } : {}),
         ...(durationMs === undefined ? {} : { durationMs }),
         ...(report ? { latestReport: { state: report.state as ReportState, summary: redactRunCenterText(report.summary), unresolved: report.unresolved.map(redactRunCenterText), createdAt: report.createdAt } } : {}),
-        diagnostics: diagnostics(ticket, assignment, session, report, isolation),
+        diagnostics: diagnostics(ticket, assignment, session, report, isolation, current, attempts),
         events,
         ...(isolation ? { resource: resourceView(isolation) } : {}),
-        actions: actions(ticket, assignment, session),
+        actions: current ? actions(ticket, assignment, session, attempts) : { canCancel: false, canResume: false, canRetry: false },
       }
       runs.push(item)
     }
@@ -220,15 +235,15 @@ export function buildRunCenter(project: ProjectOption, source: RunCenterSource):
   runs.sort((left, right) => {
     const leftActive = left.actions.canCancel ? 1 : 0
     const rightActive = right.actions.canCancel ? 1 : 0
-    return rightActive - leftActive || (right.startedAt ?? '').localeCompare(left.startedAt ?? '') || left.runId.localeCompare(right.runId)
+    return rightActive - leftActive || Number(right.current) - Number(left.current) || (right.startedAt ?? '').localeCompare(left.startedAt ?? '') || left.runId.localeCompare(right.runId)
   })
 
   const summary: RunCenterSummary = {
     total: runs.length,
     queued: runs.filter(item => item.waitingOn === 'queue').length,
-    active: runs.filter(item => item.actions.canCancel && item.waitingOn !== 'queue' && item.ticketStatus !== 'READY').length,
-    attention: runs.filter(item => item.diagnostics.some(diagnosticItem => diagnosticItem.severity !== 'info') || item.actions.canResume).length,
-    terminal: runs.filter(item => item.endedAt !== undefined || TERMINAL_TICKET_STATUSES.has(item.ticketStatus)).length,
+    active: runs.filter(item => matchesRunFilter(item, 'active')).length,
+    attention: runs.filter(item => matchesRunFilter(item, 'attention')).length,
+    terminal: runs.filter(item => matchesRunFilter(item, 'terminal')).length,
     leasedResources: runs.filter(item => item.resource?.status === 'leased').length,
   }
   const revision = projectTickets.reduce((max, ticket) => Math.max(max, ticket.revision), 0)

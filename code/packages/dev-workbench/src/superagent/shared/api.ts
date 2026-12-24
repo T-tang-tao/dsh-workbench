@@ -751,6 +751,8 @@ export interface RunCenterActions {
   canRetry: boolean
 }
 export interface RunCenterRunView {
+  /** False identifies a read-only historical Assignment; omitted by older Hosts. */
+  current?: boolean
   runId: string
   ticketId: string
   projectId: string

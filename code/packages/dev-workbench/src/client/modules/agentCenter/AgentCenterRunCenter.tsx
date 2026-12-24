@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { RefreshCw, RotateCcw, Square } from 'lucide-react'
 import type { ProjectOption, RunCenterRunView, RunCenterView } from '../../../superagent/shared/api.js'
+import { historicalRunLabel, matchesRunFilter } from '../../../superagent/shared/run-center-filters.js'
 import { STAGE_LABEL, STATUS_LABEL, WAITING_ON_LABEL, time } from '../../../superagent/client/labels.js'
 import {
   ASSIGNMENT_STATUS_LABEL, DIAGNOSTIC_LABEL, REPORT_STATE_LABEL, RESOURCE_MODE_LABEL, RESOURCE_STATUS_LABEL,
@@ -12,17 +13,10 @@ export type RunFilter = 'all' | 'active' | 'attention' | 'terminal'
 const FILTER_LABEL: Record<RunFilter, string> = { all: '全部', active: '执行中', attention: '需处理', terminal: '已结束' }
 const SEVERITY_TONE: Record<string, string> = { error: 'is-error', warning: 'is-warning', info: 'is-info' }
 
-function matchesFilter(run: RunCenterRunView, filter: RunFilter): boolean {
-  if (filter === 'active') return run.actions.canCancel
-  if (filter === 'attention') return run.actions.canResume || run.diagnostics.some(item => item.severity !== 'info')
-  if (filter === 'terminal') return !run.actions.canCancel && !run.actions.canResume
-  return true
-}
-
 /**
  * 运行中心：项目级诊断视图。
  *
- * summary 四态筛选完全在客户端按 RunCenterRunView.actions / diagnostics 计算，不改后端口径；
+ * 统计与筛选共用 Host 口径，历史分派只读；
  * 动作取消/恢复复用 Ticket 动作，新会话重试走 retry(new-session)；诊断只在这里展示，不塞回 Pod。
  */
 export function AgentCenterRunCenter({ projects, projectId, projectName, hideProjectPicker, view, loading, error, actionError, busy, onSelectProject, onRefresh, onAction, onRetry, onOpenTicket, onDismissActionError }: {
@@ -45,7 +39,7 @@ export function AgentCenterRunCenter({ projects, projectId, projectName, hidePro
   const [filter, setFilter] = useState<RunFilter>('all')
   useEffect(() => { setFilter('all') }, [projectId])
 
-  const runs = useMemo(() => view ? view.runs.filter(run => matchesFilter(run, filter)) : [], [view, filter])
+  const runs = useMemo(() => view ? view.runs.filter(run => matchesRunFilter(run, filter)) : [], [view, filter])
   const diagnostics = useMemo(() => {
     const counts = { error: 0, warning: 0, info: 0 }
     for (const run of view?.runs ?? []) for (const item of run.diagnostics) counts[item.severity] += 1
@@ -145,11 +139,11 @@ function RunRow({ run, busy, onAction, onRetry, onOpenTicket }: {
           {run.sessionId ? ` · 会话 ${run.sessionId}` : ' · 无会话'}
         </p>
       </div>
-      <StatusTag status={run.ticketStatus} text={STATUS_LABEL[run.ticketStatus] ?? run.ticketStatus} />
+      <StatusTag status={run.current === false ? run.assignmentEndReason ?? run.assignmentStatus : run.ticketStatus} text={run.current === false ? `历史执行 · ${historicalRunLabel(run)}` : STATUS_LABEL[run.ticketStatus] ?? run.ticketStatus} />
     </header>
     <p className="twb-ac-run-meta">
       阶段 {STAGE_LABEL[run.stage] ?? run.stage}
-      {run.waitingOn ? ` · 等待：${WAITING_ON_LABEL[run.waitingOn] ?? run.waitingOn}` : ''}
+      {run.current !== false && run.waitingOn ? ` · 等待：${WAITING_ON_LABEL[run.waitingOn] ?? run.waitingOn}` : ''}
       {run.assignmentStatus ? ` · 分派状态：${label(ASSIGNMENT_STATUS_LABEL, run.assignmentStatus, run.assignmentStatus)}` : ''}
       {run.sessionStatus ? ` · 会话状态：${label(SESSION_STATUS_LABEL, run.sessionStatus, run.sessionStatus)}` : ''}
       {run.startedAt ? ` · 开始 ${time(run.startedAt)}` : ' · 未记录开始时间'}
@@ -175,10 +169,10 @@ function RunRow({ run, busy, onAction, onRetry, onOpenTicket }: {
           : <p className="twb-ac-muted">无隔离资源记录</p>}
       </div>
       <div>
-        <strong>最近事件</strong>
+        <strong>{run.current === false ? '分派事件' : '最近任务事件'}</strong>
         {latestEvent
           ? <p className="twb-ac-muted"><code>{latestEvent.type}</code> · {latestEvent.message}<br />{time(latestEvent.at)}</p>
-          : <p className="twb-ac-muted">尚无事件</p>}
+          : <p className="twb-ac-muted">{run.current === false ? '未记录分派级事件' : '尚无事件'}</p>}
       </div>
       <div>
         <strong>最近汇报</strong>
@@ -190,9 +184,9 @@ function RunRow({ run, busy, onAction, onRetry, onOpenTicket }: {
       </div>
     </div>
     <footer className="twb-ac-run-actions">
-      {run.actions.canCancel && <button type="button" className="twb-danger" disabled={!!busy} aria-busy={busy === cancelKey || undefined} onClick={() => onAction(run, 'cancel')}><Square size={13} />{busy === cancelKey ? '取消中…' : '取消'}</button>}
-      {run.actions.canResume && <button type="button" disabled={!!busy} aria-busy={busy === resumeKey || undefined} onClick={() => onAction(run, 'resume')}>{busy === resumeKey ? '恢复中…' : '恢复'}</button>}
-      {run.actions.canRetry && <button type="button" disabled={!!busy} aria-busy={busy === retryKey || undefined} onClick={() => onRetry(run)}><RotateCcw size={13} />{busy === retryKey ? '重试中…' : '新会话重试'}</button>}
+      {run.current !== false && run.actions.canCancel && <button type="button" className="twb-danger" disabled={!!busy} aria-busy={busy === cancelKey || undefined} onClick={() => onAction(run, 'cancel')}><Square size={13} />{busy === cancelKey ? '取消中…' : '取消'}</button>}
+      {run.current !== false && run.actions.canResume && <button type="button" disabled={!!busy} aria-busy={busy === resumeKey || undefined} onClick={() => onAction(run, 'resume')}>{busy === resumeKey ? '恢复中…' : '恢复'}</button>}
+      {run.current !== false && run.actions.canRetry && <button type="button" disabled={!!busy} aria-busy={busy === retryKey || undefined} onClick={() => onRetry(run)}><RotateCcw size={13} />{busy === retryKey ? '重试中…' : '新会话重试'}</button>}
       <button type="button" className="twb-ac-link" onClick={() => onOpenTicket(run.ticketId)}>完整记录</button>
     </footer>
   </article>
