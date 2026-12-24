@@ -16,6 +16,7 @@ export function matchesRunFilter(run: RunCenterRunView, filter: RunCenterFilter)
 }
 
 const END_LABEL: Record<string, string> = { COMPLETED: '正常完成', FAILED: '失败结束', INTERRUPTED: '被中断', CANCELLED: '已取消', TIMEOUT: '超时' }
+export function assignmentEndLabel(reason?: string): string { return END_LABEL[reason ?? ''] ?? '已结束（原因未记录）' }
 export function historicalRunLabel(run: RunCenterRunView): string {
-  return run.assignmentStatus === 'ENDED' && !sessionActive(run) ? (END_LABEL[run.assignmentEndReason ?? ''] ?? '已结束（原因未记录）') : '结束待确认'
+  return run.assignmentStatus === 'ENDED' && !sessionActive(run) ? assignmentEndLabel(run.assignmentEndReason) : '结束待确认'
 }

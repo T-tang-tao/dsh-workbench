@@ -1,12 +1,13 @@
 import { scenarioRegistry } from '../../../../scenarios/builtins.js'
 import React, { useEffect, useRef, useState } from 'react'
 import { MessageSquare } from 'lucide-react'
-import type { TaskWorkflow, TicketDetailView } from '../../../../superagent/shared/api.js'
-import { PLAN_ROLE_LABEL, STAGE_LABEL, time } from '../../../../superagent/client/labels.js'
+import type { AssignmentView, TaskWorkflow, TicketDetailView } from '../../../../superagent/shared/api.js'
+import { PLAN_ROLE_LABEL, PLAN_STATUS_LABEL, STAGE_LABEL, time } from '../../../../superagent/client/labels.js'
 import { stageAttempts, type TicketPodView } from '../agentCenterView.js'
 import { TicketPodGraph } from '../TicketPodGraph.js'
 import { Badge } from '../../../ui.js'
-import { ASSIGNMENT_STATUS_LABEL, Block, label, StatusTag } from '../AgentCenterCommon.js'
+import { assignmentEndLabel } from '../../../../superagent/shared/run-center-filters.js'
+import { ASSIGNMENT_STATUS_LABEL, SESSION_STATUS_LABEL, Block, label, StatusTag } from '../AgentCenterCommon.js'
 
 /**
  * 详情 Drawer · 执行流程：阶段轨道 + 完整需求节点图 + 逐阶段 Assignment/Session 记录。
@@ -22,8 +23,16 @@ export function TicketWorkflowTab({ detail, task, pod, nodeFocusId, onOpenSessio
   const [focus, setFocus] = useState<string | undefined>(nodeFocusId)
   const rows = useRef(new Map<string, HTMLElement>())
   const attempts = stageAttempts(task)
-  const assignments = new Map(detail.assignments.map(item => [item.assignmentId, item]))
-  const sessions = new Map(detail.sessions.map(item => [item.sessionId, item]))
+  const assignments = new Map(detail.assignments.filter(item => item.ticketId === detail.ticket.ticketId).map(item => [item.assignmentId, item]))
+  const sessions = new Map(detail.sessions.filter(item => item.ticketId === detail.ticket.ticketId).map(item => [item.sessionId, item]))
+  const boundSessions = (assignment: AssignmentView) => [...new Set(assignment.sessionIds ?? [])].flatMap(id => {
+    const session = sessions.get(id)
+    return session && session.assignmentId === assignment.assignmentId && session.agentId === assignment.agentId ? [session] : []
+  })
+  const activeAssignment = detail.ticket.activeAssignmentId ? assignments.get(detail.ticket.activeAssignmentId) : undefined
+  const activeSession = activeAssignment && boundSessions(activeAssignment).find(session => session.sessionId === activeAssignment.currentSessionId)
+  const actualActive = detail.ticket.status === 'IN_PROGRESS' && activeAssignment?.status === 'RUNNING' && activeSession?.status === 'RUNNING'
+  const sessionCount = [...assignments.values()].reduce((count, assignment) => count + boundSessions(assignment).length, 0)
 
   useEffect(() => {
     setFocus(nodeFocusId)
@@ -46,6 +55,16 @@ export function TicketWorkflowTab({ detail, task, pod, nodeFocusId, onOpenSessio
       </div>
       {!pod.stages.length && <p className="twb-ac-muted">任务未记录阶段。</p>}
       <p className="twb-ac-muted">轨道只回答「走到哪、卡在哪」；谁在做由下方节点图与 Assignment 记录回答。</p>
+    </Block>
+
+    <Block title={`计划步骤（${detail.ticket.plan.length}）`}>
+      {!detail.ticket.plan.length ? <p className="twb-ac-muted">未记录计划步骤。</p> : <ul className="twb-ac-attempt-list" aria-label="计划步骤记录">
+        {detail.ticket.plan.map(step => <li key={step.id}>
+          <code>{step.id}</code><strong>{step.title}</strong><span>{STAGE_LABEL[step.stage]} · {PLAN_ROLE_LABEL[step.role ?? ''] ?? '角色未上报'}</span>
+          <span className="twb-ac-muted">计划记录：{PLAN_STATUS_LABEL[step.status ?? ''] ?? '未上报'}</span>
+          {step.status === 'RUNNING' && (!actualActive || activeAssignment?.stepId !== step.id) && <span className="twb-ac-muted">当前无活动执行</span>}
+        </li>)}
+      </ul>}
     </Block>
 
     <Block title="需求节点图">
@@ -82,7 +101,9 @@ export function TicketWorkflowTab({ detail, task, pod, nodeFocusId, onOpenSessio
               ? <p className="twb-ac-muted">该阶段还没有执行记录（没有 Assignment / Session）。</p>
               : <ul className="twb-ac-attempt-list">{row.attempts.map(attempt => {
                 const assignment = assignments.get(attempt.assignmentId)
-                const session = attempt.sessionId ? sessions.get(attempt.sessionId) : undefined
+                const linkedSessions = assignment ? boundSessions(assignment) : []
+                const missingSessions = assignment ? new Set(assignment.sessionIds ?? []).size - linkedSessions.length : 0
+                const session = linkedSessions.find(item => item.sessionId === attempt.sessionId)
                 const provenance = assignment?.scenarioExecution
                 const confirmed = provenance && assignment && session && session.assignmentId === assignment.assignmentId
                   && session.scenarioExecution?.planFingerprint === provenance.planFingerprint
@@ -92,7 +113,8 @@ export function TicketWorkflowTab({ detail, task, pod, nodeFocusId, onOpenSessio
                   && session.scenarioExecution.scenarioIds.join() === provenance.scenarioIds.join()
                 return <li key={`${attempt.assignmentId}:${attempt.attempt}`}>
                 <span className="twb-ac-attempt-no">第 {attempt.attempt} 次</span>
-                <StatusTag status={attempt.status} text={label(ASSIGNMENT_STATUS_LABEL, attempt.status, attempt.status)} />
+                <StatusTag status={assignment?.status} text={assignment ? label(ASSIGNMENT_STATUS_LABEL, assignment.status, assignment.status) : '分派记录未核对'} />
+                {assignment?.status === 'ENDED' && <span>分派结束原因：{assignmentEndLabel(assignment.endReason)}</span>}
                 <span>{PLAN_ROLE_LABEL[attempt.role ?? ''] ?? attempt.roleLabel}</span>
                 <span>{attempt.agentName || attempt.agentId}</span>
                 {provenance && <span className="twb-ac-muted">
@@ -102,12 +124,17 @@ export function TicketWorkflowTab({ detail, task, pod, nodeFocusId, onOpenSessio
                   {attempt.startedAt ? `开始 ${time(attempt.startedAt)}` : '未记录开始'}{attempt.endedAt ? ` · 结束 ${time(attempt.endedAt)}` : ''}
                 </span>
                 <code title={attempt.assignmentId}>{attempt.assignmentId}</code>
-                {attempt.sessionId && <button type="button" className="twb-ac-link" onClick={() => onOpenSession(attempt.sessionId as string)}><MessageSquare size={12} />打开会话</button>}
+                {assignment?.stepId && <span className="twb-ac-muted">计划步骤 <code>{assignment.stepId}</code>{detail.ticket.plan.some(step => step.id === assignment.stepId) ? '' : '（计划未核对）'}</span>}
+                {linkedSessions.length > 0 && <div style={{ flexBasis: '100%', minWidth: 0 }} aria-label="分派会话记录">
+                  {linkedSessions.map(item => <p key={item.sessionId}><code>{item.sessionId}</code> · {label(SESSION_STATUS_LABEL, item.status, item.status)}</p>)}
+                </div>}
+                {missingSessions > 0 && <span className="twb-ac-muted">{missingSessions} 条会话记录未核对</span>}
+                {session && <button type="button" className="twb-ac-link" onClick={() => onOpenSession(session.sessionId)}><MessageSquare size={12} />打开会话</button>}
               </li> })}</ul>}
             <Badge tone="gray">节点状态：{(() => { const node = pod.graph.nodes.find(item => item.nodeId === row.nodeId); if (!node) return '未记录'; return node.conflicts.length > 0 ? '状态待同步' : node.statusLabel })()}</Badge>
           </article>)}
         </div>}
-      <p className="twb-ac-muted">Assignment 状态与结束原因分开记录；取消、中断或超时不等于通过。当前需求详情含 {detail.assignments.length} 条 Assignment、{detail.sessions.length} 个会话。</p>
+      <p className="twb-ac-muted">Assignment 状态与结束原因分开记录；取消、中断或超时不等于通过。当前需求详情含 {assignments.size} 条 Assignment、{sessionCount} 个已核对会话。</p>
     </Block>
 
     <Block title="当前执行者">

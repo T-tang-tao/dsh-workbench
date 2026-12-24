@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { RuntimeOverviewCanvas } from '../../src/client/modules/agentCenter/RuntimeOverviewCanvas.js'
 import { AgentCenterHome } from '../../src/client/modules/agentCenter/AgentCenterHome.js'
 import { ProjectFleetCanvas } from '../../src/client/modules/agentCenter/ProjectFleetCanvas.js'
+import { TicketWorkflowTab } from '../../src/client/modules/agentCenter/drawer/TicketWorkflowTab.js'
 import { TicketDetailDrawer } from '../../src/client/modules/agentCenter/TicketDetailDrawer.js'
 import { TicketHistory } from '../../src/client/modules/agentCenter/TicketHistory.js'
 import { WorkspaceHealthBar } from '../../src/client/modules/agentCenter/WorkspaceHealthBar.js'
@@ -207,6 +208,27 @@ describe('Agent Center detail drawer', () => {
     pendingApprovals: 1,
   })
   const pod = buildPod(review)
+
+  it('shows exact recorded plan, ended assignment cause and every bound historical session without inventing active execution', () => {
+    const t=task({ticket:ticket({ticketId:'t-a',title:'Fixture',status:'PAUSED',activeStepId:'step-a',plan:[{id:'step-a',title:'Build',stage:'development',agentId:'agent-dev',instruction:'',role:'execute',status:'RUNNING'}]}),
+      nodes:[node({nodeId:'stage-development',stage:'development',status:'PAUSED',attempts:[attempt({assignmentId:'asg-a',agentId:'agent-dev',status:'ENDED',sessionId:'session-second'})]})]})
+    const d=detailOf(t,{assignments:[{assignmentId:'asg-a',ticketId:'t-a',agentId:'agent-dev',stage:'development',status:'ENDED',endReason:'INTERRUPTED',stepId:'step-a',sessionIds:['session-first','session-second','foreign-secret'],attempt:1,createdAt:'2026-12-24'} as AssignmentView],
+      sessions:[{sessionId:'session-first',assignmentId:'asg-a',ticketId:'t-a',agentId:'agent-dev',preset:'dev',status:'FAILED',startedAt:'2026-12-24'}, {sessionId:'session-second',assignmentId:'asg-a',ticketId:'t-a',agentId:'agent-dev',preset:'dev',status:'INTERRUPTED',startedAt:'2026-12-24'}, {sessionId:'foreign-secret',assignmentId:'asg-a',ticketId:'t-b',agentId:'agent-dev',preset:'dev',status:'SUCCEEDED',startedAt:'2026-12-24'}]})
+    const html = renderToStaticMarkup(<TicketWorkflowTab detail={d} task={t} pod={buildPod(t)} onOpenSession={vi.fn()}/>)
+    expect(html).toContain('计划步骤（1）')
+    expect(html).toContain('step-a')
+    expect(html).toContain('当前无活动执行')
+    expect(html).toContain('分派结束原因：被中断')
+    expect(html).toContain('session-first')
+    expect(html).toContain('session-second')
+    expect(html).toContain('1 条会话记录未核对')
+    expect(html).not.toContain('foreign-secret')
+    const running = {...d,ticket:{...d.ticket,status:'IN_PROGRESS' as const,activeAssignmentId:'asg-a'},
+      assignments:d.assignments.map(a=>({...a,status:'RUNNING' as const,currentSessionId:'session-second'})),
+      sessions:d.sessions.map(s=>s.sessionId==='session-second'?{...s,status:'RUNNING' as const}:s)}
+    const activeHtml=renderToStaticMarkup(<TicketWorkflowTab detail={running} task={{...t,ticket:running.ticket}} pod={buildPod({...t,ticket:running.ticket})} onOpenSession={vi.fn()}/>)
+    expect(activeHtml).not.toContain('当前无活动执行')
+  })
 
   it('renders five tabs and the real executor/next-step/risk summary', () => {
     const html = renderToStaticMarkup(React.createElement(TicketDetailDrawer, {
