@@ -8,6 +8,8 @@ import { collaborationRepoLabel, ProjectLifecycle } from '../../src/client/modul
 import { ProjectOnboarding, onboardingSteps } from '../../src/client/modules/ProjectOnboarding.js'
 import { Home } from '../../src/client/modules/Home.js'
 import { ProjectWork } from '../../src/client/modules/ProjectWork.js'
+import { WorkEntry } from '../../src/client/modules/WorkEntry.js'
+import { scenarioRegistry } from '../../src/scenarios/builtins.js'
 
 function assets(): AssetView {
   return {
@@ -223,4 +225,19 @@ describe('project work view', () => {
     for (const text of ['修 Bug', '想法调研成需求', '需求到交付', '只分析问题', '测试设计与执行', '代码变更分析']) expect(html).toContain(text)
     expect(html).toContain('交给主控安排')
   })
+})
+
+
+it('shows the actual goal, prerequisite boundary and all expected deliverables on each available home scenario', () => {
+  const entries = scenarioRegistry.list()
+  const composition = { available: true, phase: 'idle', view: { projectId: 'demo', enabled: entries.map(entry => entry.id) } } as unknown as NonNullable<React.ComponentProps<typeof WorkEntry>['composition']>
+  const html = renderToStaticMarkup(React.createElement(WorkEntry, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: {}, composition }))
+  const sceneCards = html.match(/<button[^>]*class="twb-home-intent"[^>]*>[\s\S]*?<\/button>/g) ?? []
+  for (const entry of entries) {
+    const card = sceneCards.find(item => item.includes('<strong>'+entry.label+'</strong>'))
+    expect(card, entry.id).toBeTruthy()
+    expect(card, entry.id).toContain(entry.launch?.title)
+    expect(card, entry.id).toContain(entry.launch?.boundary)
+    for (const deliverable of entry.launch?.expected ?? []) expect(card, entry.id).toContain(deliverable)
+  }
 })

@@ -53,8 +53,12 @@ export function WorkEntry(props: WorkEntryProps) {
         : !entries.length ? <p className="twb-muted">当前没有可显示的场景。<button type="button" onClick={() => props.navigate('config')}>查看配置</button></p>
           : <div className="twb-home-intent-grid">{entries.map(item => <button type="button" key={item.id} className="twb-home-intent"
             disabled={!!opening || composition.phase !== 'idle'} onClick={() => { void open(item.id) }}>
-            <strong>{item.label}</strong><span>{item.description}</span>
-            {item.launch?.expected[0] && <span>预期产物 · {item.launch.expected[0]}</span>}
+            <strong>{item.label}</strong>
+            {item.launch ? <>
+              <span>目标 · {item.launch.title}</span>
+              <span>前置与边界 · {item.launch.boundary}</span>
+              <span>预期产物 · {item.launch.expected.join('；')}</span>
+            </> : <span>{item.description}</span>}
           </button>)}</div>}
     <ScenarioVisibilityPreferences {...personal} />
     {failed === projectId && <p role="alert">未能切换到该项目，请重试。</p>}
