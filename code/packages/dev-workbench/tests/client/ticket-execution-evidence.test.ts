@@ -5,6 +5,20 @@ import type { TicketDetailView } from '../../src/superagent/shared/api.js'
 import { TicketExecutionEvidence } from '../../src/client/modules/agentCenter/drawer/TicketExecutionEvidence.js'
 
 describe('Ticket execution evidence', () => {
+  it('shows immutable prompt provenance without conflating it with Skill loading', () => {
+    const trace = { pack: 'worker', packVersion: 5, pluginVersion: '0.1.7-rc.3', composedHash: 'a'.repeat(64), teamRules: { revision: 7, hash: 'b'.repeat(64) }, fragments: [{ id: 'worker-policy', version: 2, hash: 'c'.repeat(64) }] }
+    const detail = {ticket: {ticketId:'t',projectId:'p'},sessions:[{ticketId:'t',assignmentId:'a',sessionId:'s',agentId:'agent',preset:'preset',startedAt:'2026-12-24',promptTrace:trace},{ticketId:'t',assignmentId:'a',sessionId:'old',agentId:'agent',preset:'preset',startedAt:'2026-12-23',promptTrace:{...trace,teamRules:undefined}},{ticketId:'t',assignmentId:'a',sessionId:'pre-model',agentId:'agent',preset:'preset',startedAt:'2026-12-22'}],assignments:[],reports:[],reviews:[],deliverables:[]} as unknown as TicketDetailView
+    const html = renderToStaticMarkup(React.createElement(TicketExecutionEvidence,{detail}))
+    expect(html).toContain('0.1.7-rc.3')
+    expect(html).toContain('团队规则')
+    expect(html).toContain('v7')
+    expect(html).toContain('b'.repeat(64))
+    expect(html).toContain('c'.repeat(64))
+    expect(html).toContain('团队规则版本未上报')
+    expect(html).toContain('Prompt 派发版本未上报')
+    expect(html).toContain('Skill 实际加载未上报')
+  })
+
   it('joins by ticket, assignment and session without importing evidence from other tickets', () => {
     const detail = {
       ticket: { ticketId: 'ticket-a', projectId: 'project-a' },

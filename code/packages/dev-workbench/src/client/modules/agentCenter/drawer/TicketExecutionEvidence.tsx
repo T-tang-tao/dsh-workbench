@@ -40,8 +40,12 @@ export function TicketExecutionEvidence({ detail, onOpenWork }: { detail: Ticket
         <div className="twb-ac-muted">
           {session.promptTrace ? <details>
             <summary>派发 Prompt · {session.promptTrace.pack} v{session.promptTrace.packVersion}</summary>
+            <p>插件版本 <code>{session.promptTrace.pluginVersion}</code></p>
             <p>组合摘要 <code>{session.promptTrace.composedHash}</code></p>
-            <ul className="twb-plain-list">{session.promptTrace.fragments.map(item => <li key={item.id}>{item.id} · v{item.version}</li>)}</ul>
+            {session.promptTrace.teamRules
+              ? <p>团队规则 · v{session.promptTrace.teamRules.revision} <code>{session.promptTrace.teamRules.hash}</code></p>
+              : <p>团队规则版本未上报。</p>}
+            <ul className="twb-plain-list">{session.promptTrace.fragments.map(item => <li key={item.id}><span>{item.id} · v{item.version}</span><code>{item.hash}</code></li>)}</ul>
           </details> : <p>Prompt 派发版本未上报。</p>}
           <p>Skill 实际加载未上报。</p>
         </div>
