@@ -1,4 +1,5 @@
 import type { BoardTicketView, TaskWorkflow, TicketView } from '../../../superagent/shared/api.js'
+import { isPendingTicket } from '../../../superagent/client/collab.js'
 
 export type FlowTone = 'reference' | 'pending' | 'running' | 'done' | 'attention' | 'unknown'
 export type RuntimeBucket = 'running' | 'attention' | 'queued' | 'ready' | 'ended' | 'unknown'
@@ -53,4 +54,22 @@ export function runtimeOverviewCounts(rows: readonly CountRow[], projectIds: rea
     }
   }
   return counts
+}
+
+/** Match the decision cockpit's human-wait predicate while retaining the asset item count. */
+export function projectPendingCounts(rows: readonly CountRow[], assets: readonly { id: string; pending: number | null }[], fresh: boolean) {
+  const byProject = new Map<string, number | null>()
+  const byId = new Map(rows.map(row => [row.project.id, row]))
+  for (const asset of assets) {
+    const row = byId.get(asset.id)
+    if (asset.pending === null || !fresh || !row?.board || row.stale || row.error) {
+      byProject.set(asset.id, null)
+      continue
+    }
+    const pending = new Set(row.board.tickets.filter(item => item.ticket.projectId === asset.id && isPendingTicket(item.ticket, item.pendingApprovals)).map(item => item.ticket.ticketId))
+    byProject.set(asset.id, asset.pending + pending.size)
+  }
+  const values = [...byProject.values()]
+  const total = values.some(value => value === null) ? null : values.reduce<number>((sum, value) => sum + (value ?? 0), 0)
+  return { total, byProject }
 }

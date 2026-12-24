@@ -6,7 +6,7 @@ import { Badge, Empty, Hint, Loading, Metric, Priority, Status, formatTime, stat
 import { pendingTodos, TICKET_TODO_SOURCE } from './collab.js'
 import { createAgentCenterStore } from './agentCenter/agentCenterStore.js'
 import { CurrentProjectOverview } from './CurrentProjectOverview.js'
-import { runtimeOverviewCounts } from './agentCenter/runtime-canvas-model.js'
+import { projectPendingCounts, runtimeOverviewCounts } from './agentCenter/runtime-canvas-model.js'
 
 /** 运行中的任务状态。 */
 const ACTIVE = new Set(['queued', 'starting', 'running', 'cancelling'])
@@ -302,6 +302,7 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
   const loading = state.loading.includes('cockpit')
   const counts = cockpit && runtime.overviewUpdatedAt && !runtime.overviewError && !runtime.overviewStale
     ? runtimeOverviewCounts(runtime.summaries, projects.map(row => row.id)) : null
+  const pending = projectPendingCounts(runtime.summaries, projects, Boolean(runtime.overviewUpdatedAt && !runtime.overviewError && !runtime.overviewStale))
   const running = counts?.running ?? null
   const transitioning = counts?.queued ?? 0
   const accessible = (projectId: string): boolean => !!state.workspace?.projects.some(project => project.id === projectId)
@@ -347,7 +348,7 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
       </div>
       <section className="twb-overview" aria-label="全局指标">
         <Metric label="项目总数" value={summary?.projects ?? projects.length} note="当前可访问项目" tone="blue" />
-        <Metric label="待处理事项" value={summary?.pending === null || summary?.pending === undefined ? <Unknown /> : summary.pending} note={summary?.pending === null || summary?.pending === undefined ? '未读取' : '全部项目合计'} tone={metricTone(summary?.pending, 'amber')} />
+        <Metric label="待处理事项" value={pending.total === null ? <Unknown /> : pending.total} note={pending.total === null ? (runtime.overviewLoading ? '正在汇总资产和任务单' : '资产或任务单待处理状态暂不可用') : '资产事项与待我决定任务单合计'} tone={metricTone(pending.total, 'amber')} />
         <Metric label="运行中任务" value={running === null ? (runtime.overviewLoading ? '读取中…' : <Unknown title="未能读取完整的 Agent 运行总览。" />) : running} note={running === null ? (runtime.overviewLoading ? '正在读取运行总览' : '运行状态暂不可用') : transitioning ? '另有 ' + transitioning + ' 项等待执行' : '与 Agent 中心运行总览一致'} tone={metricTone(running, 'blue')} />
       </section>
     </section>
@@ -367,7 +368,7 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
           : <div className="twb-table-scroll"><table><thead><tr><th>项目</th><th className="twb-project-digest-column">关键进度</th><th>待处理</th><th>风险提示</th><th>操作</th></tr></thead><tbody>{filtered.map(project => <tr key={project.id}>
             <td><strong>{project.name || '未命名项目'}</strong><details className="twb-identity"><summary>项目信息</summary><code>{project.id}</code><code>{project.path}</code></details></td>
             <td>{progressCell(project.summary, destination => enterProject(project.id, destination), accessible(project.id))}</td>
-            <td>{project.pending === null ? <Unknown /> : project.pending}</td>
+            <td>{pending.byProject.get(project.id) ?? <Unknown title="资产或任务单待处理状态暂不可用" />}</td>
             <td>{riskCell(project.id === state.filters.projectId && state.assets?.warnings.length
               ? { ...project, warnings: [...new Set([...project.warnings, ...state.assets.warnings])] }
               : project)}</td>

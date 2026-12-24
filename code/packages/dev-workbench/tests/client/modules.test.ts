@@ -178,6 +178,7 @@ describe('test engineer module content', () => {
     const state = { ...store.getSnapshot(), tasks: [{ status: 'queued' }, { status: 'running' }] as NonNullable<ReturnType<typeof store.getSnapshot>['tasks']> }
     const html = renderToStaticMarkup(React.createElement(ProjectOverview, { ...props, state }))
     expect(html).toContain('运行状态暂不可用')
+    expect(html).toContain('任务单待处理状态暂不可用')
     expect(html).not.toContain('另有 1 项排队或切换中')
     expect(html).toContain('查看运行总览')
     expect(html).not.toContain('Agent 任务运行中')

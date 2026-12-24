@@ -51,3 +51,26 @@ it('counts the same fresh Agent tasks as the runtime canvas, not queued or inacc
   expect(runtimeOverviewCounts([{ ...rows[0]!, error: 'failed' }], ['qa'])).toBeNull()
   expect(runtimeOverviewCounts(rows, ['qa','missing'])).toBeNull()
 })
+
+it('adds one human-waiting Ticket per ID to asset pending counts in the correct project', async () => {
+  const { projectPendingCounts } = await import('../../src/client/modules/agentCenter/runtime-canvas-model.js')
+  type Rows = Parameters<typeof projectPendingCounts>[0]
+  const ticket = (ticketId: string, projectId: string, waitingOn: string, pendingApprovals = 0) => ({ ticket: { ticketId, projectId, waitingOn }, pendingApprovals })
+  const rows = [
+    { project: { id: 'qa' }, board: { tickets: [ticket('paused', 'qa', 'human'), ticket('paused', 'qa', 'human'), ticket('approval', 'qa', 'approval', 3), ticket('queue', 'qa', 'queue'), ticket('worker', 'qa', 'worker'), ticket('foreign', 'other', 'human')] } },
+    { project: { id: 'other' }, board: { tickets: [ticket('start', 'other', 'start'), ticket('review', 'other', 'review')] } },
+    { project: { id: 'outside' }, board: { tickets: [ticket('hidden', 'outside', 'human')] } },
+  ] as unknown as Rows
+  const assets = [{ id: 'qa', pending: 2 }, { id: 'other', pending: 3 }]
+  const result = projectPendingCounts(rows, assets, true)
+  expect(result.total).toBe(9)
+  expect([...result.byProject]).toEqual([['qa', 4], ['other', 5]])
+  const stale = projectPendingCounts([{ ...rows[0]!, stale: true }, rows[1]!], assets, true)
+  expect(stale.total).toBeNull()
+  expect([...stale.byProject]).toEqual([['qa', null], ['other', 5]])
+  const unavailable = projectPendingCounts(rows, assets, false)
+  expect(unavailable.total).toBeNull()
+  expect([...unavailable.byProject]).toEqual([['qa', null], ['other', null]])
+  expect(projectPendingCounts(rows, [{ id: 'qa', pending: null }], true).total).toBeNull()
+  expect(projectPendingCounts(rows, [], false).total).toBe(0)
+})
