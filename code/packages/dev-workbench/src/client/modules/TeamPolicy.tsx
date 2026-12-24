@@ -62,6 +62,8 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
   }, [settingsTarget, store])
   const [selectedId, setSelectedId] = useState<string>()
   const [pendingAgentId, setPendingAgentId] = useState<string>()
+  const memberDetails = useRef<HTMLDetailsElement>(null)
+  const revealAgent = useRef<string | undefined>(undefined)
   const teamGeneration = useRef(0)
   const policyGeneration = useRef(0)
 
@@ -161,8 +163,25 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
     const ids = new Set([canvas.orchestrator, ...canvas.groups.flatMap(group => group.members)]
       .filter((member): member is TeamMemberView => Boolean(member))
       .map(member => member.agentId))
-    if (ids.has(pendingAgentId)) { setSelectedId(pendingAgentId); setPendingAgentId(undefined) }
+    if (ids.has(pendingAgentId)) {
+      revealAgent.current = pendingAgentId
+      setView('canvas')
+      setSelectedId(pendingAgentId)
+      setPendingAgentId(undefined)
+    }
   }, [canvas, pendingAgentId])
+  // A planned-association link must reveal the selected profile, not leave it in a closed disclosure.
+  // Consume this one time so refreshes and manual collapses do not unexpectedly move focus.
+  useEffect(() => {
+    const details = memberDetails.current
+    if (view !== 'canvas' || !selected || revealAgent.current !== selected.agentId || !details) return
+    const tab = details.querySelector<HTMLButtonElement>('.twb-team-profile [role="tab"][aria-selected="true"]')
+    if (!tab) return
+    details.open = true
+    revealAgent.current = undefined
+    tab.focus({ preventScroll: true })
+    tab.scrollIntoView({ block: 'center', inline: 'nearest' })
+  }, [selected, view, pendingAgentId])
   const conventions = conventionRows(project?.conventions)
   const summary = assets?.summary
 
@@ -208,7 +227,7 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
         available={!!state.workspace?.configured && (!state.runtime || state.runtime.state === 'ready')}
         embedded settingsRequested={settingsRequested} onSettingsHandled={() => setSettingsRequested(false)}
         onRules={() => setView('rules')} />
-      <details className="twb-asset-warnings"><summary>工作区成员资料（不随场景切换）</summary>
+      <details ref={memberDetails} className="twb-asset-warnings"><summary>工作区成员资料（不随场景切换）</summary>
       <div className={`twb-team-layout${selected ? ' has-profile' : ''}`}>
         <TeamCanvas view={canvas} selectedId={selectedId} loading={team.status === 'loading'} error={team.status === 'error' ? team.error : undefined} onSelect={id => setSelectedId(current => current === id ? undefined : id)} onRuntime={() => navigate('agent-center')} onRetry={loadTeam} />
         {selected && <AgentProfile key={selected.agentId} member={selected} onClose={() => setSelectedId(undefined)} onRuntime={() => navigate('agent-center')} onOpenExtensions={() => navigate('capabilities')} />}
