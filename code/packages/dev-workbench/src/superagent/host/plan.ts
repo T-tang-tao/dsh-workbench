@@ -10,7 +10,7 @@ import { findingsFingerprint } from './autonomy.ts'
 import { assertDevelopmentReviewMode, isDeepDevelopmentStep } from './engineering-mode.ts'
 import { reviewTargetFor } from './agents.ts'
 import type { ReviewTarget } from './eval.ts'
-import type { ReviewRecord, TicketRecord } from './schema.ts'
+import type { AssignmentRecord, ReviewRecord, TicketRecord } from './schema.ts'
 
 import { REVIEW_INSTRUCTION } from './reviewPrompts.ts'
 
@@ -143,6 +143,16 @@ export function currentStep(ticket: TicketRecord): PlanStep | undefined {
     if (active) return active
   }
   return steps.find(step => step.status !== 'PASSED' && step.status !== 'SKIPPED')
+}
+
+/** Retry budget is local to the current execution step, not the global dispatch sequence.
+ * Historical sessions remain authoritative across reassignments and Host restarts.
+ * Legacy records without a step are conservatively counted in their stage. */
+export function stepAttemptCount(ticket: TicketRecord, assignments: AssignmentRecord[]): number {
+  if (!assignments.length) return ticket.attempt // legacy records without execution history
+  const step = currentStep(ticket)
+  return assignments.filter(item => item.stage === ticket.stage && (!step || !item.stepId || item.stepId === step.id))
+    .reduce((count, item) => count + Math.max(1, new Set([...item.sessionIds, ...(item.currentSessionId ? [item.currentSessionId] : [])]).size), 0)
 }
 
 export function nextPendingStep(ticket: TicketRecord): PlanStep | undefined {

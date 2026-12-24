@@ -96,6 +96,17 @@ describe('requirement version tool routing', () => {
     expect(result).toMatchObject({ ok: true, action: 'create-draft', requirementVersionId: version.requirementVersionId, revision: 1, version })
   })
 
+  it('preserves nullable supersession and maps the runtime ledger updated value to the existing API alias', async () => {
+    const runtimeVersion = { ...version, supersededByVersionId: null, supersededAt: null }
+    const updated = '2026-11-10T00:00:00Z'
+    const row = { requirement_id: version.requirementId, title: version.content.title, module_id: 'auth', priority: 'P0', risk: 'medium', source: version.content.source, description: version.content.description, acceptance_criteria: [{ ac_id: 'DEMO-AUTH-002-AC-001', text: 'AC', status: 'draft' }], status: 'draft', revision: 1, updated, updated_by: 'alice' }
+    const response = { ok: true, requirementId: version.requirementId, requirementVersionId: version.requirementVersionId, versionId: version.requirementVersionId, revision: 1, replayed: true, version: runtimeVersion, row, warnings: [] }
+    const { target } = service(response)
+    const result = await target.requirementVersionCreateDraft({ projectId: 'p', expectedRevision: 0, idempotencyKey: 'same-draft' })
+    expect(result).toMatchObject({ ok: true, replayed: true, version: { supersededByVersionId: null, supersededAt: null }, row: { updated, updated_at: updated } })
+    expect(response.row).not.toHaveProperty('updated_at')
+  })
+
   it('preserves update changes, CAS and idempotency in create-draft', async () => {
     const changes = { title: '找回密码（新）', description: '新正文', acceptanceCriteria: [{ acId: 'DEMO-AUTH-002-AC-001', text: '新判据' }], addAcceptanceCriteria: ['给定过期链接当提交则拒绝'] }
     const request = { projectId: 'p', requirementId: 'DEMO-AUTH-002', baseVersionId: 'RV-1', expectedRevision: 4, idempotencyKey: 'update-1', changes }

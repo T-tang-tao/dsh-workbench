@@ -7,7 +7,7 @@
 import type { DeliverableView, EvalGate, EvalView, ProjectPolicy, ReviewDispatchMode, ReviewView, TicketDetailView, TicketView, WaitingOn } from '../shared/api.ts'
 import { reviewTargetFor } from './agents.ts'
 import { contextOf, nextActionFor } from './context.ts'
-import { nextPendingStep } from './plan.ts'
+import { nextPendingStep, stepAttemptCount } from './plan.ts'
 import { formalTestingBlocker } from './testing-step.ts'
 import type { TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
@@ -102,6 +102,7 @@ export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | 
     priority: projected.priority,
     mode: 'async',
     attempt: projected.attempt,
+    stepAttempt: stepAttemptCount(projected, store.assignments(projected.ticketId)),
     maxAttempts: projected.maxAttempts,
     parentTicketId: projected.parentTicketId,
     dependsOn: projected.dependsOn,

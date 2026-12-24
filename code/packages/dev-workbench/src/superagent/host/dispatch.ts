@@ -362,6 +362,8 @@ export class Dispatcher {
           attempt: current.attempt + 1,
           activeAssignmentId: assignment.assignmentId,
           activeStepId: step?.id ?? current.activeStepId,
+          plan: step ? current.plan.map(item => item.id === step.id ? { ...item, status: 'RUNNING' as const, agentId: assignment.agentId } : item) : current.plan,
+          stages: current.stages.map(item => item.name === current.stage ? { ...item, status: 'RUNNING' as const, assignmentId: assignment.assignmentId } : item),
           queuedAt: undefined,
           queuedRetry: undefined,
           blockedReason: undefined,
@@ -547,7 +549,10 @@ export class Dispatcher {
       await this.store.updateTicket(ticket.ticketId, current =>
         current.activeAssignmentId === assignment.assignmentId
           && ['ASSIGNED', 'IN_PROGRESS'].includes(current.status)
-          ? { ...current, status: 'BLOCKED', blockedReason: reason, revision: current.revision + 1, updatedAt: now }
+          ? { ...current, status: 'BLOCKED', blockedReason: reason, revision: current.revision + 1, updatedAt: now,
+            plan: current.plan.map(item => item.id === assignment.stepId && item.status === 'RUNNING' ? { ...item, status: 'FAILED' as const } : item),
+            stages: current.stages.map(item => item.name === assignment.stage && item.assignmentId === assignment.assignmentId && item.status === 'RUNNING' ? { ...item, status: 'FAILED' as const } : item),
+          }
           : current).catch(() => undefined)
     }
 

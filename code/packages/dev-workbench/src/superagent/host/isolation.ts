@@ -85,6 +85,21 @@ async function repositoryIdentity(projectRoot: string): Promise<string | undefin
 function hashProject(projectRoot: string): string {
   return createHash('sha256').update(resolve(projectRoot).toLowerCase()).digest('hex').slice(0, 16)
 }
+/** Separate the audit identity from its physical directory name; Git for Windows has path limits even with core.longpaths. */
+function leaseSegment(isolationId: string): string {
+  return `l-${createHash('sha256').update(isolationId).digest('hex').slice(0, 24)}`
+}
+
+/** Existing leases used the full logical ID. Resolve only one of the two deterministic layouts from BOTH persisted roots. */
+function recordedLeaseRoot(projectBucket: string, record: IsolationRecord): string {
+  const parent = join(projectBucket, 'leases')
+  const id = safeIsolationSegment(record.isolationId, 'Isolation')
+  const roots = [leaseSegment(id), id].map(name => assertPathWithin(parent, join(parent, name), '隔离租约目录'))
+  const matches = roots.filter(root => relative(join(root, 'test-data'), resolve(record.dataRoot)) === ''
+    && relative(join(root, 'reports'), resolve(record.reportRoot)) === '')
+  if (matches.length !== 1) throw new Error('运行产出路径与租约不一致，保留现场')
+  return matches[0]
+}
 
 /** Git worktree 命令固定启用 Windows 长路径，避免项目深路径与隔离根拼接超过 MAX_PATH。 */
 export function worktreeGitArgs(action: 'add' | 'remove', worktreePath: string, seedCommit = 'HEAD'): string[] {
@@ -477,7 +492,7 @@ export class ExecutionIsolationManager {
     const isolationId = `iso-${ticketId}-${assignmentId}-${sessionId}`
     if (this.store.isolation(isolationId)?.status === 'leased') throw new Error(`隔离租约 ${isolationId} 已存在`)
     const projectBucket = join(this.root, hashProject(projectRoot))
-    const leaseRoot = assertPathWithin(join(projectBucket, 'leases'), join(projectBucket, 'leases', isolationId), '隔离租约目录')
+    const leaseRoot = assertPathWithin(join(projectBucket, 'leases'), join(projectBucket, 'leases', leaseSegment(isolationId)), '隔离租约目录')
     await mkdir(dirname(leaseRoot), { recursive: true })
     try {
       await mkdir(leaseRoot)
@@ -613,7 +628,17 @@ export class ExecutionIsolationManager {
       }
     }
     const projectBucket = join(this.root, hashProject(record.projectRoot))
-    const leaseRoot = assertPathWithin(join(projectBucket, 'leases'), join(projectBucket, 'leases', isolationId), '隔离租约目录')
+    const leaseRoot = recordedLeaseRoot(projectBucket, record)
+    const expectedExecution = join(leaseRoot, 'worktree')
+    if (record.mode === 'directory' && (relative(expectedExecution, resolve(record.executionRoot)) !== '' || (record.worktreePath && relative(expectedExecution, resolve(record.worktreePath)) !== ''))) {
+      throw new Error('目录执行路径与租约不一致，保留现场')
+    }
+    if (record.mode === 'shared-readonly' && record.worktreePath) throw new Error('共享只读租约不允许独立工作树路径，保留现场')
+    // Refuse replaced symlink/junction directory identities before any cleanup of contained paths.
+    for (const folder of [projectBucket, join(projectBucket, 'leases'), leaseRoot]) {
+      const info = await lstat(folder).catch(error => { if (error.code === 'ENOENT') return undefined; throw error })
+      if (info && (!info.isDirectory() || info.isSymbolicLink())) throw new Error('隔离租约路径异常，保留现场')
+    }
     if (record.mode === 'worktree') {
       if (stopState !== 'stop-confirmed' && !(stopState === undefined && failed && !this.store.session(record.sessionId))) throw new Error('Git 工作树尚未确认停止，拒绝释放')
       if (!record.worktreePath || relative(join(leaseRoot, 'worktree'), resolve(record.worktreePath)) !== '') throw new Error('Git 工作树与租约路径不一致，保留现场')
@@ -743,19 +768,27 @@ export class ExecutionIsolationManager {
       if ((error as { code?: string }).code === 'ENOENT') return
       throw error
     }
-    const records = new Map(this.store.isolations().map(item => [item.isolationId, item]))
+    // Preserve either naming layout for active/retained records, even when an old directory remains after a restart.
+    const protectedLeases = new Set<string>()
+    for (const item of this.store.isolations()) {
+      if (item.status !== 'leased' && !item.retainedOutputs) continue
+      const bucket = hashProject(item.projectRoot)
+      protectedLeases.add(join(bucket, item.isolationId))
+      protectedLeases.add(join(bucket, leaseSegment(item.isolationId)))
+    }
     for (const bucket of buckets) {
       const leasesRoot = assertPathWithin(this.root, join(this.root, bucket, 'leases'), '隔离租约根目录')
       let entries
       try {
+        const info = await lstat(leasesRoot)
+        if (!info.isDirectory() || info.isSymbolicLink()) continue
         entries = await readdir(leasesRoot, { withFileTypes: true })
       } catch {
         continue
       }
       for (const entry of entries) {
         if (!entry.isDirectory()) continue
-        const record = records.get(entry.name)
-        if (record?.status === 'leased' || record?.retainedOutputs) continue
+        if (protectedLeases.has(join(bucket, entry.name))) continue
         const target = assertPathWithin(leasesRoot, join(leasesRoot, entry.name), '隔离租约目录')
         // A crash may leave an unregistered Git worktree or unhanded files even without a durable record.
         const worktree = await lstat(join(target, 'worktree')).catch(error => {

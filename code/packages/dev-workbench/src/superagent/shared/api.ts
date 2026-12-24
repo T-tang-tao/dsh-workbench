@@ -357,6 +357,8 @@ export interface TicketView {
   priority: 'P0' | 'P1' | 'P2'
   mode: 'async'
   attempt: number
+  /** Current step budget consumption; attempt remains global dispatch history. */
+  stepAttempt?: number
   maxAttempts: number
   parentTicketId?: string
   dependsOn: string[]

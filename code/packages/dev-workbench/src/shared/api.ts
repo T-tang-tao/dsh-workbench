@@ -994,8 +994,8 @@ export interface RequirementVersion {
   legacyMigrationConfirmed: boolean
   approvals: RequirementVersionApproval[]
   activation: RequirementVersionActivation | null
-  supersededByVersionId?: string
-  supersededAt?: string
+  supersededByVersionId?: string | null
+  supersededAt?: string | null
 }
 export interface RequirementVersionLedgerRow {
   requirement_id: string
@@ -1008,6 +1008,8 @@ export interface RequirementVersionLedgerRow {
   acceptance_criteria: { ac_id: string; text: string }[]
   status: 'draft'
   revision: number
+  /** Canonical runtime ledger timestamp; updated_at remains the external compatibility alias. */
+  updated?: string
   updated_at: string
   updated_by: string
 }

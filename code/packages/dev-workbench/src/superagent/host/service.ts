@@ -38,6 +38,7 @@ import { buildWorkControlPrompt, buildWorkerPromptWithTrace, formatPriorBlock, O
 import { countActiveWorkers, endStaleAssignments, verifyStaleExecutions } from './recovery.ts'
 import {
   activeReviewTarget, applyReviewPolicy, assertPlanDependencies, currentStep, nextPendingStep, normalizePlan, reviewDispatchGate, reviewFindingsBrief, reviewOutcome, reviewRetries, repeatedFindings, REVIEW_INSTRUCTION, stageSteps,
+  stepAttemptCount,
 } from './plan.ts'
 import { projectExecutionState, ticketDetail, ticketView } from './views.ts'
 import { ApprovalDesk } from './approvals.ts'
@@ -2069,7 +2070,7 @@ export class SuperagentService {
     await this.assertFreshVersionHandoff(ticket)
     if (!['BLOCKED', 'REVIEW'].includes(ticket.status)) throw new Error(`只有 BLOCKED/REVIEW 可以重试，当前 ${ticket.status}`)
     if (ticket.queuedRetry) return this.view(ticket)
-    if (ticket.attempt >= ticket.maxAttempts) throw new Error(`已达最大重试次数 ${ticket.maxAttempts}，请拆分新 Ticket`)
+    if (stepAttemptCount(ticket, this.store.assignments(ticketId)) >= ticket.maxAttempts) throw new Error(`当前步骤已达最大执行次数 ${ticket.maxAttempts}，请检查失败原因后拆分新 Ticket`)
     await this.assertFreshScenarioComposition(ticket)
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     const latest = this.store.assignments(ticketId).at(-1)
@@ -2114,7 +2115,7 @@ export class SuperagentService {
   private async dispatchOriginalRetry(ticketId: string, retry: NonNullable<TicketRecord['queuedRetry']>, fromQueue = false): Promise<void> {
     await this.slots.reserve(ticketId, 'retry', async () => {
       const current = this.mustTicket(ticketId)
-      if (!['BLOCKED', 'REVIEW'].includes(current.status) || current.attempt >= current.maxAttempts) {
+      if (!['BLOCKED', 'REVIEW'].includes(current.status) || stepAttemptCount(current, this.store.assignments(ticketId)) >= current.maxAttempts) {
         throw new Error('Ticket 已改变状态或用尽重试次数')
       }
       if (fromQueue ? current.queuedRetry?.assignmentId !== retry.assignmentId || current.queuedRetry?.mode !== retry.mode : !!current.queuedRetry) {
@@ -2469,7 +2470,7 @@ export class SuperagentService {
       status: ticket.status,
       gate: this.latestGate(ticket),
       pendingApprovals: this.store.approvals(ticketId).filter(item => item.status === 'pending').length,
-      attempt: ticket.attempt,
+      attempt: stepAttemptCount(ticket, this.store.assignments(ticketId)),
       maxAttempts: ticket.maxAttempts,
       blockedReason: ticket.blockedReason,
       nextStep: nextStep ? { id: nextStep.id, role: nextStep.role ?? 'execute' } : undefined,
@@ -4240,7 +4241,7 @@ export class SuperagentService {
       ticket,
       agentName,
       permission,
-      instruction: this.config.strictNativeToolScope ? instruction + '\n当前宿主启用了严格工具范围。仅允许当前租约内显式普通文件的绝对路径读取；开发/设计写租约允许限定文件写入。使用项目级工作台工具、已登记 Skill 和当前任务报告。不能使用通用 shell、递归扫描、任意代码运行、Git 命令、跨项目或工作区覆盖；缺少能力或环境门禁时立即报告 blocked，不要反复探测或绕过。' : instruction,
+      instruction: (ticket.stage === 'requirements' && step?.role !== 'review' ? instruction + '\n需求编写仅用 dsh_dev_create_requirement_draft 在当前 projectId 登记完整 Draft（expectedRevision/idempotencyKey；新建 expectedRevision=0，不传 releaseId），回报 requirementId、requirementVersionId 与内容证据。不得写 requirements.yaml、批准、启用或自动加入版本计划。' : instruction) + (this.config.strictNativeToolScope ? '\n当前宿主启用了严格工具范围。仅允许当前租约内显式普通文件的绝对路径读取；开发/设计写租约允许限定文件写入。使用项目级工作台工具、已登记 Skill 和当前任务报告。不能使用通用 shell、递归扫描、任意代码运行、Git 命令、跨项目或工作区覆盖；缺少能力或环境门禁时立即报告 blocked，不要反复探测或绕过。' : ''),
       stagePlan,
       origin,
       imported,

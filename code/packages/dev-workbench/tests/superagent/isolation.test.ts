@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { assertPathWithin, ExecutionIsolationManager, safeIsolationSegment, worktreeGitArgs } from '../../src/superagent/host/isolation.ts'
 import type { IsolationRecord } from '../../src/superagent/host/schema.ts'
@@ -29,6 +29,60 @@ async function tempDir(): Promise<string> {
 }
 
 describe('execution isolation', () => {
+  it('preserves the full logical isolation ID but uses a compact physical lease and keeps it through reconcile', async () => {
+    const root=await tempDir(), project=join(root,'project'), isolationRoot=join(root,'deep','isolated','temporary','profile')
+    try {
+      await mkdir(project)
+      const store=fakeStore(), manager=new ExecutionIsolationManager(store,{root:isolationRoot})
+      const ticket='SA-20261224-001', assignment='asg-'+ticket+'-9876543210', session='sa-worker-'+ticket+'-9-12345678-1234-1234-1234-123456789abc'
+      const lease=await manager.acquire({ticketId:ticket,assignmentId:assignment,sessionId:session,projectRoot:project,intent:'read'})
+      expect(lease.isolationId).toBe(`iso-${ticket}-${assignment}-${session}`)
+      const physical=dirname(lease.dataRoot)
+      expect(basename(physical)).toMatch(/^l-[a-f0-9]{24}$/)
+      expect(lease.reportRoot).toBe(join(physical,'reports'))
+      await manager.reconcile(new Set([session]))
+      await expect(access(join(physical,'lease.json'))).resolves.toBeUndefined()
+      await manager.release(lease.isolationId,'test')
+      expect(store.isolation(lease.isolationId)?.status).toBe('released')
+      await expect(access(physical)).rejects.toThrow()
+    } finally { await rm(root,{recursive:true,force:true}) }
+  })
+
+  it('creates and removes a real Git worktree for long native assignment identifiers without losing the seed commit', async () => {
+    const root=await tempDir(), project=join(root,'fixture-repository'), isolationRoot=join(root,'native-desktop-profile','more-temporary-directory')
+    const git=(cwd:string,...args:string[])=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+    try {
+      await mkdir(project);git(project,'init','-b','main');git(project,'config','user.name','Fixture');git(project,'config','user.email','fixture@example.test');await writeFile(join(project,'todo.py'),'fixture');git(project,'add','.');git(project,'commit','-m','seed')
+      const store=fakeStore(),manager=new ExecutionIsolationManager(store,{root:isolationRoot})
+      const ticket='SA-20261224-001',assignment='asg-'+ticket+'-2',session='sa-worker-'+ticket+'-3-12345678-1234-1234-1234-123456789abc'
+      const lease=await manager.acquire({ticketId:ticket,assignmentId:assignment,sessionId:session,projectRoot:project,intent:'write'})
+      expect(lease.mode).toBe('worktree');expect(basename(dirname(lease.executionRoot))).toMatch(/^l-[a-f0-9]{24}$/);expect(git(lease.executionRoot,'rev-parse','HEAD')).toBe(git(project,'rev-parse','HEAD'))
+      await store.updateIsolation(lease.isolationId,row=>({...row,stop:{state:'stop-confirmed',requestedAt:'x',confirmedAt:'y',reason:'fixture',requestedBy:'recovery'}}))
+      await manager.release(lease.isolationId,'test');expect(store.isolation(lease.isolationId)?.status).toBe('released');expect(git(project,'worktree','list','--porcelain')).not.toContain(lease.executionRoot.replaceAll('\\','/'))
+    } finally { await rm(root,{recursive:true,force:true}) }
+  })
+
+  it('releases a legacy full-ID lease without treating a different compact directory as its cleanup target', async () => {
+    const root=await tempDir(), project=join(root,'project'), isolationRoot=join(root,'isolations'), id='iso-old-ticket-old-assignment-old-session';
+    try {
+      await mkdir(project);const bucket=createHash('sha256').update(resolve(project).toLowerCase()).digest('hex').slice(0,16),parent=join(isolationRoot,bucket,'leases'),legacy=join(parent,id),compact=join(parent,'l-'+createHash('sha256').update(id).digest('hex').slice(0,24));
+      await mkdir(join(legacy,'test-data'),{recursive:true});await mkdir(join(legacy,'reports'));await mkdir(compact);await writeFile(join(compact,'retain.txt'),'must not touch');
+      const store=fakeStore(),manager=new ExecutionIsolationManager(store,{root:isolationRoot});await store.putIsolation({isolationId:id,ticketId:'old-ticket',assignmentId:'old-assignment',sessionId:'old-session',projectRoot:project,executionRoot:project,dataRoot:join(legacy,'test-data'),reportRoot:join(legacy,'reports'),env:{},intent:'read',mode:'shared-readonly',status:'leased',cleanup:'on-complete',createdAt:'x'});
+      await manager.release(id,'legacy cleanup');expect(store.isolation(id)?.status).toBe('released');await expect(access(legacy)).rejects.toThrow();expect(await readFile(join(compact,'retain.txt'),'utf8')).toBe('must not touch');
+    } finally { await rm(root,{recursive:true,force:true}) }
+  })
+
+  it('refuses a mismatched directory worktree path before touching any sibling fixture', async()=>{
+    const root=await tempDir(), project=join(root,'project'), sibling=join(root,'synthetic-sibling'), isolationRoot=join(root,'isolations');
+    try {
+      await mkdir(project);await mkdir(sibling);await writeFile(join(sibling,'keep.txt'),'fixture only');const store=fakeStore(),manager=new ExecutionIsolationManager(store,{root:isolationRoot});
+      const lease=await manager.acquire({ticketId:'T',assignmentId:'A',sessionId:'S',projectRoot:project,intent:'write'});expect(lease.mode).toBe('directory');
+      await store.updateIsolation(lease.isolationId,record=>({...record,worktreePath:sibling}));
+      await expect(manager.release(lease.isolationId,'test')).rejects.toThrow(/租约/);
+      expect(await readFile(join(sibling,'keep.txt'),'utf8')).toBe('fixture only');expect(store.isolation(lease.isolationId)?.status).toBe('leased');
+    } finally { await rm(root,{recursive:true,force:true}) }
+  })
+
   it('never falls back to shared read when a version asset root is missing or the configured source is not exact', async () => {
     const root = await tempDir(), source = join(root,'source'), assets = join(root,'assets')
     const git = (...args:string[]) => execFileSync('git',args,{cwd:source,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()

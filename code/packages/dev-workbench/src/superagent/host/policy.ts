@@ -54,7 +54,7 @@ const COMMAND_DENY = [
   /(^|[^a-z])pytest\b.*(--html|\breport\b)/i,
 ]
 
-const WORKBENCH_READ = /^dsh_dev_(get_|list_|read_|preview_|collect_|check_|page_|audit_|product_docs$)/
+const WORKBENCH_READ = /^dsh_dev_(get_|list_|read_|preview_|collect_|check_|page_|audit_|product_docs$|requirement_version_get$|compare_requirement_versions$)/
 
 const INTERACTIVE = new Set([
   'ask_user', 'ask_user_question', 'present', 'plan', 'exit_plan_mode', 'update_plan',
@@ -69,6 +69,22 @@ const STAGE_WRITES = new Set([
   'dsh_dev_revise_proposal',
 ])
 
+const REQUIREMENT_DRAFT_TOOL = 'dsh_dev_create_requirement_draft'
+/** Draft authoring is a scoped business capability, not a native file write or approval. */
+function canAuthorRequirementDraft(store:Store,identity:SessionIdentity,ticket:TicketRecord,input:unknown):boolean {
+  if(identity.role!=='worker'||identity.preset!=='requirement-engineer'||ticket.status!=='IN_PROGRESS'||ticket.stage!=='requirements'||ticket.activeAssignmentId!==identity.assignmentId)return false
+  const assignment=store.assignment(identity.assignmentId)
+  if(!assignment||assignment.ticketId!==ticket.ticketId||assignment.agentId!==identity.agentId||assignment.currentSessionId!==identity.sessionId||assignment.status!=='RUNNING'||assignment.stage!=='requirements'||(assignment.role??'execute')!=='execute'||!assignment.stepId||ticket.activeStepId!==assignment.stepId)return false
+  const step=ticket.plan.find(item=>item.id===assignment.stepId)
+  if(!step||step.stage!=='requirements'||(step.role??'execute')!=='execute'||step.agentId!==identity.agentId||step.status!=='RUNNING')return false
+  const raw=(input as {request?:unknown}|null)?.request
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return false
+  const req=raw as Record<string,unknown>
+  if(req.projectId!==ticket.projectId||req.releaseId!==undefined||req.workspaceRoot!==undefined||!Number.isInteger(req.expectedRevision)||Number(req.expectedRevision)<0||typeof req.idempotencyKey!=='string'||!req.idempotencyKey.trim())return false
+  if(req.requirementId===undefined)return req.baseVersionId===undefined&&req.expectedRevision===0
+  if(typeof req.requirementId!=='string'||!req.requirementId.trim()||typeof req.baseVersionId!=='string'||!req.baseVersionId.trim())return false
+  return ticket.links.some(link=>link.kind==='requirement'&&link.id===req.requirementId)||ticket.versionTarget?.requirementIds.includes(req.requirementId)||false
+}
 const GIT_TOOL = 'dsh_superagent_git'
 const WORKER_EXTRA_DENY = new Set(['dsh_superagent_submit', 'dsh_superagent_decide', 'dsh_superagent_agents', 'dsh_superagent_ticket'])
 const ORCHESTRATOR_EXTRA_DENY = new Set(['dsh_superagent_report', 'dsh_superagent_deliverable', GIT_TOOL, TEST_ASSET_TOOL])
@@ -172,7 +188,8 @@ export class PolicyEngine {
     }
     if (identity.role === 'orchestrator' && ORCHESTRATOR_EXTRA_DENY.has(tool)) return { reason: `主控 Agent 不允许调用 ${tool}`, hard: true, operation: tool }
     if (tool === 'dsh_dev_start_run' || tool === 'dsh_dev_stop_run') return { reason: '正式测试只能由工程师在工作台手动启动', hard: true, operation: tool }
-    const stageWrite = identity.role === 'worker' && ticket.stage === 'design' && STAGE_WRITES.has(tool)
+    const requirementDraft = tool === REQUIREMENT_DRAFT_TOOL && canAuthorRequirementDraft(this.store, identity, ticket, args)
+    const stageWrite = requirementDraft || (identity.role === 'worker' && ticket.stage === 'design' && STAGE_WRITES.has(tool))
     if (tool.startsWith('dsh_dev_') && !WORKBENCH_READ.test(tool) && !stageWrite) return { reason: `SuperAgent 会话不允许工作台写操作 ${tool}`, hard: true, operation: tool }
     const command = commandOf(args)
     if (command) {

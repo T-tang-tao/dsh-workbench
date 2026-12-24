@@ -45,7 +45,7 @@ export const POLICY_DELIVERY_FLAGS: { key: PolicyFlag; label: string; hint: stri
 ]
 
 export const POLICY_NUMBERS: { key: PolicyNumber; label: string; min: number; max: number; hint: string }[] = [
-  { key: 'maxAttempts', label: '执行尝试上限', min: 1, max: 20, hint: '包含首次执行' },
+  { key: 'maxAttempts', label: '单步骤尝试上限', min: 1, max: 20, hint: '包含首次执行；不同步骤独立计数' },
   { key: 'maxReviewRetries', label: '审核返工上限', min: 1, max: 20, hint: '审核退回后最多返工次数' },
   { key: 'maxTestRetries', label: '测试重试上限', min: 1, max: 20, hint: '测试失败后最多重试次数' },
   { key: 'timeoutMinutes', label: '会话超时（分钟）', min: 1, max: 1440, hint: '到期终止会话并释放 Worker 槽位' },

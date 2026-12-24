@@ -32,7 +32,7 @@ export const Config: schema<any, Config> = schema.object({
   artifactsSubdir: schema.string().default(DEFAULT_CONFIG.artifactsSubdir).description('Ticket 产物目录，相对项目根目录'),
   maxConcurrentWorkers: schema.number().default(DEFAULT_CONFIG.maxConcurrentWorkers).description('同时执行的 Worker 数量，首期固定为 1'),
   defaultTimeoutMinutes: schema.number().default(DEFAULT_CONFIG.defaultTimeoutMinutes).description('执行超时时间（分钟）'),
-  maxAttempts: schema.number().default(DEFAULT_CONFIG.maxAttempts).description('同一 Ticket 的最大执行次数'),
+  maxAttempts: schema.number().default(DEFAULT_CONFIG.maxAttempts).description('同一 Ticket 内单步骤的最大执行次数'),
   permissionCeiling: schema.union(['read-only', 'workspace-write', 'danger-full-access'] as const).default(DEFAULT_CONFIG.permissionCeiling).description('宿主允许的最高权限预设'),
   allowDangerFullAccess: schema.boolean().default(DEFAULT_CONFIG.allowDangerFullAccess).description('是否允许 danger-full-access（仍需人工逐次批准）'),
   strictNativeToolScope: schema.boolean().default(DEFAULT_CONFIG.strictNativeToolScope).description('严格工具范围：限制原生读写到当前租约，禁用通用命令和递归扫描；不是操作系统读沙箱'),

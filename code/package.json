@@ -15,7 +15,7 @@
     "smoke:install": "node tools/install-smoke.mjs",
     "dev:package:fast": "node tools/package-dev-to-test.mjs --skip-verify",
     "hooks:install": "node tools/install-dev-sync-hooks.mjs",
-    "verify": "pnpm check:scenarios && pnpm typecheck && pnpm test && pnpm build && node tools/check-client.mjs && node tools/check-theme-tokens.mjs && node tools/check-docs.mjs && node tools/check-content.mjs && pnpm lint:content",
+    "verify": "pnpm check:scenarios && pnpm typecheck && pnpm test && pnpm build && node tools/check-requirement-version-contract.mjs && node tools/check-client.mjs && node tools/check-theme-tokens.mjs && node tools/check-docs.mjs && node tools/check-content.mjs && pnpm lint:content",
     "verify:full": "pnpm verify && python -m pytest tests/python -q",
     "lint:content": "pnpm lint:requirements && pnpm lint:product-docs",
     "lint:requirements": "python tools/lint-requirements.py ../workspace --allow tools/lint-baseline.json",

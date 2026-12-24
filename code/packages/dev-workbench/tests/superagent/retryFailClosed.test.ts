@@ -128,6 +128,7 @@ describe('retry fail-closed', () => {
   let ensureCalls: string[]
   let stopOutcome: StopOutcome
   let releaseError: Error | undefined
+  let ensureError: Error | undefined
   let checkpointPaths: string[]
 
   beforeEach(async () => {
@@ -140,6 +141,7 @@ describe('retry fail-closed', () => {
       observation: { state: 'stopped', source: 'agents', epoch: 'test', at: NOW },
     }
     releaseError = undefined
+    ensureError = undefined
     checkpointPaths = ['code/tests/test_login.py']
 
     const config = { ...DEFAULT_CONFIG, maxConcurrentWorkers: 3, artifactsSubdir: '.dev-workbench/superagent' }
@@ -155,6 +157,7 @@ describe('retry fail-closed', () => {
       attachExisting: async () => ({ ok: true, reason: '' }),
       ensureSession: async (options: { sessionId: string }) => {
         ensureCalls.push(options.sessionId)
+        if (ensureError) throw ensureError
         return { id: options.sessionId }
       },
       prompt: async () => undefined,
@@ -283,6 +286,76 @@ describe('retry fail-closed', () => {
     await expect(service.recheckDirectoryStepReport('SA-RETRY-FC', 'old-eval')).rejects.toThrow()
     expect(store.ticket('SA-RETRY-FC')).toMatchObject({ status: 'BLOCKED', latestEvalId: 'old-eval' })
     expect(ensureCalls).toEqual([])
+  })
+
+  it('allows a later failed step its own bounded retry budget without resetting Ticket history', async () => {
+    await seed()
+    const id = 'SA-RETRY-FC'
+    await store.updateTicket(id, item => ({ ...item, attempt: 3, stage: 'requirements', activeStepId: 'draft', plan: [
+      { id: 'analysis', title: 'Analysis', stage: 'analysis', agentId: 'agent-product', instruction: 'Analyze', status: 'PASSED' },
+      { id: 'draft', title: 'Draft', stage: 'requirements', agentId: 'agent-product', instruction: 'Draft', status: 'FAILED' },
+    ] }))
+    await store.putAssignment({ ...assignmentOf(), assignmentId: 'asg-analysis', stage: 'analysis', stepId: 'analysis', attempt: 1, createdAt: '2026-12-05T00:00:00.000Z', sessionIds: ['old-1', 'old-2'] })
+    await store.updateAssignment('asg-old', item => ({ ...item, stage: 'requirements', stepId: 'draft', agentId: 'agent-product', attempt: 3 }))
+    const retried = await service.retryTicket(id, 'new-session')
+    expect(retried).toMatchObject({ attempt: 4, stepAttempt: 2, maxAttempts: 3 })
+    expect(store.ticket(id)).toMatchObject({ status: 'IN_PROGRESS', attempt: 4, activeAssignmentId: 'asg-old' })
+    expect(store.ticket(id)?.plan.map(step => step.status)).toEqual(['PASSED', 'RUNNING'])
+    expect(store.ticket(id)?.stages.find(stage => stage.name === 'requirements')).toMatchObject({ status: 'RUNNING', assignmentId: 'asg-old' })
+    expect(store.assignment('asg-old')?.sessionIds).toHaveLength(2)
+    expect(store.assignment('asg-analysis')?.sessionIds).toEqual(['old-1', 'old-2'])
+    const policy = new PolicyEngine(store, { ...DEFAULT_CONFIG, strictNativeToolScope: true })
+    const assignment = store.assignment('asg-old')!
+    await store.putPolicy(policy.defaultTicketPolicy(store.ticket(id)!))
+    const sessionId = assignment.currentSessionId!
+    policy.register({ sessionId, ticketId: id, assignmentId: assignment.assignmentId, agentId: 'agent-product', role: 'worker', preset: 'requirement-engineer' })
+    const request = { projectId: 'demo', expectedRevision: 0, idempotencyKey: 'retry-draft', moduleId: 'todo', title: 'Draft' }
+    expect(policy.check(sessionId, 'dsh_dev_create_requirement_draft', { request })).toBeUndefined()
+    expect(policy.check(sessionId, 'dsh_dev_create_requirement_draft', { request: { ...request, projectId: 'other' } })?.hard).toBe(true)
+    expect(policy.check(sessionId, 'dsh_dev_activate_requirement_version', { request })?.hard).toBe(true)
+  })
+
+  it('returns the retry step and stage to FAILED when the replacement session fails to start', async () => {
+    await seed()
+    const id = 'SA-RETRY-FC'
+    await store.updateTicket(id, item => ({ ...item, activeStepId: 'analysis', plan: [
+      { id: 'analysis', title: 'Analysis', stage: 'analysis', agentId: 'agent-developer', instruction: 'Analyze', status: 'FAILED' },
+    ], stages: item.stages.map(stage => stage.name === 'analysis' ? { ...stage, status: 'FAILED' } : stage) }))
+    await store.updateAssignment('asg-old', item => ({ ...item, stepId: 'analysis' }))
+    ensureError = new Error('replacement session start failed')
+    await expect(service.retryTicket(id, 'new-session')).rejects.toThrow('replacement session start failed')
+    expect(store.ticket(id)).toMatchObject({ status: 'BLOCKED' })
+    expect(store.ticket(id)?.plan[0]?.status).toBe('FAILED')
+    expect(store.ticket(id)?.stages[0]?.status).toBe('FAILED')
+    expect(store.assignment('asg-old')?.status).toBe('ENDED')
+    expect(store.isolations(id).every(row => row.status === 'released')).toBe(true)
+  })
+
+  it('counts prior assignments of the same step, but not an earlier step of the same stage', async () => {
+    await seed()
+    const id = 'SA-RETRY-FC'
+    await store.updateTicket(id, item => ({ ...item, attempt: 7, activeStepId: 'draft', stage: 'requirements', plan: [
+      { id: 'analysis', title: 'Earlier step', stage: 'requirements', agentId: 'agent-developer', instruction: 'Analyze', status: 'PASSED' },
+      { id: 'draft', title: 'Draft', stage: 'requirements', agentId: 'agent-developer', instruction: 'Draft', status: 'FAILED' },
+    ] }))
+    await store.putAssignment({ ...assignmentOf(), assignmentId: 'asg-previous-step', stage: 'requirements', stepId: 'analysis', createdAt: '2026-12-03T00:00:00.000Z', sessionIds: ['other-1', 'other-2'] })
+    await store.putAssignment({ ...assignmentOf(), assignmentId: 'asg-previous-draft', stage: 'requirements', stepId: 'draft', createdAt: '2026-12-04T00:00:00.000Z', sessionIds: ['draft-1'], currentSessionId: 'draft-1' })
+    await store.updateAssignment('asg-old', item => ({ ...item, stage: 'requirements', stepId: 'draft', sessionIds: ['draft-2', 'sa-old'] }))
+    await expect(service.retryTicket(id, 'reassign')).rejects.toThrow('当前步骤已达最大执行次数')
+    expect(ensureCalls).toEqual([])
+    expect(store.ticket(id)).toMatchObject({ status: 'BLOCKED', attempt: 7 })
+  })
+
+  it('still refuses a step that exhausted its own three attempts', async () => {
+    await seed()
+    const id = 'SA-RETRY-FC'
+    await store.updateTicket(id, item => ({ ...item, attempt: 9, activeStepId: 'analysis', plan: [
+      { id: 'analysis', title: 'Analysis', stage: 'analysis', agentId: 'agent-developer', instruction: 'Analyze', status: 'FAILED' },
+    ] }))
+    await store.updateAssignment('asg-old', item => ({ ...item, stepId: 'analysis', sessionIds: ['old-1', 'old-2', 'sa-old'] }))
+    await expect(service.retryTicket(id, 'new-session')).rejects.toThrow('当前步骤已达最大执行次数')
+    expect(ensureCalls).toEqual([])
+    expect(store.ticket(id)).toMatchObject({ status: 'BLOCKED', attempt: 9 })
   })
 
   it('停止超时时不创建新 Session，Ticket 以 RETRY_STOP_UNCONFIRMED 阻塞', async () => {

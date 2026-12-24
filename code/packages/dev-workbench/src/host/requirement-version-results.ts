@@ -29,5 +29,14 @@ export function requirementVersionResult<T>(raw:Record<string,unknown>,action:Re
     const version=raw.version!==undefined?raw.version:raw
     return losslessOf({...raw,ok:true,action,requirementId:getContext?.requirementId,requirementVersionId:getContext?.requirementVersionId,version}) as T
   }
+  // The authoritative Python ledger uses `updated`; retain the existing external alias
+  // without mutating the durable receipt or inventing a timestamp.
+  const row=raw.row
+  if(row&&typeof row==='object'&&!Array.isArray(row)) {
+    const ledger=row as Record<string,unknown>
+    if(typeof ledger.updated==='string'&&ledger.updated_at===undefined) {
+      return losslessOf({...raw,ok:true,action,row:{...ledger,updated_at:ledger.updated}}) as T
+    }
+  }
   return losslessOf({...raw,ok:true,action}) as T
 }

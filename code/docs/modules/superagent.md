@@ -307,11 +307,11 @@ Stage: PENDING → READY → RUNNING → REVIEW → PASSED
 ### 4.4 重试
 
 - 入口仅 `BLOCKED` / `REVIEW`。
-- `new-session`：同一 Assignment，追加 Session，`attempt+1`。
+- `new-session`：同一 Assignment，追加 Session，`attempt+1`。 重派同步当前步骤及阶段为 RUNNING，失败回写 FAILED；历史步骤与证据不修改。
 - `reassign`：新建 Assignment，可换 Agent。
 - `resume`：仅人工接管后使用。
 - 同一 Ticket 的旧 Session 永久保留，详情页全部可见。
-- `maxAttempts` 默认 3；达到后保持 `BLOCKED`，提示拆分新 Ticket，不自动创建。
+- `maxAttempts` 默认 3，按当前步骤（旧任务按阶段）独立计数，含首次执行与历史 Session；派工 `attempt` 保持全局序号。达到后保持 `BLOCKED`，提示拆分新 Ticket，不自动创建。
 - 槽位已满时，重试把 Ticket 置回 `READY` 并写 `queuedAt` 排队，不丢重试意图；出队后以新 Assignment 执行。排队期间仍可 `pause` / `cancel`。重试前必须先经统一停止协议确认旧执行已停止、旧隔离已确认释放；停止超时、无法观察或释放失败时不创建新 Session、不覆盖所有权，Ticket 转 `BLOCKED` 并记录 `RETRY_STOP_UNCONFIRMED`。
 
 ## 5. 数据与持久化
@@ -472,7 +472,7 @@ Worker 通过唯一受控工具 `dsh_superagent_git` 执行标准 Git 流程，�
 effective = ticketPolicy ∩ hostCeiling ∩ activeMandates
 ```
 
-- 默认 Worker `workspace-write`、主控 `read-only`，策略网络关闭；Windows 原生沙箱仅限制写，不保证读或网络隔离。隔离验收在独立宿主 `dev-workbench.config` 明确启用 `strictNativeToolScope: true`（默认 false，仅为兼容旧宿主）：主控限绑定项目的工作台工具；Worker 校验分派/租约/项目，原生文件只读租约内显式普通绝对路径，开发/设计写租约可写限定文件；禁止链接、凭据/Git 元数据、工作区覆盖、通用命令、递归扫描、未知工具、Worker Git 和任意测试收集/执行，硬拒绝不可审批覆盖，必要操作走明确人工门禁。此为工具级约束，不保证对抗并发文件替换/恶意子进程；要求任意代码执行且严格读隔离时须独立且经验证的容器/虚拟机/远程执行世界。
+- 默认 Worker `workspace-write`、主控 `read-only`，策略网络关闭；Windows 原生沙箱仅限制写，不保证读或网络隔离。隔离验收在独立宿主 `dev-workbench.config` 明确启用 `strictNativeToolScope: true`（默认 false，仅为兼容旧宿主）：主控限绑定项目的工作台工具；Worker 校验分派/租约/项目，原生文件只读租约内显式普通绝对路径（物理目录使用由完整租约 ID 派生的固定短名；旧租约清理验证 data/report 根与 worktree 的确定性布局，路径不一致保留现场），开发/设计写租约可写限定文件；禁止链接、凭据/Git 元数据、工作区覆盖、通用命令、递归扫描、未知工具、Worker Git 和任意测试收集/执行，硬拒绝不可审批覆盖，必要操作走明确人工门禁。此为工具级约束，不保证对抗并发文件替换/恶意子进程；要求任意代码执行且严格读隔离时须独立且经验证的容器/虚拟机/远程执行世界。
 - 配置默认值：
 
 ```text
@@ -497,10 +497,10 @@ artifactsSubdir: .dev-workbench/superagent
 ### 7.3 角色策略
 
 - Worker 拒绝：`ask_user`、`present`、`plan`、`schedule_*`、`workflow`、`spawn_teammate`、`subagent*`、`send_message`、`wait_agent`、`list_agents`、`team_task_*`、`run_code`。
-- 主控拒绝全部 Workbench 写工具与正式运行；Worker 默认同样拒绝，唯一例外是 `design` 阶段允许 `dsh_dev_create_proposal` 与 `dsh_dev_revise_proposal`（方案只写 draft）。
+- 主控拒绝全部 Workbench 写工具与正式运行；Worker 默认同样拒绝，例外仅为 design 阶段 proposal Draft 与 requirements 阶段当前执行步骤的已分派需求作者（requirement-engineer）通过版本服务创建 Draft。
   其余写工具与正式运行始终拒绝：
-  `dsh_dev_start_run`、`dsh_dev_stop_run`、`dsh_dev_create_*`（proposal 除外）、`dsh_dev_update_*`、`dsh_dev_delete_*`、`dsh_dev_import_openapi`、`dsh_dev_write_environment`、`dsh_dev_upload_*`、`dsh_dev_prepare_project_init`、`dsh_dev_execute_project_init`、`dsh_dev_review_*`、`dsh_dev_confirm_*`。
-- 需求阶段的产品 Worker 通过 `requirement-writing` 技能直接写 `requirements.yaml`（只允许 draft）与模块 README；主控不代写。active 需求正文修改始终由人完成。
+  `dsh_dev_start_run`、`dsh_dev_stop_run`、`dsh_dev_create_*`（受控 proposal/requirement Draft 除外）、`dsh_dev_update_*`、`dsh_dev_delete_*`、`dsh_dev_import_openapi`、`dsh_dev_write_environment`、`dsh_dev_upload_*`、`dsh_dev_prepare_project_init`、`dsh_dev_execute_project_init`、`dsh_dev_review_*`、`dsh_dev_confirm_*`。
+- 需求阶段必须调用 `dsh_dev_create_requirement_draft`，校验当前 Ticket/Assignment/Step/Session/项目、expectedRevision、idempotencyKey；仅允许新 Draft 或已关联需求的新候选版本，不允许 releaseId、审批、启用或旧台账直写；汇报准确 requirementId、requirementVersionId 与证据。
 - 允许 `dsh_dev_get_*`、`dsh_dev_list_*`、`dsh_dev_read_*`；带 `projectId` 时必须等于 Ticket 的 `projectId`。
 - 命令层拒绝：`dev_workbench.cli` 的 `start-run`/`run`/归档写入、`pytest` 归档命令、`git commit/push/merge/rebase/reset --hard`、部署/上传、`rm -rf`。Git 写操作只允许 6.7 的 `dsh_superagent_git`；shell 绕过仍硬拒绝。
 - 不使用 `tools.restrict` 移除预设内工具；全部由 guard 按工具名拒绝。
