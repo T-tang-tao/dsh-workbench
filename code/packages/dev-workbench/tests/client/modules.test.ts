@@ -95,6 +95,21 @@ describe('test engineer module content', () => {
     expect(html).not.toContain('项目清单未提供状态字段')
     expect(html).toMatch(/数据更新 \d{4}-\d{2}-\d{2} \d{2}:\d{2}/)
   })
+  it('forwards the ticket workflow service into the decision cockpit and distinguishes loading from a true empty list', async () => {
+    const { store, props } = await fixture()
+    await store.loadCockpit()
+    const empty = { ...cockpitView(), todos: [] }
+    const services = { superagentProject: { workflow: vi.fn(async () => []), list: vi.fn(async () => []), open: vi.fn(async () => undefined) } } as unknown as AgentServices
+    const page = { ...props, state: { ...store.getSnapshot(), cockpit: empty, tasks: [] }, services }
+    expect(Cockpit(page).props.services).toBe(services)
+    const pending = renderToStaticMarkup(React.createElement(Cockpit, page))
+    expect(pending).toContain('正在读取任务单')
+    expect(pending).not.toContain('目前没有待处理事项')
+    expect(pending).not.toContain('待我决定 (0)')
+    const unavailable = renderToStaticMarkup(React.createElement(Cockpit, { ...page, services: undefined }))
+    expect(unavailable).toContain('任务单服务暂不可用')
+    expect(unavailable).not.toContain('目前没有待处理事项')
+  })
   it('keeps unknown cockpit metrics apart from real zeroes and never fabricates a project state', async () => {
     const { store, props } = await fixture()
     await store.loadCockpit()

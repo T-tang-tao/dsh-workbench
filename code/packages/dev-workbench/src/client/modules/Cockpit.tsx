@@ -27,6 +27,7 @@ export async function openTicketTodo(todo: CockpitTodo, deps: {
 }): Promise<void> {
   if (!deps.accessible(todo.projectId)) { deps.fail('该任务所属项目当前不可访问，可能已被移除或超出权限范围。'); return }
   await deps.selectProject(todo.projectId)
+  if (!deps.accessible(todo.projectId)) { deps.fail("该任务所属项目已不可访问，请刷新后重试。"); return }
   await deps.open(todo.projectId, todo.id)
 }
 
@@ -139,8 +140,8 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
   const tasks = state.tasks
   const loading = state.loading.includes('cockpit')
   const taskLoading = state.loading.includes('tasks')
-  const [ticketInputs, setTicketInputs] = useState<import('./collab.js').PendingTicketInput[]>([])
-  const [ticketError, setTicketError] = useState(false)
+  const [ticketRead, setTicketRead] = useState<{ key: string; status: 'loading' | 'ready' | 'error'; inputs: import('./collab.js').PendingTicketInput[] }>({ key: '', status: 'loading', inputs: [] })
+  const [ticketRefresh, refreshTickets] = useState(0)
   const [now, setNow] = useState(() => Date.now())
   const accessible = (projectId: string): boolean => !!state.workspace?.projects.some(project => project.id === projectId)
   const superagentProjects = services?.superagentProject
@@ -148,19 +149,23 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
     const timer = window.setInterval(() => { if (document.visibilityState === 'visible') setNow(Date.now()) }, 60000)
     return () => window.clearInterval(timer)
   }, [])
+  const ticketReadKey = `${cockpit?.generatedAt ?? ''}:${projects.map(project => project.id).join('|')}:${ticketRefresh}`
+  const ticketAvailable = !!superagentProjects?.workflow
+  const ticketReady = projects.length === 0 || (ticketAvailable && ticketRead.key === ticketReadKey && ticketRead.status === 'ready')
+  const ticketError = projects.length > 0 && ticketAvailable && ticketRead.key === ticketReadKey && ticketRead.status === 'error'
+  const ticketLoading = !ticketReady && ticketAvailable && !ticketError
   useEffect(() => {
-    if (!superagentProjects?.workflow || !cockpit) return
+    if (!superagentProjects?.workflow || !cockpit || !projects.length) return
     let cancelled = false
+    setTicketRead({ key: ticketReadKey, status: 'loading', inputs: [] })
     void Promise.all(projects.map(project => superagentProjects.workflow!(project.id)))
       .then(groups => {
-        if (cancelled) return
-        setTicketInputs(groups.flat())
-        setTicketError(false)
+        if (!cancelled) setTicketRead({ key: ticketReadKey, status: 'ready', inputs: groups.flat() })
       })
-      .catch(() => { if (!cancelled) { setTicketError(true); setTicketInputs([]) } })
+      .catch(() => { if (!cancelled) setTicketRead({ key: ticketReadKey, status: 'error', inputs: [] }) })
     return () => { cancelled = true }
-  }, [cockpit?.generatedAt, projects.map(project => project.id).join('|'), superagentProjects])
-  const ticketTodos = useMemo(() => pendingTodos(ticketInputs, now, id => projects.find(project => project.id === id)?.name || id), [ticketInputs, now, projects])
+  }, [ticketReadKey, superagentProjects])
+  const ticketTodos = useMemo(() => pendingTodos(ticketReady && ticketRead.key === ticketReadKey ? ticketRead.inputs : [], now, id => projects.find(project => project.id === id)?.name || id), [ticketRead, ticketReadKey, ticketReady, now, projects])
   const mine = useMemo(() => [...todosForRole(cockpit?.todos || [], role), ...ticketTodos], [cockpit, role, ticketTodos])
   // 首页只给最靠前的五条：再多就变成第二张台账表，用户又要在列表里找重点。
   const waiting = mine.slice(0, 5)
@@ -172,9 +177,13 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
     if (String(todo.source) === TICKET_TODO_SOURCE) {
       if (!superagentProjects) { store.fail('任务服务暂不可用，无法打开看板。'); return }
       void openTicketTodo(todo, {
-        accessible,
+        accessible: id => !!store.getSnapshot().workspace?.projects.some(project => project.id === id),
         selectProject: id => store.selectProject(id),
-        open: (projectId, ticketId) => superagentProjects.open(projectId, ticketId),
+        open: async (projectId, ticketId) => {
+          if (store.getSnapshot().filters.projectId !== projectId) { store.fail('项目切换未完成，请重试。'); return }
+          store.openAgentCenter(projectId, ticketId)
+          navigate('agent-center')
+        },
         fail: message => store.fail(message),
       })
       return
@@ -192,7 +201,10 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
 
   const reload = (): void => {
     if (loading) return
-    void store.loadCockpit()
+    const previousGeneratedAt = cockpit?.generatedAt
+    void store.loadCockpit().then(() => {
+      if (store.getSnapshot().cockpit?.generatedAt === previousGeneratedAt) refreshTickets(value => value + 1)
+    })
     if (!tasks || taskLoading === false) void store.loadTasks(true)
   }
 
@@ -222,10 +234,11 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
 
         <section className="twb-card" aria-label="等我决定">
           <div className="twb-section-head">
-            <div><h2><TriangleAlert size={18} />待我决定 ({mine.length})</h2></div>
+            <div><h2><TriangleAlert size={18} />待我决定 ({ticketReady ? mine.length : `已读取 ${mine.length}`})</h2></div>
             <div className="twb-flags"><span className="twb-muted">数据更新 {formatTime(cockpit.generatedAt)}</span><button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button></div>
           </div>
-          {role === 'delivery' && !ticketTodos.length
+          {!ticketReady && !ticketError && <p className="twb-muted" role="status">{ticketLoading ? '正在读取任务单…' : '任务单服务暂不可用，仅显示已读取资产事项。'}</p>}
+          {!ticketReady && !mine.length ? null : role === 'delivery' && !ticketTodos.length
             ? <Empty title="交付角色没有独立待办来源" action={<button onClick={() => navigate('projects')}>看项目总览的风险</button>}><p>上线前要看的未关闭缺陷与高风险未覆盖在「项目总览」的风险列；代码变更在「交付」域。</p></Empty>
             : !mine.length
               ? <Empty title={role === 'all' ? '目前没有待处理事项' : `没有属于「${ROLE_LABELS[role]}」的待处理事项`}><p>当前没有需要处理的问题、缺陷、方案或待评审用例。</p></Empty>
@@ -366,5 +379,5 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
 
 /** 待我决定：先给「现在要做什么」，项目细节从项目总览下钻。 */
 export function Cockpit(props: ModuleProps) {
-  return <MyWork store={props.store} state={props.state} navigate={props.navigate} />
+  return <MyWork store={props.store} state={props.state} navigate={props.navigate} services={props.services} />
 }

@@ -97,6 +97,17 @@ describe('REQ-006 渲染/交互级待决', () => {
     })
     expect(order).toEqual(['select', 'open'])
   })
+  it('refuses to navigate if project access disappears while selecting it', async () => {
+    let accessible = true
+    const actions: string[] = []
+    await openTicketTodo(todo, {
+      accessible: () => accessible,
+      selectProject: async () => { accessible = false },
+      open: async () => { actions.push('open') },
+      fail: () => { actions.push('fail') },
+    })
+    expect(actions).toEqual(['fail'])
+  })
   it('AC-004 项目不可访问时按钮禁用', () => {
     const html = renderToStaticMarkup(React.createElement(TicketTodoButton, { todo, accessible: false, onOpen: noop }))
     expect(html).toContain('disabled')
