@@ -3,7 +3,7 @@ import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { Settings2 } from 'lucide-react'
 import type { RuntimeStatus } from '../../shared/api.js'
 import { errorText } from '../api.js'
-import { useDialogFocus } from '../ui.js'
+import { dialogKeys, useDialogFocus } from '../ui.js'
 import { RuntimeSetup } from './RuntimeSetup.js'
 
 /** 宿主级插件配置：资产工作区与可选的 Python 高级覆盖。 */
@@ -150,11 +150,12 @@ export function FirstRunSetup({ form, resolvedRoot, probe, onDone, runtime, onRe
   onRetryRuntime?: () => void
 }) {
   const element = useDialogFocus<HTMLDivElement>()
+  const dismiss = (): void => { markFirstRunSetupSeen(); onDone(false) }
   return <div className="twb-project-backdrop">
-    <div ref={element} tabIndex={-1} className="twb-project-dialog twb-first-run-dialog" role="dialog" aria-modal="true" aria-label="首次设置项目数据">
+    <div ref={element} tabIndex={-1} className="twb-project-dialog twb-first-run-dialog" role="dialog" aria-modal="true" onKeyDown={dialogKeys(element, dismiss)} aria-label="首次设置项目数据">
       <div className="twb-project-heading"><div><h2><Settings2 size={18} />首次使用：设置项目数据</h2><p>选择项目数据目录即可开始。Python Runtime 由 Workbench 自动准备，无需预先安装或填写解释器。默认值取自当前用户目录下的 <code>.dsh/dsh-workbench/project</code>。</p></div></div>
       <ConnectionSettings form={form} resolvedRoot={resolvedRoot} probe={probe} confirmMode runtime={runtime} onRetryRuntime={onRetryRuntime} onSaved={() => { markFirstRunSetupSeen(); onDone(true) }} />
-      <footer className="twb-agent-dialog-actions"><span className="twb-muted">之后可在页头「项目配置」里随时修改；Python 解释器仅作为高级覆盖。</span><button type="button" onClick={() => { markFirstRunSetupSeen(); onDone(false) }}>稍后配置</button></footer>
+      <footer className="twb-agent-dialog-actions"><span className="twb-muted">之后可在页头「项目配置」里随时修改；Python 解释器仅作为高级覆盖。</span><button type="button" onClick={dismiss}>稍后配置</button></footer>
     </div>
   </div>
 }

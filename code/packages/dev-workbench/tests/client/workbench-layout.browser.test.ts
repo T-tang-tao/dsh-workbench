@@ -402,3 +402,22 @@ it.skipIf(!browser)('keeps real-length requirement and case IDs selectable witho
     expect(rows[1].tableScroll).toBeGreaterThan(0)
   } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
 }, 25_000)
+
+it.skipIf(!browser)('keeps first-run configuration keyboard focus inside and Escape dismisses without saving', async () => {
+  const work=join(root,'packages/dev-workbench'),scratch=join(root,'..','tmp','workbench-first-run-201','scratch')
+  await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'focus-'));const target=join(home,'fixture.html')
+  try {
+    const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
+      "import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {FirstRunSetup} from './src/client/modules/ConnectionSettings.tsx';import {dialogFocusable} from './src/client/ui.tsx';",
+      "const snap={status:'ready',writable:true,value:{workspaceRoot:'D:/synthetic/project',pythonExecutable:'python'},revision:7};let writes=0,disposition=null;const form={getSnapshot:()=>snap,subscribe:()=>()=>{},mutate:async()=>{writes++;return true}};",
+      "function Fixture(){const [open,setOpen]=useState(false);return <><button id='trigger' onClick={()=>setOpen(true)}>Open</button><button id='outside'>Outside</button>{open&&<FirstRunSetup form={form} onDone={saved=>{disposition=saved;setOpen(false)}}/>}</>}",
+      "createRoot(document.querySelector('main')).render(<Fixture/>);const d=()=>document.querySelector('.twb-first-run-dialog');const el=id=>document.getElementById(id);const key=(k,shiftKey=false)=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:k,shiftKey,bubbles:true,cancelable:true}));",
+      "const start=()=>{if(!el('trigger')){setTimeout(start,20);return}el('trigger').focus();el('trigger').click();setTimeout(()=>{const modal=d();const controls=dialogFocusable(modal);const initial=modal.contains(document.activeElement);controls.at(-1).focus();const forward=key('Tab');const wrapForward=document.activeElement===controls[0];controls[0].focus();const back=key('Tab',true);const wrapBack=document.activeElement===controls.at(-1);controls[0].focus();key('Escape');setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({initial,forward,wrapForward,back,wrapBack,closed:!d(),restored:document.activeElement===el('trigger'),disposition,writes});},50)},90)};setTimeout(start,30);",
+    ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
+    const css=await readFile(join(root,'packages/dev-workbench/src/client/styles.css'),'utf8')
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><main class="twb"></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>','utf8')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--virtual-time-budget=1700','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+    const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy()
+    expect(JSON.parse(raw!)).toEqual({initial:true,forward:false,wrapForward:true,back:false,wrapBack:true,closed:true,restored:true,disposition:false,writes:0})
+  }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
+},25000)
