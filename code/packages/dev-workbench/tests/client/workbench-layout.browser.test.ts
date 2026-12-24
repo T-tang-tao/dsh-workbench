@@ -509,3 +509,19 @@ it.skipIf(!browser)('distinguishes linked ticket plan from Work plan and refresh
     expect(JSON.parse(raw!)).toEqual({first:{label:'关联任务单计划（只读 · 1）',source:true,paused:true,step:true,stale:true},unknown:true,oldVisible:false,updated:true,shared:true,calls:2})
   }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
 },25000)
+it.skipIf(!browser)('gates document intake on trimmed title and body before allowing any handoff',async()=>{
+  const work=join(root,'packages/dev-workbench'),scratch=join(root,'..','tmp','workbench-intake-validation','scratch')
+  await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'intake-'));const target=join(home,'fixture.html')
+  try {
+    const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
+      "import React from 'react';import {createRoot} from 'react-dom/client';import {RequirementIntakeDialog} from './src/client/modules/RequirementIntakeDialog.tsx';",
+      "const handoffs=[];let closed=0;createRoot(document.querySelector('main')).render(<RequirementIntakeDialog onAgent={x=>handoffs.push(x)} onClose={()=>closed++} release={{releaseId:'R1',releaseName:'Release 1'}}/>);",
+      "const dialog=()=>document.querySelector('[role=dialog]');const button=()=>dialog().querySelector('.twb-primary');const set=(el,v)=>{Object.getOwnPropertyDescriptor(el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(el,v);el.dispatchEvent(new Event('input',{bubbles:true}));};const delay=()=>new Promise(r=>setTimeout(r,30));",
+      "const start=async()=>{if(!dialog()){setTimeout(start,20);return}const title=dialog().querySelector('input'),body=dialog().querySelector('textarea');const empty=button().disabled;set(title,'   ');set(body,'  '+ 'x'.repeat(20)+'  ');await delay();const whitespace=button().disabled;button().click();await delay();const blocked=handoffs.length===0&&closed===0;set(title,'  valid title  ');set(body,'  '+ 'x'.repeat(19)+'  ');await delay();const short=button().disabled;set(body,'  '+ 'x'.repeat(20)+'  ');await delay();const ready=!button().disabled;button().click();await delay();document.querySelector('#result').textContent=JSON.stringify({empty,whitespace,blocked,short,ready,closed,calls:handoffs.length,release:handoffs[0]?.releaseId,title:handoffs[0]?.documentIntake?.title,body:handoffs[0]?.documentIntake?.content});};setTimeout(start,20);",
+    ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><main></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>','utf8')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--virtual-time-budget=2000','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+    const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy()
+    expect(JSON.parse(raw!)).toEqual({empty:true,whitespace:true,blocked:true,short:true,ready:true,closed:1,calls:1,release:'R1',title:'valid title',body:'x'.repeat(20)})
+  }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
+},25000)

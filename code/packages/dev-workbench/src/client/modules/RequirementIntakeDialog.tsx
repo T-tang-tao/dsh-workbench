@@ -15,17 +15,13 @@ export function RequirementIntakeDialog({ onAgent, onClose, release }: {
   const [title, setTitle] = useState('')
   const [source, setSource] = useState('')
   const [content, setContent] = useState('')
-  const [error, setError] = useState('')
   const trimmed = content.trim()
-  const ready = trimmed.length >= INTAKE_DOCUMENT_MIN && trimmed.length <= INTAKE_DOCUMENT_MAX
+  const titleReady = !!title.trim()
+  const ready = titleReady && trimmed.length >= INTAKE_DOCUMENT_MIN && trimmed.length <= INTAKE_DOCUMENT_MAX
   const submit = () => {
     if (!ready) return
-    if (!title.trim()) setError('请填写文档标题，便于需求 source 追溯。')
-    else {
-      setError('')
-      onAgent(documentIntakeTask({ title, source, content: trimmed, ...(release ? { releaseId: release.releaseId, releaseName: release.releaseName } : {}) }))
-      onClose()
-    }
+    onAgent(documentIntakeTask({ title, source, content: trimmed, ...(release ? { releaseId: release.releaseId, releaseName: release.releaseName } : {}) }))
+    onClose()
   }
   return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
     <div ref={element} tabIndex={-1} className="twb-project-dialog twb-req-form twb-intake-dialog" role="dialog" aria-modal="true" aria-label="导入需求文档" onKeyDown={dialogKeys(element, onClose)}>
@@ -38,7 +34,7 @@ export function RequirementIntakeDialog({ onAgent, onClose, release }: {
       </div>
       <div className="twb-req-fields">
         <div className="twb-form-grid">
-          <Field title="文档标题（必填）"><input aria-label="需求文档标题" value={title} maxLength={200} placeholder="例如：订单导出需求 V1.2" onChange={event => setTitle(event.target.value)} /></Field>
+          <Field title="文档标题（必填）"><input aria-label="需求文档标题" value={title} maxLength={200} placeholder="例如：订单导出需求 V1.2" onChange={event => setTitle(event.target.value)} required />{!titleReady && <small className="twb-muted" role="status">请填写文档标题，便于需求来源追溯。</small>}</Field>
           <Field title="来源（可选）"><input aria-label="需求文档来源" value={source} placeholder="文件路径、链接或产品确认记录" onChange={event => setSource(event.target.value)} /></Field>
         </div>
         <Field title={`需求文档正文（至少 ${INTAKE_DOCUMENT_MIN} 字）`}>
@@ -46,7 +42,6 @@ export function RequirementIntakeDialog({ onAgent, onClose, release }: {
           <small className="twb-muted" role="status">{trimmed.length}/{INTAKE_DOCUMENT_MAX}{trimmed.length > 0 && trimmed.length < INTAKE_DOCUMENT_MIN ? ` · 还差 ${INTAKE_DOCUMENT_MIN - trimmed.length} 字` : ''}</small>
         </Field>
         <p className="twb-muted">落库顺序：Agent 先给转换表与影响模块；模块产品文档为 <code>active</code> 后才允许逐条保存 Draft 需求。文档缺失时先到文档页用「Agent 梳理产品」补齐并评审。</p>
-        {error && <p className="twb-tone-red" role="alert">{error}</p>}
       </div>
       <div className="twb-project-actions">
         <button onClick={onClose}>取消</button>
