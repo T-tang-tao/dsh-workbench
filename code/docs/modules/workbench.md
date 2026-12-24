@@ -142,6 +142,7 @@ Host 新增只读 Remote `releases(projectId)`，由 Python `dev_workbench.relea
 
 页面只读 Git：不提供 push、PR、merge、建分支按钮，也不调用任何 Git 写工具；处理卡点交给 Agent 并在会话中由人确认。台账可写但边界固定：`releases.yaml` 顶层 `revision` 是写入 CAS 依据，每次成功写入加一；Host 工具 `dsh_dev_save_release_plan` 只写 `status: draft`，用于新建版本、调整需求集合与分支声明，需求 ID 必须存在且同一版本不重复，冲突返回 `RELEASE_LEDGER_CONFLICT`；`dsh_dev_set_release_status` 仅人可操作，Host 拒绝 Agent 会话，`active` 要求需求集合非空，`released` 要求人工确认基线合并证据，只追加 `changes`。台账结构错误、需求 ID 不存在、重复纳入与状态非法按 `RELEASE_LEDGER_INVALID` / `RELEASE_REQUIREMENT_UNKNOWN` / `RELEASE_REQUIREMENT_DUPLICATE` 报告；Git 不可用与未获取远端只降级为待确认，不让整页审计失败。
 
+版本仓库采用维护人显式登记的 GitHub `owner/repo`（规范化小写），不从当前 HEAD、Worker 参数或本机 origin 自动写入。当前项目 `source.repo` 解析到的精确源码仓库 origin 只作登记建议；维护人选择并保存后，Host 独立核实仓库与分支。旧计划未登记仍可读取、保存草稿，分支进度标为本地参考，不允许版本 Git 写入或发布证据登记。已登记版本的仓库、集成/最终分支与负责人仅人可调整，已发布/归档仓库身份不可改写；旧证据不回填身份。登记仓库与源码 origin 不一致或无法核实（含多 origin）显示待确认，不能从资产仓库的同名分支推断代码合并；发布证据保存精确仓库、Commit、基线 Commit、安装包 SHA-256 与验收证据。离线查看不 fetch、不上传、不合并。
 ### 需求写作与版本关联（2026-11-27）
 
 写需求表单支持「不关联版本 / 加入现有 draft 或 active 版本 / 内联新建版本」。选择版本时，表单把 `releaseId` 交给需求 Agent；`dsh_dev_create_requirement_draft` 增加可选 `releaseId`，先预校验版本存在且状态可写，再保存需求 Draft，最后在项目写锁内把 `requirement_id` 追加到版本集合并递增 revision；返回 `releaseJoined=false` 时必须显示未关联，Agent 不得声称已加入。版本状态仍只由人推进。

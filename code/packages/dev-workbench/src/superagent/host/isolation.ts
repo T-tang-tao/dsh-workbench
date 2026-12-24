@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { integrationWorkspaceRestored, remoteUrl, taskBranch } from './git.ts'
+import { assertExactGitRoot, integrationWorkspaceRestored, remoteUrl, taskBranch } from './git.ts'
 import { parseGitHubRemote } from './gh.ts'
 import type { IsolationRecord } from './schema.ts'
 import type { Store } from './store.ts'
@@ -16,6 +16,9 @@ export interface IsolationRequest {
   assignmentId: string
   sessionId: string
   projectRoot: string
+  /** Host-verified version source checkout, distinct from project asset/control root. */
+  sourceCheckoutPath?: string
+  versionRepository?: string
   intent: IsolationIntent
   port?: number
   cleanup?: IsolationRecord['cleanup']
@@ -410,7 +413,9 @@ export class ExecutionIsolationManager {
     // 检查 → 创建租约目录 → 写 lease.json → 落库必须原子，否则两个并发写请求
     // 会同时通过“无冲突”检查，突破同项目写互斥。
     const port = request.port
-    const repository = request.intent !== 'read' ? await repositoryIdentity(request.projectRoot) : undefined
+    const sourceRoot = request.sourceCheckoutPath ? await assertExactGitRoot(request.sourceCheckoutPath) : request.projectRoot
+    const repository = request.intent !== 'read' || request.sourceCheckoutPath ? await repositoryIdentity(sourceRoot) : undefined
+    if (request.sourceCheckoutPath && (!request.seedCommit || !request.versionRepository || repository !== request.versionRepository)) throw new Error('Version isolation source repository mismatch')
     const acquireRoot = () => this.withLock(this.projectLocks, resolve(request.projectRoot).toLowerCase(), () => this.acquireLocked(request, repository))
     const acquireProject = () => repository ? this.withLock(this.repositoryLocks, repository, acquireRoot) : acquireRoot()
     if (port === undefined) return acquireProject()
@@ -430,15 +435,17 @@ export class ExecutionIsolationManager {
     const ticketId = safeIsolationSegment(request.ticketId, '任务单编号')
     const assignmentId = safeIsolationSegment(request.assignmentId, 'Assignment ID')
     const sessionId = safeIsolationSegment(request.sessionId, 'Session ID')
-    if (request.intent !== 'read' && !request.projectRoot.trim()) throw new Error('项目根目录为空，已拒绝写入隔离')
+    const strictProjectRoot = request.intent !== 'read' || request.seedCommit !== undefined || request.sourceCheckoutPath !== undefined
+    if (strictProjectRoot && !request.projectRoot.trim()) throw new Error('项目根目录为空，已拒绝写入隔离')
     const projectRoot = resolve(request.projectRoot)
+    const sourceRoot = request.sourceCheckoutPath ? await assertExactGitRoot(request.sourceCheckoutPath) : projectRoot
     // lstat for writes: a directory-copy root must not be a symlink to the shared source.
-    const projectStat = await (request.intent === 'read' ? stat : lstat)(projectRoot).catch(() => undefined)
-    if (request.intent !== 'read' && !projectStat?.isDirectory()) {
+    const projectStat = await (strictProjectRoot ? lstat : stat)(projectRoot).catch(() => undefined)
+    if (strictProjectRoot && !projectStat?.isDirectory()) {
       throw new Error('项目根目录不存在、不可访问或不是目录，已拒绝写入隔离')
     }
     const scope = request.gitScope
-    if (request.intent !== 'read' && repository !== await repositoryIdentity(projectRoot)) throw new Error('Git repository identity changed during reservation')
+    if ((request.intent !== 'read' || request.sourceCheckoutPath) && repository !== await repositoryIdentity(sourceRoot)) throw new Error('Git repository identity changed during reservation')
     if (scope && (request.intent !== 'write' || !request.seedCommit || request.createWorktree === false ||
       !repository || scope.repository !== repository || scope.branch !== taskBranch(ticketId))) {
       throw new Error('Invalid version Git write scope: repository, task branch or exact commit mismatch')
@@ -461,10 +468,10 @@ export class ExecutionIsolationManager {
     }
 
     if (request.seedCommit !== undefined) {
-      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(request.seedCommit) || request.createWorktree === false || !await isGitRepository(projectRoot)) {
+      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(request.seedCommit) || request.createWorktree === false || !await isGitRepository(sourceRoot)) {
         throw new Error('Version isolation requires a valid exact Git commit')
       }
-      const probe = await runGit(projectRoot, ['rev-parse', '--verify', `${request.seedCommit}^{commit}`])
+      const probe = await runGit(sourceRoot, ['rev-parse', '--verify', `${request.seedCommit}^{commit}`])
       if (probe.code !== 0 || probe.stdout.trim() !== request.seedCommit) throw new Error('Version isolation seed commit unavailable')
     }
     const isolationId = `iso-${ticketId}-${assignmentId}-${sessionId}`
@@ -494,12 +501,16 @@ export class ExecutionIsolationManager {
     let executionRoot = projectRoot
     let repoRoot: string | undefined
     let actualWorktree: string | undefined
-    const git = Boolean(projectStat?.isDirectory()) && await isGitRepository(projectRoot)
+    const git = Boolean(projectStat?.isDirectory()) && await isGitRepository(sourceRoot)
+    if (request.seedCommit && !git) {
+      await rm(leaseRoot, { recursive: true, force: true })
+      throw new Error('Version isolation source repository no longer available')
+    }
     const checkpoints = git ? [] : await this.directoryCheckpoints(request)
     if (git && request.createWorktree !== false && (request.intent !== 'read' || request.seedCommit)) {
       const created = this.createWorktreeHook
-        ? await this.createWorktreeHook(projectRoot, worktreePath)
-        : (await runGit(projectRoot, worktreeGitArgs('add', worktreePath, request.seedCommit))).code === 0
+        ? await this.createWorktreeHook(sourceRoot, worktreePath)
+        : (await runGit(sourceRoot, worktreeGitArgs('add', worktreePath, request.seedCommit))).code === 0
       if (!created) {
         await rm(leaseRoot, { recursive: true, force: true })
         throw new Error('无法创建独立 Git 工作树，已拒绝共享写入工作树')
@@ -514,7 +525,7 @@ export class ExecutionIsolationManager {
       mode = 'worktree'
       executionRoot = worktreePath
       actualWorktree = worktreePath
-      repoRoot = projectRoot
+      repoRoot = sourceRoot
     } else if (request.intent !== 'read' || checkpoints.length) {
       try {
         await copyDirectory(projectRoot, worktreePath)
@@ -536,7 +547,7 @@ export class ExecutionIsolationManager {
       executionRoot = worktreePath
     } else if (git) {
       mode = 'shared-readonly'
-      repoRoot = projectRoot
+      repoRoot = sourceRoot
     }
 
     if (request.port !== undefined) {
@@ -546,7 +557,7 @@ export class ExecutionIsolationManager {
       try {
         await mkdir(portLock)
       } catch (error) {
-        await this.cleanupWorktree(projectRoot, actualWorktree, mode)
+        await this.cleanupWorktree(sourceRoot, actualWorktree, mode)
         await rm(leaseRoot, { recursive: true, force: true })
         if ((error as { code?: string }).code === 'EEXIST') throw new Error(`端口 ${request.port} 已被另一个 Run 占用`)
         throw error
@@ -581,7 +592,7 @@ export class ExecutionIsolationManager {
       await this.store.putIsolation(record)
       return record
     } catch (error) {
-      await this.cleanupWorktree(projectRoot, actualWorktree, mode)
+      await this.cleanupWorktree(sourceRoot, actualWorktree, mode)
       await rm(leaseRoot, { recursive: true, force: true })
       throw error
     }
@@ -611,7 +622,7 @@ export class ExecutionIsolationManager {
     try {
       await this.preserveInterruptedTestDraft(record, leaseRoot)
       retainedOutputs = await this.preserveRunOutputs(record, leaseRoot)
-      await this.cleanupWorktree(record.projectRoot, record.worktreePath, record.mode)
+      await this.cleanupWorktree(record.repoRoot ?? record.projectRoot, record.worktreePath, record.mode)
       if (record.port !== undefined) {
         const portLock = assertPathWithin(join(projectBucket, 'ports'), join(projectBucket, 'ports', String(record.port)), '端口租约')
         const info = await lstat(portLock).catch(error => { if (error.code === 'ENOENT') return undefined; throw error })

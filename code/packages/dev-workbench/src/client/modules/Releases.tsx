@@ -124,10 +124,12 @@ function ReleaseDetail({ release, requirements, productModules, baseline, feedba
     <div className="twb-release-overview">
       <div className="twb-inline-actions">
         <Badge tone={releaseStatusTone(release.status)}>{releaseStatusLabel(release.status)}</Badge>
-        <Badge tone="blue">已合并 {progress.merged}/{progress.total}</Badge>
+        <Badge tone="blue">{release.repositoryStatus === 'confirmed' ? '' : '本地参考 · '}已合并 {progress.merged}/{progress.total}</Badge>
         <Badge tone={progress.unknown ? 'amber' : 'gray'}>待确认 {progress.unknown}</Badge>
-        <Badge tone="green">已进基线 {release.inBaselineCount}</Badge>
+        <Badge tone={release.repositoryStatus === 'confirmed' ? 'green' : 'gray'}>{release.repositoryStatus === 'confirmed' ? '' : '本地参考 · '}已进基线 {release.inBaselineCount}</Badge>
         {release.plannedAt ? <span className="twb-muted">计划于 {release.plannedAt}</span> : null}
+        <Badge tone={release.repositoryStatus === 'confirmed' ? 'green' : 'amber'}>{release.repositoryStatus === 'confirmed' ? '仓库已核实' : '仓库待确认'}</Badge>
+        <span className="twb-muted">版本仓库：{release.repository || '未登记'}{release.repositoryObserved && release.repositoryObserved !== release.repository ? `；当前源码：${release.repositoryObserved}` : ''}</span>
       </div>
       {progress.total
         ? <div className="twb-release-progress" role="progressbar" aria-label="需求合并进度" aria-valuenow={progress.merged} aria-valuemin={0} aria-valuemax={progress.total}>
@@ -222,7 +224,7 @@ export function Releases(props: ModuleProps) {
   const advancing = state.loading.includes('set-release-status')
   const refreshing = state.loading.includes('releases')
   const current = data.releases.find(release => release.releaseId === selected)
-  const startNew = () => { setEditing(emptyReleaseDraft()); setEditingExisting(false); setFormErrors([]) }
+  const startNew = () => { setEditing({ ...emptyReleaseDraft(), repositoryObserved: data?.repositoryObserved }); setEditingExisting(false); setFormErrors([]) }
   const startEdit = (release: ReleasePlanView) => { setEditing(releaseDraftFromView(release)); setEditingExisting(true); setFormErrors([]) }
   const save = async () => {
     if (!editing) return

@@ -297,10 +297,12 @@ export interface ReleaseEvidenceView extends ReleaseEvidenceInput {
   baselineBranch: string
   baselineCommit: string
   recordedAt: string
+  repository?: string
 }
 export interface ReleasePlanView {
   releaseId: string; name: string; status: ReleaseStatus; targetBranch: string; baselineBranch: string
   owner: string; plannedAt: string; notes: string
+  repository?: string; repositoryStatus?: "unregistered" | "unavailable" | "mismatch" | "confirmed"; repositoryObserved?: string
   evidence?: ReleaseEvidenceView
   requirements: ReleaseRequirementView[]; blockers: ReleaseBlocker[]
   mergedCount: number; inBaselineCount: number; unknownCount: number; checkedAt: string
@@ -315,7 +317,7 @@ export interface ReleasesSummary {
 /** 版本计划只读投影；Git 状态是派生值，不写回 releases.yaml。 */
 export interface ReleasesView {
   projectId: string; generatedAt: string; revision: number; ledgerPath: string; ledgerFound: boolean
-  git: ReleasesGitView; releases: ReleasePlanView[]; summary: ReleasesSummary
+  git: ReleasesGitView; releases: ReleasePlanView[]; summary: ReleasesSummary; repositoryObserved?: string
   errors: string[]; warnings: string[]
 }
 export interface ReleaseRequirementWrite {
@@ -331,6 +333,7 @@ export interface ReleasePlanWrite {
   idempotencyKey: string
   releaseId: string
   name: string
+  repository?: string
   targetBranch?: string
   baselineBranch?: string
   testAssetBranch?: string

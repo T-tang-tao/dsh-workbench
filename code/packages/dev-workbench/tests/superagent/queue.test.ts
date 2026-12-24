@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { readFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -143,7 +143,7 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
       },
     } as unknown as Runtime
 
-    const project = { id: 'demo', name: 'Demo', projectRoot: root }
+    const project = { id: 'demo', name: 'Demo', projectRoot: root, sourceCheckoutPath: root }
     const workbench = {
       available: () => true,
       projects: async () => [project],
@@ -259,19 +259,20 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     }
   })
 
-  it('dispatches independent version tasks in two workers without modifying original source or refs', async () => {
-    const git=(...args:string[])=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+  it('dispatches two version tasks from a separate registered source without modifying assets or original refs', async () => {
+    const source=join(root,'code');await mkdir(source);await writeFile(join(root,'asset-marker.txt'),'assets')
+    const git=(...args:string[])=>execFileSync('git',args,{cwd:source,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
     git('init','-b','main');git('config','user.name','Fixture');git('config','user.email','fixture@example.test')
-    await writeFile(join(root,'README.md'),'fixture')
+    await writeFile(join(source,'README.md'),'fixture')
     git('add','.');git('commit','-m','seed');git('branch','release/example')
     const seed=git('rev-parse','HEAD')
     git('remote','add','origin','https://github.com/fixture/repo.git')
     git('update-ref','refs/remotes/origin/release/example',seed)
     const deps=(service as unknown as {deps:ConstructorParameters<typeof SuperagentService>[0]}).deps
-    const ledger={projectId:'demo',revision:1,errors:[],git:{available:true,repos:[{root}]},releases:[{releaseId:'V1',status:'active',owner:'owner',targetBranch:'release/example',baselineBranch:'main',requirements:[{requirementId:'REQ-1',targetBranch:'release/example'},{requirementId:'REQ-2',targetBranch:'release/example'}]}]}
+    const ledger={projectId:'demo',revision:1,errors:[],git:{available:true,repos:[{root:source}]},releases:[{releaseId:'V1',status:'active',repository:'fixture/repo',repositoryStatus:'confirmed',owner:'owner',targetBranch:'release/example',baselineBranch:'main',requirements:[{requirementId:'REQ-1',targetBranch:'release/example'},{requirementId:'REQ-2',targetBranch:'release/example'}]}]}
     const leaseRoot=await mkdtemp(join(tmpdir(),'sa-scoped-queue-'))
     const manager=new ExecutionIsolationManager(store,{root:leaseRoot})
-    const scoped=new SuperagentService({...deps,config:{...deps.config,maxConcurrentWorkers:2},isolation:manager,workbench:{...deps.workbench,releaseTargetSnapshot:async()=>ledger as never}})
+    const scoped=new SuperagentService({...deps,config:{...deps.config,maxConcurrentWorkers:2},isolation:manager,workbench:{...deps.workbench,project:async()=>({id:'demo',name:'Demo',projectRoot:root,sourceCheckoutPath:source}),releaseTargetSnapshot:async()=>ledger as never}})
     const version=(id:string)=>({releaseId:'V1',ledgerRevision:1,repository:'fixture/repo',integrationBranch:'release/example',finalTarget:'main',owner:'owner',requirementIds:[id],initialBaseCommit:seed})
     try {
       for(const [id,req] of [['SA-V1','REQ-1'],['SA-V2','REQ-2']]) await store.putTicket(ticketOf(id,{links:[{kind:'requirement',id:req,title:req}],versionTarget:version(req)}))
@@ -281,6 +282,8 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
       expect(store.ticket('SA-V2')?.status).toBe('IN_PROGRESS')
       const leases=store.isolations().filter(row=>row.status==='leased')
       expect(leases).toHaveLength(2)
+      expect(leases.every(row=>row.repoRoot===source&&row.projectRoot===root)).toBe(true)
+      expect(await readFile(join(root,'asset-marker.txt'),'utf8')).toBe('assets')
       expect(new Set(leases.map(row=>row.executionRoot)).size).toBe(2)
       expect(leases.map(row=>row.gitScope?.branch).sort()).toEqual(['sa/sa-v1','sa/sa-v2'])
       expect(git('branch','--show-current')).toBe('main')
@@ -308,7 +311,7 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     git('switch','-c','sa/sa-handoff');await writeFile(join(root,'checkpoint.txt'),'handoff');git('add','.');git('commit','-m','checkpoint')
     const checkpoint=git('rev-parse','HEAD');git('push','origin','sa/sa-handoff');git('switch','main');git('branch','-D','sa/sa-handoff')
     const deps=(service as unknown as {deps:ConstructorParameters<typeof SuperagentService>[0]}).deps
-    const ledger={projectId:'demo',revision:1,errors:[],git:{available:true,repos:[{root}]},releases:[{releaseId:'V1',status:'active',owner:'owner',targetBranch:'release/example',baselineBranch:'main',requirements:[{requirementId:'REQ-1',targetBranch:'release/example'}]}]}
+    const ledger={projectId:'demo',revision:1,errors:[],git:{available:true,repos:[{root}]},releases:[{releaseId:'V1',status:'active',repository:'fixture/handoff',repositoryStatus:'confirmed',owner:'owner',targetBranch:'release/example',baselineBranch:'main',requirements:[{requirementId:'REQ-1',targetBranch:'release/example'}]}]}
     const isolatedRoot=await mkdtemp(join(tmpdir(),'sa-handoff-isolated-'))
     const manager=new ExecutionIsolationManager(store,{root:isolatedRoot})
     const scoped=new SuperagentService({...deps,isolation:manager,workbench:{...deps.workbench,releaseTargetSnapshot:async()=>ledger as never}})

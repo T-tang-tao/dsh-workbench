@@ -160,7 +160,7 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
     const workbench = {
       available: () => true,
       projects: async () => [],
-      project: async (id: string) => id === 'demo' ? { id, name: 'Demo', projectRoot: root } : undefined,
+      project: async (id: string) => id === 'demo' ? { id, name: 'Demo', projectRoot: root, sourceCheckoutPath: root } : undefined,
       assets: async () => ({}),
       releaseTargetSnapshot: async () => versionLedger ?? ({ projectId: 'demo', errors: [], releases: [] } as unknown as ReleasesView),
       run: async () => undefined,
@@ -235,7 +235,7 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
     git(root,['branch','release/example']); git(root,['update-ref','refs/remotes/origin/release/example','refs/heads/release/example'])
     git(root,['remote','add','origin','https://github.com/acme/demo.git'])
     versionLedger = { projectId: 'demo', revision: 4, errors: [], git: { available: true, repos: [{ root }] }, releases: [{
-      releaseId: 'V1', status: 'active', owner: 'owner', targetBranch: 'release/example', baselineBranch: 'main', requirements: [{ requirementId: 'REQ-1', targetBranch: 'release/example' }],
+      releaseId: 'V1', status: 'active', repository: 'acme/demo', repositoryStatus: 'confirmed', owner: 'owner', targetBranch: 'release/example', baselineBranch: 'main', requirements: [{ requirementId: 'REQ-1', targetBranch: 'release/example' }],
     }] } as unknown as ReleasesView
     const input = { projectId: 'demo', title: 'version work', goal: 'version work', autonomy: 'manual' as const,
       links: [{ kind: 'requirement' as const, id: 'REQ-1', title: 'one' }], acceptance: [{ text: 'done' }], requestId: 'version-create' }

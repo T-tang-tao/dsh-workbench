@@ -3,6 +3,8 @@ import type { ReleasePlanView, ReleasePlanWrite, ReleaseRequirementWrite, Releas
 export interface ReleaseDraft {
   releaseId: string
   name: string
+  repository?: string
+  repositoryObserved?: string
   targetBranch: string
   baselineBranch: string
   testAssetBranch: string
@@ -18,7 +20,7 @@ export function emptyReleaseDraft(): ReleaseDraft {
 
 export function releaseDraftFromView(release: ReleasePlanView): ReleaseDraft {
   return {
-    releaseId: release.releaseId, name: release.name, targetBranch: release.targetBranch, baselineBranch: release.baselineBranch,
+    releaseId: release.releaseId, name: release.name, repository: release.repository, repositoryObserved: release.repositoryObserved, targetBranch: release.targetBranch, baselineBranch: release.baselineBranch,
     testAssetBranch: '', owner: release.owner, plannedAt: release.plannedAt, notes: release.notes,
     requirements: release.requirements.map(row => ({
       requirementId: row.requirementId,
@@ -40,6 +42,8 @@ export function validateReleaseDraft(draft: ReleaseDraft, existingIds: readonly 
   if (!draft.name.trim()) errors.push('版本名必填')
   if (!draft.releaseId.trim()) errors.push('release_id 必填（本期由人填写）')
   if (!editing && existingIds.includes(draft.releaseId.trim())) errors.push('release_id 已存在')
+  const repository = draft.repository?.trim()
+  if (repository && (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || repository.split('/').some(part => part === '.' || part === '..'))) errors.push('版本仓库须为 GitHub owner/repo')
   const seen = new Set<string>()
   for (const row of draft.requirements) {
     if (seen.has(row.requirementId)) errors.push(`需求重复：${row.requirementId}`)
@@ -51,6 +55,7 @@ export function validateReleaseDraft(draft: ReleaseDraft, existingIds: readonly 
 export function releasePlanWrite(draft: ReleaseDraft, revision: number, idempotencyKey: string): Omit<ReleasePlanWrite, 'projectId'> {
   return {
     expectedRevision: revision, idempotencyKey, releaseId: draft.releaseId.trim(), name: draft.name.trim(),
+    ...(draft.repository?.trim() ? { repository: draft.repository.trim().toLowerCase() } : {}),
     targetBranch: draft.targetBranch.trim() || undefined, baselineBranch: draft.baselineBranch.trim() || undefined,
     testAssetBranch: draft.testAssetBranch.trim() || undefined, owner: draft.owner.trim() || undefined,
     plannedAt: draft.plannedAt.trim() || undefined, notes: draft.notes.trim() || undefined,

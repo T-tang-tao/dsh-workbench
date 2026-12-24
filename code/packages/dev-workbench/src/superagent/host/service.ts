@@ -1,7 +1,7 @@
 import { prRequirementVersionProofs } from './requirement-run-proof.ts'
 import { captureRequirementScope, sameRequirementScope, requirementScopeStatus } from './requirement-bindings.ts'
 import { confirmedMergeActor } from './gh.ts'
-import type { RequirementActivationEvent } from '../../shared/ports.ts'
+import type { RequirementActivationEvent, WorkbenchProject } from '../../shared/ports.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { buildAgentExtensions } from './extensions.ts'
@@ -10,7 +10,7 @@ import { sameSourceRevision, sourceRevision } from '../../shared/source-revision
 import type {
   AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView, MigrationCheckView,
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
-  ProjectOption, ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewCoverageItem, ReviewInput, ReviewView, SessionView,
+  ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewCoverageItem, ReviewInput, ReviewView, SessionView,
   PromptStateView, ReviewTargetKind, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, SavePromptsInput, StageName, StageState, SuperagentTeamView, SuperagentWorkspaceView,
   TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, VersionHandoffInput, VersionHandoffReceipt, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem, WorkspaceCapabilities, WorkControlView, WorkScenarioDraft,
 } from '../shared/api.ts'
@@ -20,7 +20,7 @@ import { capabilityCatalogOf } from './capabilities.ts'
 import { evaluate, formalRunStatus, type ReviewTarget } from './eval.ts'
 import { collectDevSideTestEvidence } from './devEvidence.ts'
 import { formalTestingBlocker, formalTestingEvidence, requiredFormalTestingStep, testingStepPurpose } from './testing-step.ts'
-import { IntegrationFailure, acceptVersionTaskHandoff, verifyReceivedVersionCheckpoint, assertLinkedGitWorktree, exactBranchCommit, effectivePushUrls, commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
+import { IntegrationFailure, assertExactGitRoot, acceptVersionTaskHandoff, verifyReceivedVersionCheckpoint, assertLinkedGitWorktree, exactBranchCommit, effectivePushUrls, commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
 import { resolveVersionTarget, verifyVersionTarget, versionGitInput } from './version-target.ts'
 import { RepositoryIntegrationGate } from './repository-integration-gate.ts'
 import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, sameIntegrationTarget, type GitHubRemote, type GhPort } from './gh.ts'
@@ -242,6 +242,7 @@ export class SuperagentService {
         await this.assertFreshVersionHandoff(ticket)
         await this.approvalDesk.revalidate(ticket)
       },
+      versionSourceRoot: ticket=>this.versionSourceRoot(ticket),
       captureRequirements: ticket=>this.captureAssignmentRequirements(ticket),
       assertRequirements: async (ticket,assignment)=>{
         if(assignment.requirementScope&&!sameRequirementScope(assignment.requirementScope,await this.captureAssignmentRequirements(ticket)))throw new Error('需求生效版本已变化，保留原执行证据；请新建执行计划，不得复用旧分派')
@@ -1155,7 +1156,7 @@ export class SuperagentService {
       ...(source?.assetType === 'requirement' ? [source.assetId] : []),
     ])]
     const versionTarget = requirementIds.length && this.workbench.releaseTargetSnapshot
-      ? await resolveVersionTarget(await this.workbench.releaseTargetSnapshot(project.id), project.id, project.projectRoot, requirementIds) : undefined
+      ? await resolveVersionTarget(await this.workbench.releaseTargetSnapshot(project.id), project.id, project.projectRoot, requirementIds, project.sourceCheckoutPath) : undefined
     const imported = input.importedStages?.length
       ? input.importedStages
       : origin && !(workContext && origin.kind === 'text') ? importedStagesFor(origin) : []
@@ -3221,6 +3222,17 @@ export class SuperagentService {
     })
   }
 
+  private async versionSourceRoot(ticket: TicketRecord): Promise<string> {
+    if (!ticket.versionTarget) return ticket.projectRoot
+    const project = await this.requireProject(ticket.projectId)
+    if (project.id !== ticket.projectId || relative(project.projectRoot, ticket.projectRoot) !== '' || !project.sourceCheckoutPath) throw new Error('版本任务登记源码路径或项目范围已变化')
+    const root = await assertExactGitRoot(project.sourceCheckoutPath)
+    const url = await remoteUrl(root, 'origin')
+    const remote = url && parseGitHubRemote(url)
+    if (!remote || `${remote.owner}/${remote.repo}`.toLowerCase() !== ticket.versionTarget.repository) throw new Error('版本任务登记源码仓库不一致')
+    return root
+  }
+
   private async assertTicketVersionTarget(ticket: TicketRecord, requireBinding = true, allowPendingHandoff = false): Promise<void> {
     if (ticket.versionHandoff?.state === 'pending' && !allowPendingHandoff) throw new Error('版本交接待确认，禁止派发或写入')
     if (ticket.versionHandoff && (!ticket.versionTarget || ticket.versionHandoff.repository !== ticket.versionTarget.repository ||
@@ -3234,9 +3246,9 @@ export class SuperagentService {
     ])]
     if (ticket.versionTarget) {
       if (!this.workbench.releaseTargetSnapshot) throw new Error('版本目标台账不可用')
-      await verifyVersionTarget(ticket.versionTarget, await this.workbench.releaseTargetSnapshot(ticket.projectId), ticket.projectId, ticket.projectRoot, requirements)
+      await verifyVersionTarget(ticket.versionTarget, await this.workbench.releaseTargetSnapshot(ticket.projectId), ticket.projectId, ticket.projectRoot, requirements, await this.versionSourceRoot(ticket))
     } else if (requireBinding && requirements.length && this.workbench.releaseTargetSnapshot) {
-      const planned = await resolveVersionTarget(await this.workbench.releaseTargetSnapshot(ticket.projectId), ticket.projectId, ticket.projectRoot, requirements)
+      const planned = await resolveVersionTarget(await this.workbench.releaseTargetSnapshot(ticket.projectId), ticket.projectId, ticket.projectRoot, requirements, (await this.requireProject(ticket.projectId)).sourceCheckoutPath)
       if (planned) throw new Error('旧 Ticket 未绑定当前版本目标，须重新确认任务而不是默认 Git 分支')
     }
   }
@@ -3247,7 +3259,7 @@ export class SuperagentService {
     if (receipt.state !== 'confirmed' || !receipt.confirmedAt) throw new Error('版本交接待确认，禁止派发或写入')
     const received=this.store.isolations(ticket.ticketId).some(lease=>lease.createdAt >= receipt.confirmedAt! &&
       lease.gitScope?.repository===receipt.repository && lease.gitScope.branch===receipt.branch && lease.seedCommit)
-    await verifyReceivedVersionCheckpoint(ticket.projectRoot,ticket.ticketId,receipt.checkpoint,!received)
+    await verifyReceivedVersionCheckpoint(await this.versionSourceRoot(ticket),ticket.ticketId,receipt.checkpoint,!received)
   }
 
   /** Human-only entrypoint; the Remote checks principal before calling. A pending
@@ -3297,7 +3309,7 @@ export class SuperagentService {
       try {
         const receipt = pending.versionHandoff!
         await this.store.appendEvent(pending.ticketId,'version.handoff-requested',JSON.stringify(receipt))
-        const verified = await acceptVersionTaskHandoff(pending.projectRoot,pending.ticketId,{
+        const verified = await acceptVersionTaskHandoff(await this.versionSourceRoot(pending),pending.ticketId,{
           checkpoint:receipt.checkpoint,initialBaseCommit:receipt.initialBaseCommit,
           previousWriter,receivingHost,previousWriterStopped:true,
         })
@@ -3364,14 +3376,15 @@ export class SuperagentService {
     const validLease = lease?.status === 'leased' && !lease.stop && lease.ticketId === ticketId && lease.sessionId === sessionId
       && lease.assignmentId === assignment?.assignmentId && relative(lease.projectRoot, ticket.projectRoot) === ''
       && session?.executionRoot && relative(session.executionRoot, lease.executionRoot) === ''
-    const executionRoot = validLease ? lease.executionRoot : ticket.projectRoot
+    const sourceRoot = await this.versionSourceRoot(ticket)
+    const executionRoot = validLease ? lease.executionRoot : sourceRoot
     if (ticket.versionTarget && (!validLease || !lease.seedCommit)) throw new Error('Version Git access requires a current matching isolation lease and source commit')
     if (!readOnly || ticket.versionTarget) {
       if (!validLease || lease.mode !== 'worktree' || (!readOnly && lease.intent === 'read') || !lease.worktreePath
-        || relative(lease.worktreePath, executionRoot) !== '' || !lease.repoRoot || relative(lease.repoRoot, ticket.projectRoot) !== '') {
+        || relative(lease.worktreePath, executionRoot) !== '' || !lease.repoRoot || relative(lease.repoRoot, sourceRoot) !== '') {
         throw new Error('Git write requires a current matching isolation lease')
       }
-      await assertLinkedGitWorktree(ticket.projectRoot, executionRoot)
+      await assertLinkedGitWorktree(sourceRoot, executionRoot)
       if (lease.gitScope && (!ticket.versionTarget || lease.gitRepository !== ticket.versionTarget.repository ||
         lease.gitScope.repository !== ticket.versionTarget.repository || lease.gitScope.branch !== taskBranch(ticketId))) {
         throw new Error('Git write scope no longer matches the assigned version task branch')
@@ -3719,15 +3732,15 @@ export class SuperagentService {
 
   /** GitHub 远端解析；非 GitHub 远端直接拒绝，不猜也不降级成本地合并。 */
   private async githubRemote(ticket: TicketRecord, remote: string): Promise<GitHubRemote> {
-    const url = await remoteUrl(ticket.projectRoot, remote)
+    const url = await remoteUrl(await this.versionSourceRoot(ticket), remote)
     if (!url) throw new Error(`仓库没有 ${remote} 远端；PR 环节需要 GitHub 远端`)
     const parsed = parseGitHubRemote(url)
-    if (!parsed) throw new Error(`${remote} 远端 ${url} 不是 github.com；本期 PR 环节只支持 GitHub`)
+    if (!parsed) throw new Error(`${remote} 远端不是 github.com；本期 PR 环节只支持 GitHub`)
     return parsed
   }
 
   private async isGitHubRepo(ticket: TicketRecord, remote: string): Promise<boolean> {
-    const url = await remoteUrl(ticket.projectRoot, remote)
+    const url = await remoteUrl(await this.versionSourceRoot(ticket), remote)
     return url ? parseGitHubRemote(url) !== undefined : false
   }
 
@@ -4186,7 +4199,7 @@ export class SuperagentService {
     return join(ticket.projectRoot, this.config.artifactsSubdir, ticket.ticketId)
   }
 
-  private async requireProject(projectId: string): Promise<ProjectOption> {
+  private async requireProject(projectId: string): Promise<WorkbenchProject> {
     if (!projectId) throw new Error('必须显式选择项目')
     if (!this.workbench.available()) throw new Error('工作台插件不可用，无法解析项目')
     const project = await this.workbench.project(projectId)

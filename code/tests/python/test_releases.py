@@ -299,10 +299,14 @@ def test_set_release_status_released_requires_confirmation(release_project):
 def test_release_requires_evidence_bound_to_a_commit_in_baseline(release_project):
     workspace, project = release_project
     init_repo(project)
+    git(project, 'remote', 'add', 'origin', 'https://github.com/acme/demo.git')
     ledger_path = project / "docs/功能模块/releases.yaml"
     write_yaml(ledger_path, release_ledger(
         "DEMO-REL-001", [{"requirement_id": "DEMO-REL-001"}], status="active",
     ))
+    ledger = yaml.safe_load(ledger_path.read_text(encoding='utf-8'))
+    ledger['releases'][0]['repository'] = 'acme/demo'
+    write_yaml(ledger_path, ledger)
     base = subprocess.check_output(["git", "-C", str(project), "rev-parse", "master"], text=True).strip()
     git(project, "commit", "--allow-empty", "-m", "not integrated")
     dev = subprocess.check_output(["git", "-C", str(project), "rev-parse", "dev"], text=True).strip()
@@ -319,6 +323,11 @@ def test_release_requires_evidence_bound_to_a_commit_in_baseline(release_project
     assert proof["commit"] == proof["baselineCommit"] == base
     assert proof["artifactSha256"] == "a" * 64
     assert proof["verificationRef"] == "acceptance:001"
+    assert proof['repository'] == 'acme/demo'
+    git(project, 'remote', 'set-url', 'origin', 'https://github.com/acme/other.git')
+    immutable = call_operation(workspace, 'save-release-plan', plan_payload(releaseId='DEMO-REL-001',expectedRevision=1,idempotencyKey='published-repo-edit',repository='acme/other',actor='human'))
+    assert immutable['error']['code'] == 'RELEASE_REPOSITORY_IMMUTABLE'
+    assert call_releases(workspace)['releases'][0]['evidence'] == proof
 
 
 def test_set_release_status_appends_change_without_touching_requirements(release_project):
@@ -420,3 +429,65 @@ def test_save_release_plan_rejects_cross_release_requirement(release_project):
         requirements=[{"requirementId": "DEMO-REL-001"}],
     ))
     assert view["error"]["code"] == "RELEASE_REQUIREMENT_ALREADY_ASSIGNED"
+
+# Append to test_releases.py after P10 full. These test only synthetic ledgers.
+def test_release_repository_registration_is_human_explicit_and_preserved(release_project):
+    workspace, project = release_project
+    first = call_operation(workspace, "save-release-plan", plan_payload(repository="Acme/Demo", actor="human"))
+    assert first["ok"] is True and first["releases"][0]["repository"] == "acme/demo"
+    path=project / "docs/治理模块/releases.yaml"
+    # Use release_view's actual ledger path rather than a guessed localized directory.
+    path=Path(first["ledgerPath"])
+    if not path.is_absolute(): path=project/path
+    before=path.read_bytes()
+    denied = call_operation(workspace, "save-release-plan", plan_payload(expectedRevision=1,idempotencyKey="repo-change-denied",repository="acme/other",actor="agent:dsh"))
+    assert denied["error"]["code"] == "RELEASE_REPOSITORY_HUMAN_ONLY"
+    assert path.read_bytes()==before
+    for field, value in [('targetBranch','other'),('baselineBranch','other'),('owner','other-owner')]:
+        denied = call_operation(workspace,'save-release-plan',plan_payload(expectedRevision=1,idempotencyKey='scope-denied-'+field,**{field:value}))
+        assert denied['error']['code'] == 'RELEASE_GIT_TARGET_HUMAN_ONLY'
+        assert path.read_bytes()==before
+    preserved = call_operation(workspace,"save-release-plan",plan_payload(expectedRevision=1,idempotencyKey="repo-preserve"))
+    assert preserved["ok"] is True and preserved["releases"][0]["repository"] == "acme/demo"
+
+@pytest.mark.parametrize("repository",["https://github.com/acme/demo","acme/demo/extra","../demo","acme/..","token@github.com/acme/demo"])
+def test_release_repository_rejects_noncanonical_identity(release_project, repository):
+    workspace, _=release_project
+    result=call_operation(workspace,"save-release-plan",plan_payload(repository=repository, actor="human"))
+    assert result["error"]["code"] == "RELEASE_REPOSITORY_INVALID"
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is required")
+def test_registered_repository_uses_exact_configured_source_not_asset_repo(release_project):
+    workspace, project = release_project
+    init_repo(project)
+    git(project, "remote", "add", "origin", "https://github.com/acme/assets.git")
+    git(project, 'branch', 'work/rel-001-login')
+    code = project / "code"
+    code.mkdir()
+    init_repo(code)
+    git(code, "remote", "add", "origin", "git@github.com:Acme/Demo.git")
+    manifest_path = project / "TEST_PROJECT.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["source"] = {"repo": "code"}
+    write_yaml(manifest_path, manifest)
+    legacy = call_operation(workspace, "save-release-plan", plan_payload())
+    assert legacy["releases"][0]["repositoryStatus"] == "unregistered"
+    assert legacy["releases"][0]["repositoryObserved"] == "acme/demo"
+    conflict = call_operation(workspace, "save-release-plan", plan_payload(expectedRevision=1, idempotencyKey="repo-mismatch", repository="acme/assets", actor="human"))
+    assert conflict["error"]["code"] == "RELEASE_REPOSITORY_MISMATCH"
+    registered = call_operation(workspace, "save-release-plan", plan_payload(expectedRevision=1, idempotencyKey="repo-register", repository="acme/demo", actor="human"))
+    assert registered["releases"][0]["repositoryStatus"] == "confirmed"
+    assert registered['releases'][0]['mergedCount'] == 0  # same feature name only in asset repo
+    git(code, 'branch', 'work/rel-001-login')
+    assert call_releases(workspace)['releases'][0]['mergedCount'] == 1
+    git(code, "remote", "set-url", "origin", "https://github.com/acme/other.git")
+    changed = call_releases(workspace)["releases"][0]
+    assert changed["repository"] == "acme/demo" and changed["repositoryStatus"] == "mismatch"
+    assert changed["repositoryObserved"] == "acme/other"
+    assert changed['mergedCount'] == 0 and changed['unknownCount'] == 1
+    git(code, 'config', '--add', 'remote.origin.url', 'https://github.com/acme/demo.git')
+    assert call_releases(workspace)['releases'][0]['repositoryStatus'] == 'unavailable'
+    manifest["source"] = {"repo": "code/subdir"}
+    (code / "subdir").mkdir()
+    write_yaml(manifest_path, manifest)
+    assert call_releases(workspace)["releases"][0]["repositoryStatus"] == "unavailable"

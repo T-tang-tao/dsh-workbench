@@ -156,6 +156,17 @@ async function repositoryRoot(cwd: string): Promise<string> {
   return root
 }
 
+/** Assert the configured checkout itself is the repository root, not an ancestor or symlink. */
+export async function assertExactGitRoot(checkoutPath: string): Promise<string> {
+  if (!checkoutPath.trim() || !isAbsolute(checkoutPath)) throw new Error('源码仓库未登记或不是绝对路径')
+  const absolute = resolve(checkoutPath)
+  const actual = await realpath(absolute)
+  if (!(await lstat(absolute)).isDirectory() || relative(absolute, actual) !== '' || relative(actual, await realpath(await repositoryRoot(actual))) !== '') {
+    throw new Error('登记源码路径不是独立 Git 仓库根目录')
+  }
+  return actual
+}
+
 /** Never allow a recorded lease to redirect writes to a shared or unrelated checkout. */
 export async function assertLinkedGitWorktree(projectRoot: string, executionRoot: string): Promise<void> {
   const project = await realpath(projectRoot)
@@ -599,8 +610,8 @@ export async function remoteUrl(cwd: string, remote = 'origin'): Promise<string 
     const name = validateRef(remote, '远端名称')
     // 读配置里的原始地址：`remote get-url` 会应用 url.<base>.insteadOf 改写，
     // 那样会给「这个仓库到底是什么远端」一个假答案。
-    const url = await optional(repo, ['config', '--get', `remote.${name}.url`])
-    if (!url) return undefined
+    const url = await optional(repo, ['config', '--get-all', `remote.${name}.url`])
+    if (!url || url.split(/\r?\n/).length !== 1) return undefined
     return url.trim() || undefined
   } catch {
     return undefined

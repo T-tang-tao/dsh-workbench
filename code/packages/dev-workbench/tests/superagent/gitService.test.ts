@@ -111,7 +111,7 @@ function makePolicy(): PolicyEngine {
 
 function makeService(): SuperagentService {
   const runtime = {} as Runtime
-  const workbench = (versionLedger ? { releaseTargetSnapshot: async () => versionLedger! } : {}) as WorkbenchPort
+  const workbench = (versionLedger ? { available: () => true, project: async () => ({id:'demo',name:'Demo',projectRoot,sourceCheckoutPath:projectRoot}), releaseTargetSnapshot: async () => versionLedger! } : {}) as WorkbenchPort
   const policy = makePolicy()
   return new SuperagentService({
     store: makeStore(),
@@ -200,10 +200,10 @@ describe('service git workflow', () => {
     git(projectRoot, ['update-ref','refs/remotes/origin/release/example','refs/heads/release/example'])
     git(projectRoot, ['remote','set-url','origin','https://github.com/acme/demo.git'])
     versionLedger = { projectId: 'demo', revision: 1, errors: [], git: { available: true, repos: [{ root: projectRoot }] }, releases: [{
-      releaseId: 'V1', status: 'active', owner: 'maintainer', targetBranch: 'release/example', baselineBranch: 'main', requirements: [{ requirementId: 'REQ-1', targetBranch: 'release/example' }],
+      releaseId: 'V1', status: 'active', repository: 'acme/demo', repositoryStatus: 'confirmed', owner: 'maintainer', targetBranch: 'release/example', baselineBranch: 'main', requirements: [{ requirementId: 'REQ-1', targetBranch: 'release/example' }],
     }] } as unknown as ReleasesView
     ticket.links = [{ kind: 'requirement', id: 'REQ-1', title: 'one' }]
-    ticket.versionTarget = await resolveVersionTarget(versionLedger, 'demo', projectRoot, ['REQ-1'])
+    ticket.versionTarget = await resolveVersionTarget(versionLedger, 'demo', projectRoot, ['REQ-1'], projectRoot)
     lease!.seedCommit = ticket.versionTarget!.initialBaseCommit
     git(root, ['switch', '--detach', lease!.seedCommit])
     const service = makeService()

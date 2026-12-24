@@ -29,6 +29,30 @@ async function tempDir(): Promise<string> {
 }
 
 describe('execution isolation', () => {
+  it('never falls back to shared read when a version asset root is missing or the configured source is not exact', async () => {
+    const root = await tempDir(), source = join(root,'source'), assets = join(root,'assets')
+    const git = (...args:string[]) => execFileSync('git',args,{cwd:source,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+    try {
+      await mkdir(source); await mkdir(assets)
+      git('init','-b','main'); git('config','user.name','Fixture'); git('config','user.email','fixture@example.test')
+      await writeFile(join(source,'README.md'),'fixture');git('add','.');git('commit','-m','seed')
+      git('remote','add','origin','https://github.com/fixture/isolated.git')
+      const store=fakeStore(),manager=new ExecutionIsolationManager(store,{root:join(root,'leases')})
+      const req={ticketId:'T1',assignmentId:'A1',sessionId:'S1',projectRoot:assets,sourceCheckoutPath:source,versionRepository:'fixture/isolated',seedCommit:git('rev-parse','HEAD'),intent:'read' as const}
+      await expect(manager.acquire({...req,projectRoot:join(root,'missing')})).rejects.toThrow(/项目根|root/i)
+      await mkdir(join(source,'nested'))
+      await expect(manager.acquire({...req,sourceCheckoutPath:join(source,'nested')})).rejects.toThrow(/Git/)
+      await expect(manager.acquire({...req,versionRepository:'fixture/wrong'})).rejects.toThrow(/repository/i)
+      expect(store.isolations()).toHaveLength(0)
+      const lease=await manager.acquire(req)
+      expect(lease.mode).toBe('worktree');expect(lease.repoRoot).toBe(source);expect(lease.projectRoot).toBe(assets)
+      await store.updateIsolation(lease.isolationId, row => ({ ...row, stop: { state: 'stop-confirmed', requestedAt: 'x', confirmedAt: 'y', reason: 'fixture', requestedBy: 'recovery' } }))
+      await manager.release(lease.isolationId,'fixture')
+      expect(store.isolation(lease.isolationId)?.status).toBe('released')
+      expect(git('worktree','list','--porcelain')).not.toContain(lease.executionRoot.replaceAll('\\','/'))
+    } finally { await rm(root,{recursive:true,force:true}) }
+  })
+
   it('allows only distinct verified version task branches to lease independent worktrees in the same Git repository', async () => {
     const root = await tempDir()
     try {

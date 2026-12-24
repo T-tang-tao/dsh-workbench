@@ -35,6 +35,46 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _canonical_repository(value: Any) -> str:
+    text = _text(value)
+    match = re.fullmatch(r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)", text)
+    if not match or any(part in (".", "..") for part in match.groups()):
+        return ""
+    return "/".join(match.groups()).lower()
+
+
+def _github_origin(root: Path) -> str:
+    # Read original configured URL, not an insteadOf-rewritten transport address.
+    value, _ = _run(root, ["config", "--get-all", "remote.origin.url"])
+    if not value or len(value.splitlines()) != 1:
+        return ""
+    patterns = (r"(?:https?|ssh)://(?:[^@/]+@)?github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?",
+                r"(?:[^@/]+@)?github\.com:([^/]+)/([^/]+?)(?:\.git)?/?")
+    for pattern in patterns:
+        match = re.fullmatch(pattern, value.strip(), flags=re.IGNORECASE)
+        if match:
+            return _canonical_repository("/".join(match.groups()))
+    return ""
+
+
+def _registered_source_repo(context, repos: list["_Repo"]) -> "_Repo | None":
+    manifest = context.manifest if isinstance(getattr(context, "manifest", None), Mapping) else {}
+    source = manifest.get("source") if isinstance(manifest.get("source"), Mapping) else {}
+    declared = _text(source.get("repo"))
+    root = Path(context.project_root)
+    expected = (Path(declared) if Path(declared).is_absolute() else root / declared) if declared else root
+    try:
+        expected = expected.resolve()
+    except OSError:
+        return None
+    return next((repo for repo in repos if repo.root == expected and (not declared or "code" in repo.kinds)), None)
+
+
+def _registered_source_repository(context, repos: list["_Repo"]) -> str:
+    repo = _registered_source_repo(context, repos)
+    return _github_origin(repo.root) if repo else ""
+
+
 def _plain(value: Any) -> str:
     """YAML 未加引号的日期会被解析成 date/datetime，页面统一按字符串消费。"""
     if value is None:
@@ -415,6 +455,28 @@ def save_release_plan(context, payload: Mapping[str, Any], *, actor: str = "agen
             "notes": _text(payload.get("notes")),
             "requirements": _release_requirements(payload, requirement_index),
         }
+        existing_repo = _canonical_repository(existing.get("repository")) if existing else ""
+        if "repository" in payload:
+            requested_repo = _canonical_repository(payload.get("repository"))
+            if not requested_repo:
+                raise WriteError("RELEASE_REPOSITORY_INVALID", "仓库必须是 GitHub owner/repo 规范身份", {"field": "repository"})
+            if requested_repo != existing_repo and actor != "human":
+                raise WriteError("RELEASE_REPOSITORY_HUMAN_ONLY", "版本仓库登记或变更必须由维护人确认", {"field": "repository"})
+            if requested_repo != existing_repo:
+                if existing_status in ("released", "archived"):
+                    raise WriteError("RELEASE_REPOSITORY_IMMUTABLE", "已发布或归档版本的仓库身份不可改写", {"releaseId": release_id})
+                source_repos, _, _ = _open_repos(context)
+                observed = _registered_source_repository(context, source_repos)
+                if observed and observed != requested_repo:
+                    raise WriteError("RELEASE_REPOSITORY_MISMATCH", "登记仓库与当前已配置源码仓库不一致", {"repository": requested_repo, "observed": observed})
+            row["repository"] = requested_repo
+        elif existing and "repository" in existing:
+            # Preserve legacy metadata when an older form/agent does not submit the field.
+            row["repository"] = existing["repository"]
+        if existing_repo and existing and actor != "human":
+            for field, default in (("target_branch", DEFAULT_TARGET), ("baseline_branch", DEFAULT_BASELINE), ("owner", "")):
+                if row[field] != (_text(existing.get(field)) or default):
+                    raise WriteError("RELEASE_GIT_TARGET_HUMAN_ONLY", "已登记版本的分支和负责人只能由维护人调整", {"field": field})
         test_asset_branch = _text(payload.get("testAssetBranch"))
         if test_asset_branch:
             row["test_asset_branch"] = test_asset_branch
@@ -473,9 +535,11 @@ def _release_evidence(context, row: Mapping[str, Any], value: Any) -> dict[str, 
         raise WriteError("RELEASE_EVIDENCE_REQUIRED", "需要完整 Commit SHA、安装包标识、SHA-256 和验收证据编号", {})
     baseline = _text(row.get("baseline_branch")) or _text(_manifest_collaboration(context).get("baseline_branch")) or DEFAULT_BASELINE
     repos, _, _ = _open_repos(context)
-    # A configured code repository is authoritative (assets are not a substitute).
-    if any(kind == "code" for kind, _ in _repo_candidates(context)):
-        repos = [repo for repo in repos if "code" in repo.kinds]
+    registered = _canonical_repository(row.get("repository"))
+    exact_source = _registered_source_repo(context, repos)
+    if not registered or not exact_source or _github_origin(exact_source.root) != registered:
+        raise WriteError("RELEASE_REPOSITORY_UNCONFIRMED", "发布证据必须来自已登记并核实的源码仓库", {})
+    repos = [exact_source]
     for repo in repos:
         ref = f"refs/remotes/origin/{baseline}" if repo.remote(baseline) else f"refs/heads/{baseline}" if repo.local(baseline) else ""
         if not ref:
@@ -487,7 +551,7 @@ def _release_evidence(context, row: Mapping[str, Any], value: Any) -> dict[str, 
         if actual == commit and repo.is_ancestor(commit, tip) is True:
             return {
                 "commit": commit, "artifactRef": artifact, "artifactSha256": digest,
-                "verificationRef": verification, "baselineBranch": baseline, "baselineCommit": tip,
+                "verificationRef": verification, "baselineBranch": baseline, "baselineCommit": tip, "repository": registered,
             }
     raise WriteError("RELEASE_EVIDENCE_BASELINE", "本地 Git 无法证明该 Commit 已进入版本基线", {"baselineBranch": baseline})
 
@@ -560,6 +624,8 @@ def release_view(context) -> dict[str, Any]:
     requirement_index = _requirement_index(project)
     repos, git_errors, last_fetched = _open_repos(context)
     git_available = bool(repos)
+    source_repo = _registered_source_repo(context, repos)
+    observed_repository = _github_origin(source_repo.root) if source_repo else ""
     refs_fetched = bool(last_fetched)
 
     if not git_available:
@@ -593,6 +659,7 @@ def release_view(context) -> dict[str, Any]:
         if isinstance(value, Mapping) and all(_text(value.get(key)) for key in required):
             evidence_by_release[_text(change.get("release_id"))] = {
                 **{key: _text(value[key]) for key in required}, "recordedAt": _plain(change.get("ts")),
+                **({"repository": _canonical_repository(value.get("repository"))} if _canonical_repository(value.get("repository")) else {}),
             }
     active_members: dict[str, list[str]] = {}
     rows: list[dict[str, Any]] = []
@@ -613,6 +680,13 @@ def release_view(context) -> dict[str, Any]:
         )
         baseline = _text(entry.get("baseline_branch")) or configured_baseline
         release_test_branch = _text(entry.get("test_asset_branch"))
+        registered_repository = _canonical_repository(entry.get("repository"))
+        repository_status = ("unregistered" if not registered_repository else "unavailable" if not observed_repository else "confirmed" if registered_repository == observed_repository else "mismatch")
+        # Legacy plans remain readable; explicit plans must never borrow merge facts
+        # from the asset repository or any other checkout with the same branch name.
+        code_repos = ([source_repo] if repository_status == "confirmed" and source_repo else []) if registered_repository else repos
+        code_git_available = bool(code_repos)
+        code_refs_fetched = refs_fetched if not registered_repository else bool(source_repo and repository_status == "confirmed" and _fetch_head(source_repo.root).is_file())
         raw_requirements = entry.get("requirements")
         raw_requirements = raw_requirements if isinstance(raw_requirements, list) else []
         if not raw_requirements:
@@ -650,9 +724,9 @@ def release_view(context) -> dict[str, Any]:
             elif pattern is not None and pattern.match(feature) is None:
                 warnings.append(f"RELEASE_BRANCH_PATTERN：{feature} 不符合工作分支命名模式")
 
-            repo = _locate(repos, feature)
-            if git_available and feature and repo is None:
-                if refs_fetched:
+            repo = _locate(code_repos, feature)
+            if code_git_available and feature and repo is None:
+                if code_refs_fetched:
                     requirement_blockers.append(
                         _blocker("RELEASE_BRANCH_NOT_FOUND", "warning", "本机与远端都不存在该特性分支")
                     )
@@ -660,7 +734,7 @@ def release_view(context) -> dict[str, Any]:
                     requirement_blockers.append(
                         _blocker("RELEASE_REF_NOT_FETCHED", "warning", "本机未获取远端引用，无法确认分支是否存在")
                     )
-            target_missing = git_available and bool(target) and not any(item.resolve(target) for item in repos)
+            target_missing = code_git_available and bool(target) and not any(item.resolve(target) for item in code_repos)
             if target_missing:
                 requirement_blockers.append(_blocker("RELEASE_TARGET_MISSING", "error", f"目标分支 {target} 不存在"))
             declared_test_branch = _text(raw.get("test_asset_branch")) or release_test_branch
@@ -669,11 +743,11 @@ def release_view(context) -> dict[str, Any]:
                     _blocker("RELEASE_TEST_BRANCH_MISSING", "error", f"测试资产分支 {declared_test_branch} 不存在")
                 )
 
-            state = _merge_state(repo, feature, target, baseline, refs_fetched) if feature else {
+            state = _merge_state(repo, feature, target, baseline, code_refs_fetched) if feature else {
                 "mergeStatus": "unknown", "mergeCommit": "", "inBaseline": None,
                 "localRef": False, "remoteRef": False, "featureRef": "", "targetRef": "", "baselineRef": "",
             }
-            if not git_available or target_missing:
+            if not code_git_available or target_missing:
                 state["mergeStatus"] = "unknown"
                 requirement_blockers.append(
                     _blocker("RELEASE_GIT_UNAVAILABLE", "warning", "Git 不可用，分支与合并状态待确认")
@@ -710,7 +784,13 @@ def release_view(context) -> dict[str, Any]:
             seen_blockers.add(key)
             unique_blockers.append(item)
 
+        if repository_status != "confirmed":
+            warning = {"unregistered": "版本仓库尚未由维护人登记；Git 写入目标不可确认", "unavailable": "当前已登记代码仓库的 origin 不可核验", "mismatch": "版本登记仓库与当前已登记源仓库不一致"}[repository_status]
+            unique_blockers.append(_blocker("RELEASE_REPOSITORY_" + repository_status.upper(), "warning" if repository_status != "mismatch" else "error", warning))
         rows.append({
+            "repository": registered_repository,
+            "repositoryStatus": repository_status,
+            "repositoryObserved": observed_repository,
             "releaseId": release_id,
             "name": _text(entry.get("name")) or release_id,
             "status": status,
@@ -747,6 +827,7 @@ def release_view(context) -> dict[str, Any]:
     }
     return {
         "projectId": context.project_id,
+        "repositoryObserved": observed_repository,
         "generatedAt": datetime.now().astimezone().isoformat(timespec="seconds"),
         "revision": _ledger_revision(data) if isinstance(data, Mapping) else 0,
         "ledgerPath": ledger.relative_to(project).as_posix(),

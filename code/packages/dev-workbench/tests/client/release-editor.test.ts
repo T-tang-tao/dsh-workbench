@@ -35,3 +35,10 @@ describe('release editor drafts', () => {
     expect(toggleRequirement(toggleRequirement(emptyReleaseDraft(), 'A'), 'A').requirements).toEqual([])
   })
 })
+
+it('never silently registers a suggested origin; only an explicit human entry is emitted', () => {
+  const draft = { ...emptyReleaseDraft(), releaseId: 'R-3', name: 'Version', repositoryObserved: 'acme/demo' }
+  expect(releasePlanWrite(draft, 1, 'new')).not.toHaveProperty('repository')
+  expect(releasePlanWrite({ ...draft, repository: 'Acme/Demo' }, 1, 'new').repository).toBe('acme/demo')
+  expect(validateReleaseDraft({ ...draft, repository: 'https://github.com/acme/demo' }, [], false)).not.toHaveLength(0)
+})

@@ -49,6 +49,7 @@ export interface DispatchDeps {
   /** 统一停止协议；缺失时退回旧的 cancel 补偿（兼容旧 Runtime 与测试替身）。 */
   stops?: StopCoordinator
   revalidate(ticket: TicketRecord): Promise<void>
+  versionSourceRoot?(ticket: TicketRecord): Promise<string>
   captureRequirements?(ticket:TicketRecord):Promise<AssignmentRequirementScope|undefined>
   assertRequirements?(ticket:TicketRecord,assignment:AssignmentRecord):Promise<void>
   instruction(ticket: TicketRecord): string
@@ -179,12 +180,14 @@ export class Dispatcher {
         }
       })
 
+      const sourceCheckoutPath = ticket.versionTarget ? await this.deps.versionSourceRoot?.(ticket) : undefined
+      if (ticket.versionTarget && !sourceCheckoutPath) throw new Error('版本任务没有已核实的源码仓库')
       const isolation = await this.deps.isolation.acquire({
         ticketId: ticket.ticketId,
         assignmentId,
         sessionId,
         projectRoot: ticket.projectRoot,
-        ...(ticket.versionTarget ? { seedCommit: await versionSeedCommit(ticket.projectRoot, ticket.ticketId, ticket.versionTarget.integrationBranch, ticket.versionTarget.initialBaseCommit) } : {}),
+        ...(ticket.versionTarget && sourceCheckoutPath ? { sourceCheckoutPath, versionRepository: ticket.versionTarget.repository, seedCommit: await versionSeedCommit(sourceCheckoutPath, ticket.ticketId, ticket.versionTarget.integrationBranch, ticket.versionTarget.initialBaseCommit) } : {}),
         ...(ticket.versionTarget && !reviewStep && !audit && !testDevelopment && ticket.stage !== 'testing' ? { gitScope: versionWriteScope(ticket.ticketId, ticket.versionTarget.repository) } : {}),
         intent: reviewStep || audit || testDevelopment ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
       })
@@ -366,12 +369,14 @@ export class Dispatcher {
           updatedAt: now,
         }
       })
+      const sourceCheckoutPath = ticket.versionTarget ? await this.deps.versionSourceRoot?.(ticket) : undefined
+      if (ticket.versionTarget && !sourceCheckoutPath) throw new Error('版本任务没有已核实的源码仓库')
       const isolation = await this.deps.isolation.acquire({
         ticketId: ticket.ticketId,
         assignmentId: assignment.assignmentId,
         sessionId,
         projectRoot: ticket.projectRoot,
-        ...(ticket.versionTarget ? { seedCommit: await versionSeedCommit(ticket.projectRoot, ticket.ticketId, ticket.versionTarget.integrationBranch, ticket.versionTarget.initialBaseCommit) } : {}),
+        ...(ticket.versionTarget && sourceCheckoutPath ? { sourceCheckoutPath, versionRepository: ticket.versionTarget.repository, seedCommit: await versionSeedCommit(sourceCheckoutPath, ticket.ticketId, ticket.versionTarget.integrationBranch, ticket.versionTarget.initialBaseCommit) } : {}),
         ...(ticket.versionTarget && !reviewStep && !audit && !testDevelopment && ticket.stage !== 'testing' ? { gitScope: versionWriteScope(ticket.ticketId, ticket.versionTarget.repository) } : {}),
         intent: reviewStep || audit || testDevelopment ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
       })

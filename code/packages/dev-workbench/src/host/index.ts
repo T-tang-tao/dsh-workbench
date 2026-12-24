@@ -1970,7 +1970,7 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('saveReleasePlan')
   async saveReleasePlan(request:ReleasePlanWrite):Promise<ReleasesView>{
     assertAgentRemoteCall('saveReleasePlan',this.ctx)
-    return this.payload<ReleasesView>('save-release-plan',request.projectId,{...request,actor:callerSessionId()??'page'} as unknown as Record<string,unknown>)
+    return this.payload<ReleasesView>('save-release-plan',request.projectId,{...request,actor:callerSessionId()??'human'} as unknown as Record<string,unknown>)
   }
   @Remote('setReleaseStatus')
   async setReleaseStatus(request:ReleaseStatusWrite):Promise<ReleasesView>{

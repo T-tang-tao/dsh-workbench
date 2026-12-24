@@ -48,6 +48,8 @@ export function ReleaseEditor({ draft, requirements, owners, errors, saving, edi
           <div className="twb-form-grid">
             <label>版本 ID<input value={draft.releaseId} disabled={editing} onChange={event => set({ releaseId: event.target.value })} placeholder="例如 DEMO-REL-002" /></label>
             <label>版本名<input value={draft.name} onChange={event => set({ name: event.target.value })} /></label>
+            <div className="twb-release-notes"><label>版本仓库（GitHub owner/repo）<input value={draft.repository || ''} onChange={event => set({ repository: event.target.value })} placeholder="例如 your-org/your-repo" /></label>
+              <small>{draft.repositoryObserved ? `当前源码仓库：${draft.repositoryObserved}，需维护人选择并保存确认。` : '未登记或当前源码仓库无法核实；可保存计划，但不能据此执行 Git。'}</small>{draft.repositoryObserved && draft.repositoryObserved !== draft.repository && <button type="button" onClick={() => set({ repository: draft.repositoryObserved })}>使用当前源码仓库</button>}</div>
             <label>目标分支<input value={draft.targetBranch} onChange={event => set({ targetBranch: event.target.value })} /></label>
             <label>基线分支<input value={draft.baselineBranch} onChange={event => set({ baselineBranch: event.target.value })} /></label>
             <label>测试资产分支<input value={draft.testAssetBranch} onChange={event => set({ testAssetBranch: event.target.value })} /></label>
