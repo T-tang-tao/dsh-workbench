@@ -255,7 +255,7 @@ export class SuperagentService {
         const maximum = effectiveTimeoutMinutes(this.projectPolicy(ticket.projectId).timeoutMinutes, this.config.defaultTimeoutMinutes)
         return ticket.technicalAudit ? Math.min(ticket.technicalAudit.timeboxMinutes, maximum) : maximum
       },
-      workerPrompt: (ticket, assignmentId, agentName, mode, permission) => this.workerPrompt(ticket, assignmentId, agentName, mode, permission),
+      workerPrompt: (ticket, assignmentId, agentName, mode, permission, executionRoot) => this.workerPrompt(ticket, assignmentId, agentName, mode, permission, executionRoot),
       writeArtifacts: (ticket, assignmentId, prompt) => this.writeArtifacts(ticket, assignmentId, prompt),
       deliver: (ticketId, sessionId, text, meta) => this.deliver(ticketId, sessionId, text, meta),
     })
@@ -4236,7 +4236,7 @@ export class SuperagentService {
     return step?.instruction || ticket.goal
   }
 
-  private workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode?: string, permission = 'workspace-write'): WorkerPromptResult {
+  private workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode: string | undefined, permission: string, executionRoot: string): WorkerPromptResult {
     const stagePlan = stageSteps(ticket)
       .map(item => `- [${item.status ?? 'PENDING'}] ${item.title}（${item.role ?? 'execute'}，${item.agentId}）`)
       .join('\n') || '- 无'
@@ -4291,6 +4291,7 @@ export class SuperagentService {
       ticket,
       agentName,
       permission,
+      executionRoot,
       instruction: (ticket.stage === 'requirements' && step?.role !== 'review' ? instruction + '\n需求编写仅用 dsh_dev_create_requirement_draft 在当前 projectId 登记完整 Draft（expectedRevision/idempotencyKey；新建 expectedRevision=0，不传 releaseId），回报 requirementId、requirementVersionId 与内容证据。不得写 requirements.yaml、批准、启用或自动加入版本计划。' : instruction) + (this.config.strictNativeToolScope ? '\n当前宿主启用了严格工具范围。仅允许当前租约内显式普通文件的绝对路径读取；开发/设计写租约允许限定文件写入。使用项目级工作台工具、已登记 Skill 和当前任务报告。不能使用通用 shell、递归扫描、任意代码运行、Git 命令、跨项目或工作区覆盖；缺少能力或环境门禁时立即报告 blocked，不要反复探测或绕过。' : ''),
       stagePlan,
       origin,

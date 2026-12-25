@@ -306,6 +306,8 @@ export interface WorkerPromptFacts {
   agentName: string
   /** 宿主授予该会话的权限预设（逐次事实，不放进静态角色段）。 */
   permission: string
+  /** 当前会话的已登记执行租约目录，不是项目登记路径。 */
+  executionRoot?: string
   instruction: string
   /** Host 从已保存的结构化计划读取；不从用户文本或标题匹配。 */
   deepEngineeringReview?: boolean
@@ -372,7 +374,7 @@ export function buildWorkerPromptWithTrace(facts: WorkerPromptFacts): WorkerProm
   const stagePrompt = isTestDevelopmentStep(ticket, currentStep(ticket))
     ? composePrompt({ ids: ['workflow.worker.stage.test-development'] })
     : STAGE_PROMPTS[ticket.stage]
-  const current = [facts.deepEngineeringReview && ticket.stage === 'development' ? '工程审视模式：deep（已确认计划）。' : '', dedupeInstruction(ticket.goal, instruction), ticket.versionTarget ? `已锁定版本 ${ticket.versionTarget.releaseId}，仓库 ${ticket.versionTarget.repository}；任务分支 sa/${ticket.ticketId.toLowerCase()}，PR 必须指向 ${ticket.versionTarget.integrationBranch}（最终目标 ${ticket.versionTarget.finalTarget}）。不要自行选择或覆盖目标。` : ''].filter(Boolean).join('\n')
+  const current = [facts.deepEngineeringReview && ticket.stage === 'development' ? '工程审视模式：deep（已确认计划）。' : '', dedupeInstruction(ticket.goal, instruction), facts.executionRoot ? '原生文件读取或写入仅使用下方工作目录对应的当前执行租约（按权限）；不可将项目工具返回的登记路径当作当前执行目录，也不要读取或修改原项目文件。项目资产继续使用已绑定 projectId 的工作台工具。' : '', ticket.versionTarget ? `已锁定版本 ${ticket.versionTarget.releaseId}，仓库 ${ticket.versionTarget.repository}；任务分支 sa/${ticket.ticketId.toLowerCase()}，PR 必须指向 ${ticket.versionTarget.integrationBranch}（最终目标 ${ticket.versionTarget.finalTarget}）。不要自行选择或覆盖目标。` : ''].filter(Boolean).join('\n')
   // 摘空后只剩标题会留下一个空壳段落，宁可整段不出现。
   const importedSummary = summarizeDynamic(imported, ticket.goal)
   const deepExecution = Boolean(facts.deepEngineeringReview && !reviewBlock)
@@ -405,7 +407,7 @@ export function buildWorkerPromptWithTrace(facts: WorkerPromptFacts): WorkerProm
       reviewBlock,
       repairBlock,
       reportContract,
-      projectRoot: ticket.projectRoot,
+      projectRoot: facts.executionRoot ?? ticket.projectRoot,
       retry,
     },
     team: teamRules,

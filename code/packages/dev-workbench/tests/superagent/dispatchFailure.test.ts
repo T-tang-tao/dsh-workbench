@@ -402,10 +402,10 @@ describe('真实装配与 Dispatcher 持久化的交界', () => {
     const teamText = () => `团队规则：\n- 测试规则版本 ${revision}。`
     const h = harness(undefined, 1, {
       agents: review ? [REVIEWER] : [WORKER],
-      workerPrompt: (ticket, _assignmentId, agentName, mode, permission) => {
+      workerPrompt: (ticket, _assignmentId, agentName, mode, permission, executionRoot) => {
         const reviewPrompt = review ? composeReviewerDispatch('requirement', ticket.ticketId, REVIEW_INSTRUCTION.requirement) : undefined
         return buildWorkerPromptWithTrace({
-          ticket, agentName, permission, mode,
+          ticket, agentName, permission, mode, executionRoot,
           instruction: review ? REVIEW_INSTRUCTION.requirement : '执行',
           stagePlan: '验证', origin: 'fixture', imported: '', prior: '', repairBlock: '',
           reviewBlock: reviewPrompt?.text ?? '', reviewFragments: reviewPrompt?.fragments,
@@ -442,6 +442,9 @@ describe('真实装配与 Dispatcher 持久化的交界', () => {
       const trace = promptTraceSchema.parse(JSON.parse(JSON.stringify(session.promptTrace)))
       expect(trace.teamRules).toEqual({ revision: expectedRevision, hash: ruleHash })
       expect(trace.composedHash).toBe(hashPromptText(delivered.get(session.sessionId)!))
+      expect(delivered.get(session.sessionId)).toContain(`工作目录：${session.executionRoot}`)
+      expect(delivered.get(session.sessionId)?.split('\n')).not.toContain(`工作目录：${h.ticket.projectRoot}`)
+      expect(delivered.get(session.sessionId)).toContain("不可将项目工具返回的登记路径当作当前执行目录")
       expect(trace.fragments.some(fragment => fragment.id === 'workflow.reviewer.plan.requirement')).toBe(review)
       expect(JSON.stringify(trace)).not.toContain('测试规则版本')
     }
