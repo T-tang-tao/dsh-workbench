@@ -128,7 +128,7 @@ fragments:
     budget: 2000
     source: tasks/reviewer-dispatch.md
   - id: agent.orchestrator.role
-    version: 1
+    version: 2
     type: agent
     appliesTo:
       agent: orchestrator
@@ -165,7 +165,7 @@ fragments:
     budget: 400
     source: workflows/worker/stage-analysis.md
   - id: workflow.worker.stage.requirements
-    version: 1
+    version: 2
     type: workflow
     appliesTo:
       agent: worker

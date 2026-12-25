@@ -55,7 +55,8 @@ describe('澄清式需求交互：取消对话任务卡', () => {
   // 「通过后由主控写入 requirements.yaml」，否则用户确认后必然失败。
   it('主控提示词不再承诺自己写台账，并写明落库由 Worker 或用户完成', () => {
     expect(ORCHESTRATOR_PROMPT).toContain('你是只读会话')
-    expect(ORCHESTRATOR_PROMPT).toContain('dsh_dev_requirement_create')
+    expect(ORCHESTRATOR_PROMPT).toContain('dsh_dev_create_requirement_draft')
+    expect(ORCHESTRATOR_PROMPT).toContain('由有权 Worker 登记或由人工通过工作台正式入口登记')
     expect(ORCHESTRATOR_PROMPT).not.toMatch(/用户明确回复「通过」后，才写入 requirements\.yaml/)
     expect(ORCHESTRATOR_PROMPT).toContain('草稿末尾必须写明采用哪种方式')
   })

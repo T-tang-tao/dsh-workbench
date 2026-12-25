@@ -9,6 +9,8 @@ description: Use when writing, reviewing or revising product requirements and ac
 在开发工作台里写需求：机器台账写 `requirements.yaml`，人读正文写模块 `README.md`。
 先读项目规则（`AGENTS.md`）、`docs/功能模块/README.md` 与 `docs/GLOSSARY.md`，再动笔。
 
+**工作台 Worker 只通过需求 Draft 版本工具登记**：先查 `dsh_dev_list_requirement_versions`，按 ID、版本读取已有 Draft，避免重复创建；新建或修订使用 `dsh_dev_create_requirement_draft` 的真实 expectedRevision 和 idempotencyKey。只交付返回的需求 ID、版本、完整八段正文及 AC 证据，不直接改台账或原生文件，也不审批/启用。产品文档与功能用例在相应获授权的独立步骤准备并走审核、归档，不将其落盘视为本 Draft 步骤的门槛，最终验收不减少。已确认的计划若与门禁冲突，保留 Draft 并报告冲突而非请求通用写权限。以下文件分工、手工命令和落盘完成定义仅适用于明确授权的仓库维护路径；不适用于严格执行租约内的 Draft Worker。
+
 ## 0. 交互顺序（先草稿后落盘）
 
 拿到任务后按这个顺序走，不要一上来就写文件：

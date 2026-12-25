@@ -277,9 +277,9 @@ describe('worker pilot uses the shipped pack', () => {
   it('loads the orchestrator role from the pack without changing the delivered text', () => {
     const role = composePrompt({ ids: ['agent.orchestrator.role'] })
     expect(ORCHESTRATOR_PROMPT).toBe(role.text)
-    expect(hashPromptText(role.text)).toBe('6caed7efbf406bc5c404f47723718020bb7261462686856cf3a9bc6de552a12e')
+    expect(hashPromptText(role.text)).toBe('372f05020f4ccc835e6e13c825adbe385f5d9f21288a8947cb35faad05abbfb7')
     expect(role.trace.fragments).toEqual([{
-      id: 'agent.orchestrator.role', version: 1, hash: '6caed7efbf406bc5c404f47723718020bb7261462686856cf3a9bc6de552a12e',
+      id: 'agent.orchestrator.role', version: 2, hash: '372f05020f4ccc835e6e13c825adbe385f5d9f21288a8947cb35faad05abbfb7',
     }])
   })
 

@@ -138,6 +138,17 @@ describe('prompt budgets are constants, not conventions', () => {
     }
   })
 
+  it('keeps Draft registration separate from later reviewed documents and cases', () => {
+    expect(ORCHESTRATOR_PROMPT).toContain('需求 Draft 登记与后续产品文档、功能用例分开排程')
+    expect(ORCHESTRATOR_PROMPT).not.toContain('自己写到 requirements.yaml')
+    expect(STAGE_INSTRUCTIONS.requirements).toContain('已有 Draft 先读取并核对版本，不重复创建')
+    expect(STAGE_INSTRUCTIONS.requirements).toContain('不得把待后续审批的产品文档和功能用例当作本步骤落盘门槛')
+    expect(STAGE_INSTRUCTIONS.requirements).toContain('已确认计划冲突时报告 blocked')
+    expect(STAGE_INSTRUCTIONS.requirements).not.toContain('隔离目录内的正文、产品文档和用例列入 deliverables')
+    const skill=readFileSync(new URL('../../skills/requirement-writing/SKILL.md', import.meta.url), 'utf8')
+    expect(skill).toContain('工作台 Worker 只通过需求 Draft 版本工具登记')
+  })
+
   it('keeps the orchestrator prompt inside its budget', () => {
     const line = describePromptBudget('orchestrator', ORCHESTRATOR_PROMPT.length, PROMPT_BUDGETS.orchestrator)
     expect(line).toContain(`orchestrator：${ORCHESTRATOR_PROMPT.length}/${PROMPT_BUDGETS.orchestrator} 字符`)

@@ -111,7 +111,7 @@
     },
     {
       "id": "skill.requirement-writing",
-      "version": 1,
+      "version": 2,
       "source": "skills/requirement-writing/SKILL.md",
       "presets": [
         "dev-workbench",
@@ -119,7 +119,7 @@
         "requirement-engineer",
         "uiux-design-engineer"
       ],
-      "sha256": "37970369fb91701d8fc00c68a3ec77a300323e5b2240e2d08484b3d3d05d4d89"
+      "sha256": "9258279413dd227cd937d560deba423def3e7eac42255f9c4f9be9ae3826244b"
     },
     {
       "id": "skill.role-definition",
