@@ -56,7 +56,7 @@ import { PolicyEngine, type SessionIdentity } from './policy.ts'
 import { Runtime } from './runtime.ts'
 import { StopCoordinator } from './stop.ts'
 import { callerSessionId } from './call-session.ts'
-import type { ProductDocDraftRequest, WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
+import type { ProductDocDraftRequest, RequirementIndexDraftRequest, WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
 import { buildRunCenter } from './run-center.ts'
 import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject } from './migration.ts'
 import { ExecutionIsolationManager, findProjectWriteLease, versionWriteScope } from './isolation.ts'
@@ -2735,6 +2735,20 @@ export class SuperagentService {
       // 停止本轮 drain，等待槽位释放后的下一次触发。
       if (this.store.ticket(next.ticketId)?.queuedAt) return
     }
+  }
+
+  async scopedRequirementIndexDraft(input: RequirementIndexDraftRequest & { projectId: string }, sessionId: string) {
+    const identity = this.assertLiveAuthority(sessionId)
+    const ticket = this.mustTicket(identity.ticketId)
+    const denied = this.policy.check(sessionId, 'dsh_dev_create_requirement_index_draft', input)
+    if (denied) throw new Error(denied.reason)
+    const port = this.deps.workControl
+    if (!port?.requirementIndexDraft || !ticket.projectRoot) throw new Error('Requirement index scope unavailable')
+    const { projectId, ...request } = input
+    this.assertLiveAuthority(sessionId, ticket.ticketId)
+    const result = await port.requirementIndexDraft(projectId, ticket.projectRoot, request)
+    await this.store.appendEvent(ticket.ticketId, 'requirement-index.draft-created', `Draft requirement index: ${result.docPath} · ${result.revision}`)
+    return result
   }
 
   async scopedProductDocDraft(input: ProductDocDraftRequest & { projectId: string }, sessionId: string) {

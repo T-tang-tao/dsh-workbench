@@ -287,6 +287,7 @@ export interface ProductDocDraftRequest {
   expectedRevision: 'missing'
   body: string
 }
+export type RequirementIndexDraftRequest = Omit<ProductDocDraftRequest,'body'> & { kind: 'module-readme' | 'module-index' }
 export interface ProductDocDraftResult {
   docPath: string
   revision: string
@@ -296,6 +297,7 @@ export interface ProductDocDraftResult {
 
 export interface WorkControlPort {
   productDocDraft?(projectId: string, expectedProjectRoot: string, request: ProductDocDraftRequest): Promise<ProductDocDraftResult>
+  requirementIndexDraft?(projectId: string, expectedProjectRoot: string, request: RequirementIndexDraftRequest): Promise<ProductDocDraftResult>
   scenarioSources?(projectId: string, kind: import('../superagent/shared/api.ts').ScenarioSourceKind): Promise<import('../superagent/shared/api.ts').ScenarioSourceOption[]>
   sourceVersion?(workspaceIdentity: string, source: NonNullable<WorkControlContext['scenarioSource']>): Promise<{ revision?: string; fingerprint: string } | undefined>
   testAsset?(projectId: string, expectedWorkspaceIdentity: string, request: TestAssetRequest): Promise<TestAssetResult>

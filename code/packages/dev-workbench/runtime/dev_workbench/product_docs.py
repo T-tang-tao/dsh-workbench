@@ -789,72 +789,107 @@ def render_product_docs(report: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def create_scoped_draft(context: Any, request: dict[str, Any]) -> dict[str, Any]:
-    """Create one canonical product document from a linked, current Draft version.
+def _scoped_draft_source(context: Any, project: Path, module_id: str,
+                         requirement_id: str, version_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Verify current, workspace-visible source under the caller's project write lock."""
+    from workbench.io import WriteError
+    from workbench.requirement_versions import get_version, list_versions
+    ledger = _ledger(context)
+    declarations = [item for item in ledger.get("modules", [])
+                    if isinstance(item, dict) and item.get("module_id") == module_id]
+    if len(declarations) != 1 or declarations[0].get("status") not in ("draft", "active"):
+        raise ValueError("Product document module is not declared")
+    if declarations[0].get("docs") not in (None, "", f"{DEFAULT_DOCS_DIRECTORY}/{module_id}"):
+        raise ValueError("Product document module directory is not canonical")
+    try:
+        versions = list_versions(project, requirement_id, limit=1)
+        version = get_version(project, requirement_id, version_id)
+    except WriteError as exc:
+        raise ValueError("Product document requirement source is not available") from exc
+    if (versions.get("latestVersionId") != version_id or versions.get("workspaceVisibleVersionId") != version_id
+            or version.get("status") != "draft" or version.get("content", {}).get("moduleId") != module_id):
+        raise ValueError("Product document requirement version or module is not current")
+    return ledger, version
 
-    No arbitrary path, overwrite, human review metadata or requirement mutation is accepted.
-    """
+
+def _scoped_document_path(project: Path, relative: str, *, create_parent: bool = False,
+                          existing: bool = False) -> Path:
+    import stat
+    from dev_workbench.test_assets import _parts
+    components = _parts(relative)
+    path = project
+    for index, part in enumerate(components):
+        path = path / part
+        last = index == len(components) - 1
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            if existing:
+                raise ValueError("Required source document is missing")
+            if create_parent and not last:
+                path.mkdir()
+                info = path.lstat()
+            else:
+                continue
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise ValueError("Product document paths cannot traverse links or reparse points")
+        if not last and not stat.S_ISDIR(info.st_mode):
+            raise ValueError("Product document directory is invalid")
+        if last:
+            if not existing:
+                raise ValueError("Product document already exists; cannot overwrite")
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_DOC_BYTES:
+                raise ValueError("Source document must be a regular bounded file")
+    return path
+
+
+def _publish_scoped_draft(project: Path, relative: str, data: bytes, version_id: str) -> dict[str, Any]:
     import hashlib
     import os
-    import stat
     import tempfile
-    from datetime import date
+    if len(data) > MAX_DOC_BYTES:
+        raise ValueError("Product document draft is too large")
+    target = _scoped_document_path(project, relative, create_parent=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=".product-draft-", dir=target.parent)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _scoped_document_path(project, relative)
+        # Atomic no-clobber publication; never replace an existing document.
+        os.link(temporary, target)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+    return {"docPath": target.relative_to(project).as_posix(), "revision": hashlib.sha256(data).hexdigest(),
+            "status": "draft", "requirementVersionId": version_id}
 
-    from dev_workbench.test_assets import _parts
-    from workbench.io import WriteError
-    from workbench.lock import write_lock
-    from workbench.requirement_versions import get_version, list_versions
 
-    required = {"moduleId", "requirementId", "requirementVersionId", "expectedRevision", "body"}
+def _draft_identity(request: dict[str, Any], content_field: str) -> tuple[str, str, str, str]:
+    required = {"moduleId", "requirementId", "requirementVersionId", "expectedRevision", content_field}
     if not isinstance(request, dict) or set(request) != required or request["expectedRevision"] != "missing":
         raise ValueError("Expected a create-only product document draft request")
-    module_id, requirement_id, version_id, body = (
-        request["moduleId"], request["requirementId"], request["requirementVersionId"], request["body"])
-    if not all(isinstance(value, str) and value.strip() for value in (module_id, requirement_id, version_id, body)):
+    module_id, requirement_id, version_id, content = (
+        request["moduleId"], request["requirementId"], request["requirementVersionId"], request[content_field])
+    if not all(isinstance(value, str) and value.strip() for value in (module_id, requirement_id, version_id, content)):
         raise ValueError("Missing product document draft source or body")
-    components = _parts(f"{DEFAULT_DOCS_DIRECTORY}/{module_id}/{DOC_FILENAME}")
-    if module_id != module_id.replace("\\", "/") or "\x00" in body or body.lstrip().startswith(("---", "\ufeff")):
+    if module_id != module_id.replace("\\", "/"):
+        raise ValueError("Invalid product document module")
+    return module_id, requirement_id, version_id, content
+
+
+def create_scoped_draft(context: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """Create one canonical product document from a linked, current Draft version."""
+    from datetime import date
+    from workbench.lock import write_lock
+    module_id, requirement_id, version_id, body = _draft_identity(request, "body")
+    if "\x00" in body or body.lstrip().startswith(("---", "\ufeff")):
         raise ValueError("Invalid product document draft content")
     project = Path(context.project_dir).resolve(strict=True)
-
-    def target_path(create_parent: bool = False) -> Path:
-        path = project
-        for index, part in enumerate(components):
-            path = path / part
-            try:
-                info = path.lstat()
-            except FileNotFoundError:
-                if create_parent and index < len(components) - 1:
-                    path.mkdir()
-                    info = path.lstat()
-                else:
-                    continue
-            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
-                raise ValueError("Product document paths cannot traverse links or reparse points")
-            if index < len(components) - 1 and not stat.S_ISDIR(info.st_mode):
-                raise ValueError("Product document directory is invalid")
-            if index == len(components) - 1:
-                raise ValueError("Product document already exists; cannot overwrite")
-        return path
-
+    relative = f"{DEFAULT_DOCS_DIRECTORY}/{module_id}/{DOC_FILENAME}"
     with write_lock(project):
-        ledger = _ledger(context)
-        declarations = [item for item in ledger.get("modules", [])
-                        if isinstance(item, dict) and item.get("module_id") == module_id]
-        if len(declarations) != 1 or declarations[0].get("status") not in ("draft", "active"):
-            raise ValueError("Product document module is not declared")
-        if declarations[0].get("docs") not in (None, "", f"{DEFAULT_DOCS_DIRECTORY}/{module_id}"):
-            raise ValueError("Product document module directory is not canonical")
-        try:
-            versions = list_versions(project, requirement_id, limit=1)
-            version = get_version(project, requirement_id, version_id)
-        except WriteError as exc:
-            raise ValueError("Product document requirement source is not available") from exc
-        if (versions.get("latestVersionId") != version_id or versions.get("workspaceVisibleVersionId") != version_id
-                or version.get("status") != "draft" or version.get("content", {}).get("moduleId") != module_id):
-            raise ValueError("Product document requirement version or module is not current")
-
-        target_path()
+        ledger, version = _scoped_draft_source(context, project, module_id, requirement_id, version_id)
+        target = _scoped_document_path(project, relative)
         meta = {"title": module_id, "type": DOC_TYPE, "doc_id": f"PD-{requirement_id}",
                 "module_id": module_id, "status": "draft", "version": "v0.1",
                 "updated": date.today().isoformat(), "requirements": [requirement_id],
@@ -865,22 +900,77 @@ def create_scoped_draft(context: Any, request: dict[str, Any]) -> dict[str, Any]
             raise ValueError("Product document draft is too large")
         issues: list[dict[str, str]] = []
         rows = [item for item in ledger.get("requirements", []) if isinstance(item, dict)]
-        _body_issues(body, 0, rows, target_path().parent, issues)
+        _body_issues(body, 0, rows, target.parent, issues)
         errors = [issue for issue in issues if issue["level"] == "error"]
         if errors:
             raise ValueError("Product document draft failed validation: " + "; ".join(
                 f"{issue['code']}: {issue['message']}" for issue in errors[:12]))
-        target = target_path(create_parent=True)
-        descriptor, temporary = tempfile.mkstemp(prefix=".product-draft-", dir=target.parent)
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(data)
-                stream.flush()
-                os.fsync(stream.fileno())
-            target_path()
-            # Atomic no-clobber publication; never replace an existing document.
-            os.link(temporary, target)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
-        return {"docPath": target.relative_to(project).as_posix(), "revision": hashlib.sha256(data).hexdigest(),
-                "status": "draft", "requirementVersionId": version_id}
+        return _publish_scoped_draft(project, relative, data, version_id)
+
+
+def create_scoped_index_draft(context: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """Create a missing module README or index from verified data, never model-supplied prose."""
+    from datetime import date
+    import os
+    from urllib.parse import quote
+    from workbench.lock import write_lock
+    module_id, requirement_id, version_id, kind = _draft_identity(request, "kind")
+    if kind not in ("module-readme", "module-index"):
+        raise ValueError("Unsupported module document kind")
+    project = Path(context.project_dir).resolve(strict=True)
+    module_relative = f"{DEFAULT_DOCS_DIRECTORY}/{module_id}"
+    product_relative = f"{module_relative}/{DOC_FILENAME}"
+    relative = f"{module_relative}/{README_FILENAME}" if kind == "module-readme" else f"{DEFAULT_DOCS_DIRECTORY}/{README_FILENAME}"
+    with write_lock(project):
+        ledger, version = _scoped_draft_source(context, project, module_id, requirement_id, version_id)
+        product = _scoped_document_path(project, product_relative, existing=True)
+        meta, _, error, _ = _frontmatter(product.read_text(encoding="utf-8"))
+        if (error or not meta or meta.get("module_id") != module_id or meta.get("status") != "draft"
+                or meta.get("requirement_version_id") != version_id
+                or meta.get("requirement_content_hash") != version["contentHash"]):
+            raise ValueError("Product document is not bound to the exact current draft")
+        target = _scoped_document_path(project, relative)
+        ledger_path = ensure_within(_catalog_requirements_path(project), project, label="assets.requirements")
+        ledger_link = quote(os.path.relpath(ledger_path, target.parent).replace("\\", "/"))
+        index_link = quote(os.path.relpath(project / DEFAULT_DOCS_DIRECTORY / README_FILENAME,
+                                           target.parent).replace("\\", "/"))
+        data_meta = {"title": module_id if kind == "module-readme" else "功能模块资产索引",
+                     "type": "module-spec" if kind == "module-readme" else "module-index",
+                     "status": "draft", "updated": date.today().isoformat(),
+                     "requirement_version_id": version_id, "requirement_content_hash": version["contentHash"]}
+        if kind == "module-readme":
+            data_meta["module_id"] = module_id
+            content = version["content"]
+            lines = [f"# {module_id}", "", f"草稿来源：`{requirement_id}` / `{version_id}`。",
+                     f"[产品文档](<{quote(DOC_FILENAME)}>) | [需求台账](<{ledger_link}>) | [功能模块索引](<{index_link}>)", "", "## 需求索引", ""]
+            for row in ledger.get("requirements", []):
+                if isinstance(row, dict) and row.get("module_id") == module_id:
+                    lines.append(f"- `{row.get('requirement_id')}` {row.get('title', '')} ({row.get('status', '')})")
+            lines += ["", f"## {requirement_id} {content['title']}", "", content["description"], "",
+                      "### 验收标准（原始条目）", ""]
+            for ac in content["acceptanceCriteria"]:
+                lines.append(f"- `{ac['acId']}`: {ac['text']}")
+        else:
+            readme = _scoped_document_path(project, f"{module_relative}/{README_FILENAME}", existing=True)
+            readme_meta, _, error, _ = _frontmatter(readme.read_text(encoding="utf-8"))
+            if (error or not readme_meta or readme_meta.get("status") != "draft"
+                    or readme_meta.get("requirement_version_id") != version_id
+                    or readme_meta.get("requirement_content_hash") != version["contentHash"]):
+                raise ValueError("Module README is not bound to the exact current draft")
+            lines = ["# 功能模块资产索引", "", f"当前草稿来源：`{requirement_id}` / `{version_id}`。", "",
+                     f"[需求台账](<{ledger_link}>)", "",
+                     "已声明模块（链接表示预期位置，不代表评审通过）：", ""]
+            from dev_workbench.test_assets import _parts
+            seen: set[str] = set()
+            for row in ledger.get("modules", []):
+                mid = row.get("module_id") if isinstance(row, dict) else None
+                if not isinstance(mid, str) or mid in seen:
+                    raise ValueError("Invalid or duplicate module declaration")
+                _parts(f"{DEFAULT_DOCS_DIRECTORY}/{mid}/{README_FILENAME}")
+                if row.get("docs") not in (None, "", f"{DEFAULT_DOCS_DIRECTORY}/{mid}"):
+                    raise ValueError("Module index requires canonical declarations")
+                seen.add(mid)
+                lines.append(f"- {mid} ({row.get('status', '')}): [README](<{quote(mid + '/' + README_FILENAME)}>), [产品文档](<{quote(mid + '/' + DOC_FILENAME)}>)")
+        data = ("---\n" + yaml.safe_dump(data_meta, allow_unicode=True, sort_keys=False) + "---\n\n"
+                + "\n".join(lines) + "\n").encode("utf-8")
+        return _publish_scoped_draft(project, relative, data, version_id)

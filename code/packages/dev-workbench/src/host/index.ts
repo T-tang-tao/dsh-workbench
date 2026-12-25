@@ -257,6 +257,10 @@ export class TestWorkbench extends TypertRemoteService {
           fingerprint: createHash('sha256').update(JSON.stringify(row)).digest('hex'),
         }
       },
+      requirementIndexDraft: async (projectId, expectedProjectRoot, request) => {
+        const config = this.snapshot()
+        return this.payload('scoped-requirement-index-draft',projectId,{...request,expectedProjectRoot},undefined,'mutation',config)
+      },
       productDocDraft: async (projectId, expectedProjectRoot, request) => {
         const config = this.snapshot()
         return this.payload('scoped-product-doc-draft',projectId,{...request,expectedProjectRoot},undefined,'mutation',config)

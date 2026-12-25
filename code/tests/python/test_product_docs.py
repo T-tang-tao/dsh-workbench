@@ -1055,3 +1055,69 @@ def test_scoped_product_document_rejects_invalid_source_and_path(workspace):
     with pytest.raises(ValueError, match="not current"):
         product_docs.create_scoped_draft(ctx, request)
     assert not (ctx.project_dir / MODULE_DIR / product_docs.DOC_FILENAME).exists()
+
+
+def test_scoped_requirement_indexes_project_exact_source_without_overwrite(workspace):
+    from workbench.requirement_versions import create_draft, get_version
+    from dev_workbench import product_docs, documents
+    configure(workspace, [module(status="draft")], [])
+    ctx = context(workspace)
+    receipt = create_draft(ctx.project_dir, {
+        "moduleId": MODULE_ID, "title": "Draft product",
+        "priority": "P1", "risk": "low", "source": "test",
+        "description": "Product behavior exact source", "acceptanceCriteria": [
+            "\u7ed9\u5b9a\u6709\u6548\u6570\u636e\uff0c\u5f53\u7528\u6237\u63d0\u4ea4\uff0c\u5219\u8fd4\u56de\u7ed3\u679c"],
+        "expectedRevision": 0, "idempotencyKey": "module-index-test",
+    }, actor="test")
+    rid, vid = receipt["requirementId"], receipt["requirementVersionId"]
+    source = {"moduleId": MODULE_ID, "requirementId": rid, "requirementVersionId": vid,
+              "expectedRevision": "missing"}
+    product_docs.create_scoped_draft(ctx, {**source, "body": body().replace("DEMO-GATE-001", rid)})
+    product = ctx.project_dir / MODULE_DIR / product_docs.DOC_FILENAME
+    baseline_doc = product.read_bytes()
+    ledger = ctx.project_dir / "docs/requirements.yaml"
+    baseline_ledger = ledger.read_bytes()
+    version = get_version(ctx.project_dir, rid, vid)
+
+    for kind, relative in (("module-readme", f"{MODULE_DIR}/README.md"),
+                           ("module-index", f"{product_docs.DEFAULT_DOCS_DIRECTORY}/README.md")):
+        result = product_docs.create_scoped_index_draft(ctx, {**source, "kind": kind})
+        target = ctx.project_dir / relative
+        original = target.read_bytes()
+        assert result["docPath"] == relative and result["status"] == "draft"
+        assert yaml.safe_load(target.read_text(encoding="utf-8").split("---")[1])["status"] == "draft"
+        assert documents.read_document(ctx, {"path": relative})["content"].strip() == target.read_text(encoding="utf-8").strip()
+        assert rid in target.read_text(encoding="utf-8")
+        with pytest.raises(ValueError):
+            product_docs.create_scoped_index_draft(ctx, {**source, "kind": kind})
+        assert target.read_bytes() == original
+
+    text = (ctx.project_dir / MODULE_DIR / "README.md").read_text(encoding="utf-8")
+    assert version["content"]["description"] in text
+    for ac in version["content"]["acceptanceCriteria"]:
+        assert ac["acId"] in text and ac["text"] in text
+    assert product.read_bytes() == baseline_doc and ledger.read_bytes() == baseline_ledger
+
+
+def test_scoped_requirement_index_rejects_missing_product_and_other_source(workspace):
+    from workbench.requirement_versions import create_draft
+    from dev_workbench import product_docs
+    configure(workspace, [module(status="draft")], [])
+    ctx = context(workspace)
+    receipt = create_draft(ctx.project_dir, {
+        "moduleId": MODULE_ID, "title": "Draft product", "priority": "P1", "risk": "low",
+        "source": "test", "description": "Product behavior exact source", "acceptanceCriteria": [
+            "\u7ed9\u5b9a\u6709\u6548\u6570\u636e\uff0c\u5f53\u7528\u6237\u63d0\u4ea4\uff0c\u5219\u8fd4\u56de\u7ed3\u679c"],
+        "expectedRevision": 0, "idempotencyKey": "module-index-negative",
+    }, actor="test")
+    request = {"moduleId": MODULE_ID, "requirementId": receipt["requirementId"],
+               "requirementVersionId": receipt["requirementVersionId"], "expectedRevision": "missing", "kind": "module-readme"}
+    with pytest.raises(ValueError):
+        product_docs.create_scoped_index_draft(ctx, request)
+    product_docs.create_scoped_draft(ctx, {key: value for key, value in request.items() if key != "kind"}
+                                     | {"body": body().replace("DEMO-GATE-001", receipt["requirementId"])})
+    for bad in ({"moduleId": "../outside"}, {"moduleId": "other"}, {"kind": "anything"},
+                {"path": "private.md"}, {"status": "active"}, {"requirementVersionId": "RV-foreign"}):
+        with pytest.raises(ValueError):
+            product_docs.create_scoped_index_draft(ctx, {**request, **bad})
+    assert not (ctx.project_dir / MODULE_DIR / "README.md").exists()

@@ -320,6 +320,15 @@ describe('retry fail-closed', () => {
     const productDocRequest = { projectId: 'demo', moduleId: 'todo', requirementId: 'REQ-1',
       requirementVersionId: 'RV-REQ-1-0001', expectedRevision: 'missing', body: '## Product behavior' }
     expect(policy.check(sessionId, 'dsh_dev_create_product_doc_draft', productDocRequest)).toBeUndefined()
+    const indexRequest = { projectId:'demo', moduleId:'todo', requirementId:'REQ-1',
+      requirementVersionId:'RV-REQ-1-0001', expectedRevision:'missing', kind:'module-readme' }
+    expect(policy.check(sessionId, 'dsh_dev_create_requirement_index_draft', indexRequest)).toBeUndefined()
+    expect(policy.check(sessionId, 'dsh_dev_create_requirement_index_draft', { ...indexRequest, kind:'module-index' })).toBeUndefined()
+    for (const invalid of [{ ...indexRequest, projectId:'other' }, { ...indexRequest, moduleId:'other' },
+      { ...indexRequest, requirementVersionId:'RV-REQ-1-0002' }, { ...indexRequest, kind:'arbitrary' },
+      { ...indexRequest, expectedRevision:'old' }, { ...indexRequest, body:'invented' }, { ...indexRequest, path:'elsewhere' }]) {
+      expect(policy.check(sessionId, 'dsh_dev_create_requirement_index_draft', invalid)?.hard).toBe(true)
+    }
     for (const invalid of [{ ...productDocRequest, projectId: 'other' }, { ...productDocRequest, moduleId: 'foreign' },
       { ...productDocRequest, requirementId: 'REQ-2' }, { ...productDocRequest, requirementVersionId: 'RV-REQ-1-0002' },
       { ...productDocRequest, expectedRevision: 'old' }, { ...productDocRequest, path: 'foreign/path' },
