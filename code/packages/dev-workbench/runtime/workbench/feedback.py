@@ -200,6 +200,13 @@ def update_feedback_status(
                 f"revision 冲突：当前 {current}，请求 {expected_revision}",
                 {"currentRevision": current, "expectedRevision": int(expected_revision), "entityId": feedback_id},
             )
+        if status == "converted":
+            from .requirements import list_requirements
+
+            linked = linked_requirement_id if linked_requirement_id is not None else target.get("linked_requirement_id")
+            known = {row.get("requirement_id") for row in list_requirements(project)}
+            if not isinstance(linked, str) or not linked.strip() or linked not in known:
+                raise ValueError("已转需求必须关联当前项目已登记的需求编号")
         target["status"] = status
         if linked_requirement_id is not None:
             target["linked_requirement_id"] = linked_requirement_id

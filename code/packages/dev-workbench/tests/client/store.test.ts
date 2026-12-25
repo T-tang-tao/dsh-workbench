@@ -189,6 +189,16 @@ describe('shared workbench read model', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it('submits the selected feedback revision and preserves a conflict instead of overwriting', async () => {
+    const updateFeedback = vi.fn().mockImplementation(() => ok({ ok: false, errorCode: 'CONFLICT', errorMessage: 'revision conflict' }))
+    const { store } = fixture({ updateFeedback } as Partial<WorkbenchRemote>)
+    await store.loadWorkspace()
+    await store.selectProject('a')
+    await expect(store.updateFeedbackStatus('FB-1', 'converted', 'REQ-1', 3)).resolves.toBe(false)
+    expect(updateFeedback).toHaveBeenCalledExactlyOnceWith({ projectId: 'a', feedbackId: 'FB-1', status: 'converted', linkedRequirementId: 'REQ-1', expectedRevision: 3 })
+    expect(store.getSnapshot().error).toContain('CONFLICT')
+  })
+
   it('surfaces a non-busy write failure immediately without retrying', async () => {
     const updateProposal = vi.fn().mockResolvedValue({ ok: false, error: { code: 'dev-workbench/revision-conflict', message: '项目清单版本已过期，请刷新后重试。' } })
     const { store } = fixture({ updateProposal } as Partial<WorkbenchRemote>)

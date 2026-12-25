@@ -143,6 +143,33 @@ def test_update_feedback_matching_revision_succeeds(project):
     assert "warnings" not in result
 
 
+@pytest.mark.parametrize("linked_id", [None, "", "OTHER-REQ-999"])
+def test_feedback_conversion_rejects_missing_or_unknown_requirement(project, linked_id):
+    before = ledger(project, "feedback.yaml")
+    payload = {"feedbackId": "FB-20260101-001", "status": "converted", "expectedRevision": 3}
+    if linked_id is not None:
+        payload["linkedRequirementId"] = linked_id
+    result = call(project, "update-feedback", payload)
+    assert result["ok"] is False
+    assert result["error"]["code"] == "VALIDATION"
+    assert ledger(project, "feedback.yaml") == before
+
+
+def test_feedback_conversion_links_existing_draft_and_preserves_requirement(project):
+    path = project / "project/demo/docs/功能模块/requirements.yaml"
+    requirement = {"requirement_id": "DEMO-REQ-001", "status": "draft", "title": "Draft"}
+    dump(path, {"requirements": [requirement]})
+    before = path.read_bytes()
+    result = call(project, "update-feedback", {
+        "feedbackId": "FB-20260101-001", "status": "converted",
+        "linkedRequirementId": "DEMO-REQ-001", "expectedRevision": 3,
+    })
+    assert result["ok"] is True
+    assert result["linkedRequirementId"] == "DEMO-REQ-001"
+    assert result["revision"] == 4
+    assert path.read_bytes() == before
+
+
 def test_revise_proposal_rejects_stale_revision(project):
     result = call(project, "revise-proposal", {
         "proposalId": "PROP-20260101-001", "title": "改过的方案", "expectedRevision": 1,
