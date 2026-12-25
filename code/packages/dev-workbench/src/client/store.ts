@@ -1200,7 +1200,35 @@ export class WorkbenchStore {
     this.updateFilters({ env: run.env, suite: run.suite, level: 'all', keyword: '', output: '' }); this.patch({ selection: 'rerun-failed', rerun: run.runId, notice: `已准备失败重跑 ${run.runId}；使用原失败项的精确身份。` })
   }
   async preview(): Promise<void> { const token = this.requestGeneration; await this.action('preview', () => value(this.api.preview(this.request())), preview => { if (token === this.requestGeneration) this.patch({ preview }) }) }
-  async start(override?: EnvironmentOverride): Promise<void> { if (this.state.loading.includes('start') || this.state.loading.includes('environment-health')) return; const { projectId, env } = this.state.filters; if (!override && projectId && env) { const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot; const token = ++this.environmentHealthGeneration; this.loading('environment-health', true); try { const health = await value(this.api.environmentHealth(projectId, env, true)); if (token !== this.environmentHealthGeneration || !this.contextCurrent(projectId, generation, workspace) || this.state.filters.env !== env) return; this.patch({ environmentHealth: health }); if (!health.passed || health.stale) { this.patch({ environmentBlock: health }); return } } catch (error) { this.fail(error); return } finally { this.loading('environment-health', false) } } await this.action('start', () => value(this.api.start({ ...this.request(), ...(override ? { environmentOverride: override } : {}) })), task => { this.acceptTask(task); if (task.projectId === this.state.filters.projectId && task.workspaceRoot === this.state.workspace?.workspaceRoot) { this.patch({ preview: task.command, notice: '运行已启动；切换模块不会停止任务。', environmentBlock: undefined }); void this.pollTask() } }) }
+  async start(override?: EnvironmentOverride): Promise<void> {
+    if (this.state.loading.includes('start') || this.state.loading.includes('environment-health')) return
+    const { projectId, env } = this.state.filters
+    if (!override && projectId && env) {
+      const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot
+      const token = ++this.environmentHealthGeneration
+      const requestToken = this.requestGeneration; const collection = this.state.collection
+      this.loading('environment-health', true)
+      try {
+        const health = await value(this.api.environmentHealth(projectId, env, true))
+        if (token !== this.environmentHealthGeneration || !this.contextCurrent(projectId, generation, workspace) || this.state.filters.env !== env) return
+        this.patch({ environmentHealth: health })
+        const collectionChanged = this.state.selection !== 'rerun-failed' && (this.state.collection !== collection || this.state.loading.includes('collect'))
+        if (requestToken !== this.requestGeneration || collectionChanged) {
+          this.patch({ environmentBlock: undefined, notice: '执行参数已变化，请确认当前范围后重新开始。' })
+          return
+        }
+        if (!health.passed || health.stale) { this.patch({ environmentBlock: health }); return }
+      } catch (error) { this.fail(error); return }
+      finally { this.loading('environment-health', false) }
+    }
+    await this.action('start', () => value(this.api.start({ ...this.request(), ...(override ? { environmentOverride: override } : {}) })), task => {
+      this.acceptTask(task)
+      if (task.projectId === this.state.filters.projectId && task.workspaceRoot === this.state.workspace?.workspaceRoot) {
+        this.patch({ preview: task.command, notice: '运行已启动；切换模块不会停止任务。', environmentBlock: undefined })
+        void this.pollTask()
+      }
+    })
+  }
   async stop(taskId = this.state.task?.taskId || this.state.hostTask?.taskId || ''): Promise<void> { if (!taskId) return; await this.action('stop', () => value(this.api.stop(taskId)), task => this.acceptTask(task)) }
   async check(probe: boolean): Promise<void> {
     const { projectId, env } = this.state.filters; const token = this.generation

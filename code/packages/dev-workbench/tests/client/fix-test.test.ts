@@ -63,6 +63,24 @@ describe('desktop execution and defect page states', () => {
     expect(html).toContain('环境：test · 已选 0 项')
     expect(html).toContain('先收集当前环境与筛选范围')
   })
+  it('does not present an unhealthy or stale environment as ready to run', () => {
+    const health = { projectId: 'demo', env: 'test', envRevision: 'rev', checkedAt: '2026-12-25T15:18:40Z', durationMs: 100, stale: false, passed: false, checks: [{ id: 'main-http', required: true, status: 'fail' }] }
+    const render = (environmentHealth: unknown, loading: string[] = []) => renderToStaticMarkup(React.createElement(Execution, {
+      ...base, store: { ...store, collectionCurrent: () => true },
+      state: { ...base.state, loading, project: { project: { name: 'demo' } }, selected: ['test.py::test_add'], environmentHealth, collection: { key: 'one', elapsedMs: 100, request: { env: 'test', suite: 'api' }, value: { items: [{ title: 'test_add', nodeid: 'test.py::test_add', priority: 'P0', file: 'test.py', suite: 'api' }], errors: [] } } },
+    } as unknown as ModuleProps))
+    const failed = render(health)
+    expect(failed).toContain('环境异常，重新检测通过后才会启动运行。')
+    expect(failed).toContain('重新检测并运行')
+    expect(failed).not.toContain('参数已准备，可以预览命令或开始运行。')
+    const stale = render({ ...health, passed: true, stale: true, checks: [] })
+    expect(stale).toContain('环境检测已过期')
+    expect(stale).not.toContain('环境正常 ·')
+    expect(render({ ...health, env: 'other' })).toContain('环境未检测，启动前会自动检测')
+    const checking = render(undefined, ['environment-health'])
+    expect(checking).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[\s\S]*?正在检测环境…/)
+    expect(checking).not.toContain('参数已准备，可以预览命令或开始运行。')
+  })
   it('separates a successfully loaded empty defect ledger from read failures', () => {
     const view = (errors: string[], assets = true) => renderToStaticMarkup(React.createElement(Defects, {
       ...base, state: { ...base.state, assets: assets ? { defects: [], modules: [], errors } : undefined },

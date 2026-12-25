@@ -1240,6 +1240,34 @@ describe('workspace manifest bootstrap on settings save', () => {
     expect(started).toBe(1)
     expect(store.getSnapshot().environmentBlock).toBeUndefined()
   })
+  it('does not silently start a changed execution scope after asynchronous health preflight', async () => {
+    let started = 0
+    const health: EnvironmentHealth = { projectId: 'a', env: 'test', envRevision: 'rev-1', checkedAt: '2026-12-25T15:18:40Z', durationMs: 10, stale: false, passed: true, checks: [] }
+    const pending = deferred<Awaited<ReturnType<WorkbenchRemote['environmentHealth']>>>()
+    const { store } = fixture({ start: () => { started++; return ok(passingTask()) }, environmentHealth: () => pending.promise })
+    await store.loadWorkspace(); await store.collect(); store.setSelection('all')
+    const run = store.start()
+    expect(store.getSnapshot().loading).toContain('environment-health')
+    store.updateFilters({ report: 'html' })
+    pending.resolve(await ok(health))
+    await run
+    expect(started).toBe(0)
+    expect(store.getSnapshot().notice).toContain('执行参数已变化')
+    expect(store.getSnapshot().loading).not.toContain('environment-health')
+  })
+  it('cancels a pending start if the collected execution items are refreshed meanwhile', async () => {
+    let started = 0
+    const health: EnvironmentHealth = { projectId: 'a', env: 'test', envRevision: 'rev-1', checkedAt: '2026-12-25T15:18:40Z', durationMs: 10, stale: false, passed: true, checks: [] }
+    const pending = deferred<Awaited<ReturnType<WorkbenchRemote['environmentHealth']>>>()
+    const { store } = fixture({ start: () => { started++; return ok(passingTask()) }, environmentHealth: () => pending.promise })
+    await store.loadWorkspace(); await store.collect(); store.setSelection('all')
+    const run = store.start()
+    await store.collect(true)
+    pending.resolve(await ok(health))
+    await run
+    expect(started).toBe(0)
+    expect(store.getSnapshot().notice).toContain('执行参数已变化')
+  })
   it('passes a manual override straight to the host when the engineer chooses it', async () => {
     let request: Record<string, unknown> | undefined
     const { store } = fixture({ start: (body: Record<string, unknown>) => { request = body; return ok(passingTask()) } })
