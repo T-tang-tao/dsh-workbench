@@ -6,6 +6,7 @@ import type {
 import type { SuperagentStore } from './store.ts'
 import type { SuperagentServices } from './session.ts'
 import { scenarioRegistry } from '../../scenarios/builtins.ts'
+import { dialogKeys, useDialogFocus } from '../../client/ui.js'
 import { isStepBlocked, planRoleOf, stageIndex, topologicalPlan } from './collab.ts'
 import {
   CATEGORY_LABEL, COVERAGE_LABEL, PLAN_ROLE_LABEL, PLAN_STATUS_LABEL, REPORT_LABEL, REVIEW_RESULT_LABEL, REVIEW_TARGET_LABEL,
@@ -28,18 +29,14 @@ export function TicketModal({ store, services, ticketId, onClose }: {
   const [failReason, setFailReason] = useState('')
 
   useEffect(() => { void store.select(ticketId) }, [store, ticketId])
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  const dialog = useDialogFocus<HTMLDivElement>()
   useEffect(() => { setTab('overview') }, [ticketId])
 
   const detail = snap.detail?.ticket.ticketId === ticketId ? snap.detail : undefined
   return (
     <div className="sa-modal-backdrop" role="presentation" onMouseDown={onClose}>
-      <div className="sa-modal" role="dialog" aria-modal="true" aria-label="任务详情" onMouseDown={event => event.stopPropagation()}>
-        <button className="sa-modal-close" onClick={onClose} aria-label="关闭">×</button>
+      <div className="sa-modal" ref={dialog} onKeyDown={dialogKeys(dialog, onClose)} role="dialog" aria-modal="true" aria-label="任务详情" onMouseDown={event => event.stopPropagation()}>
+        <button className="sa-modal-close" data-dialog-initial-focus onClick={onClose} aria-label="关闭">×</button>
         {!detail && <p className="sa-empty">读取任务详情…</p>}
         {detail && (
           <TicketDetail

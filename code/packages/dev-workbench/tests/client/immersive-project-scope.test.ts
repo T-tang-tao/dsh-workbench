@@ -24,4 +24,12 @@ describe('immersive project scope', () => {
     expect(progressWorkState('work', [{ status: 'PAUSED', links }])).toBe('history')
     expect(progressWorkState('work', [{ status: 'BLOCKED', links }])).toBe('active')
   })
+  it('keeps terminal direct Work in history and never labels non-draft Work as an undispatched draft', () => {
+    expect(progressWorkState('work', [], 'completed')).toBe('history')
+    expect(progressWorkState('work', [], 'canceled')).toBe('history')
+    expect(progressWorkState('work', null, 'failed')).toBe('history')
+    expect(progressWorkState('work', [], 'in_progress')).toBe('active')
+    expect(progressWorkState('work', [], 'ready')).toBe('active')
+    expect(progressWorkState('work', [], 'draft')).toBe('draft')
+  })
 })

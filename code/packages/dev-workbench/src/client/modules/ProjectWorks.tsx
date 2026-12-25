@@ -1,18 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, RefreshCw } from 'lucide-react'
-import type { Work, WorkPriority, WorkStatus } from '../../shared/api.js'
+import type { Work } from '../../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from '../api.js'
-import { Badge, Empty, Hint, Loading, formatTime, type Tone } from '../ui.js'
-
-const statusLabels: Record<WorkStatus, string> = {
-  draft: '草稿', ready: '待开始', in_progress: '进行中', waiting_human: '待我处理',
-  blocked: '已阻塞', completed: '已完成', canceled: '已取消', failed: '执行失败',
-}
-const statusTones: Record<WorkStatus, Tone> = {
-  draft: 'gray', ready: 'blue', in_progress: 'blue', waiting_human: 'amber',
-  blocked: 'red', completed: 'green', canceled: 'gray', failed: 'red',
-}
-const priorityLabels: Record<WorkPriority, string> = { low: '低', normal: '普通', high: '高', urgent: '紧急' }
+import { Status, Empty, Hint, Loading, formatTime, WORK_PRIORITY_LABELS } from '../ui.js'
 
 export function ProjectWorks({ api, projectId }: { api: WorkbenchRemote; projectId: string }) {
   const [works, setWorks] = useState<Work[]>([])
@@ -52,7 +42,7 @@ export function ProjectWorks({ api, projectId }: { api: WorkbenchRemote; project
 
   return <div className="twb-project-works">
     <div className="twb-section-head">
-      <div><h2>项目关联工作<Hint text="这里展示同一工作任务的项目关联视图，不会复制或创建另一份项目任务。" /></h2></div>
+      <div><h2>项目关联工作<Hint text="关联视图，不创建或复制工作。" /></h2></div>
       <button disabled={loading || refreshing} onClick={() => void load(true)}><RefreshCw size={14} className={refreshing ? 'twb-spin' : undefined} />刷新</button>
     </div>
     {error && <div className="twb-alert" role="alert"><strong>关联工作读取失败</strong><span>{error}</span><button onClick={() => void load(true)}>重试</button></div>}
@@ -61,24 +51,24 @@ export function ProjectWorks({ api, projectId }: { api: WorkbenchRemote; project
       <h3>{selected.title}</h3>
       <p>{selected.goal}</p>
       <dl className="twb-work-detail-meta">
-        <div><dt>状态</dt><dd><Badge tone={statusTones[selected.status]}>{statusLabels[selected.status]}</Badge></dd></div>
-        <div><dt>优先级</dt><dd>{priorityLabels[selected.priority]}</dd></div>
+        <div><dt>状态</dt><dd><Status value={selected.status} namespace="work" /></dd></div>
+        <div><dt>优先级</dt><dd>{WORK_PRIORITY_LABELS[selected.priority]}</dd></div>
         <div><dt>任务编号</dt><dd><code>{selected.workId}</code></dd></div>
         <div><dt>关联项目</dt><dd>{selected.projectLinks.map(link => link.projectId).join('、') || '未关联'}</dd></div>
         <div><dt>最近更新</dt><dd>{formatTime(selected.updatedAt)}</dd></div>
       </dl>
-      <p className="twb-muted">如需编辑目标或执行状态操作，请从「工作任务」进入该任务。</p>
+      <p className="twb-muted">到「工作任务」编辑或执行。</p>
     </section> : <section className="twb-card">
       <div className="twb-section-head"><h3>关联 Work（{works.length}）</h3></div>
       {loading && !works.length ? <Loading label="正在读取项目关联工作…" /> :
-        !works.length ? <Empty title="当前项目还没有关联工作"><p>可以先在「工作任务」创建工作任务，再将它关联到本项目。</p></Empty> :
+        !works.length ? <Empty title="当前项目还没有关联工作"><p>在「工作任务」创建后关联本项目。</p></Empty> :
         <div className="twb-table-scroll"><table><thead><tr><th>工作目标</th><th>状态</th><th>优先级</th><th>关联关系</th><th>最近更新</th><th>操作</th></tr></thead><tbody>
           {works.map(work => {
             const link = work.projectLinks.find(item => item.projectId === projectId)
             return <tr key={work.workId}>
               <td><strong>{work.title}</strong><small className="twb-muted"><code>{work.workId}</code></small></td>
-              <td><Badge tone={statusTones[work.status]}>{statusLabels[work.status]}</Badge></td>
-              <td>{priorityLabels[work.priority]}</td>
+              <td><Status value={work.status} namespace="work" /></td>
+              <td>{WORK_PRIORITY_LABELS[work.priority]}</td>
               <td>{link?.isPrimary ? '主项目' : link?.relationType || '关联项目'}</td>
               <td>{formatTime(work.updatedAt)}</td>
               <td><button className="twb-link" onClick={() => void open(work.workId)}>查看<ArrowRight size={13} /></button></td>

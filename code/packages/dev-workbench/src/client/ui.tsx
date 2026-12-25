@@ -31,6 +31,7 @@ export type StatusNamespace = 'work' | 'execution' | 'acceptance' | 'ticket'
 export interface StatusPresentation { label: string; tone: Tone }
 const s = (label: string, tone: Tone): StatusPresentation => ({ label,tone })
 const WORK_STATES = { draft:s('草稿','gray'), ready:s('待开始','blue'), in_progress:s('进行中','blue'), waiting_human:s('待我处理','amber'), blocked:s('已阻塞','red'), completed:s('已完成','green'), canceled:s('已取消','gray'), failed:s('执行失败','red') }
+export const WORK_PRIORITY_LABELS = { low:'低', normal:'普通', high:'高', urgent:'紧急' }
 export const WORK_STATUS_LABELS = Object.fromEntries(Object.entries(WORK_STATES).map(([key,entry])=>[key,entry.label])) as Record<keyof typeof WORK_STATES,string>
 const executionStates = { queued:s('排队中','amber'), starting:s('启动中','blue'), running:s('运行中','blue'), succeeded:s('执行成功','blue'), completed:s('执行完成','blue'), passed:s('测试通过','green'), failed:s('执行失败','red'), error:s('执行错误','red'), blocked:s('已阻塞','red'), cancelled:s('已取消','gray'), canceled:s('已取消','gray'), stopping:s('正在停止','amber'), cancelling:s('正在取消','amber'), 'cleanup-failed':s('清理失败 · 可重试停止','red'), interrupted:s('已中断','amber'), orphaned:s('已中断','amber'), timed_out:s('执行超时','red'), skipped:s('跳过','gray'), rejected:s('已拒绝','red') }
 const acceptanceStates = { pass:s('已验收','green'), passed:s('已验收','green'), pending:s('待验收','amber'), review:s('待评审','amber'), needs_review:s('待重新评审','amber'), incomplete:s('证据未齐','amber'), failed:s('验收未通过','red'), fail:s('验收未通过','red'), skipped:s('未验收（跳过）','gray') }

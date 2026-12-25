@@ -1,4 +1,5 @@
 import type { TicketView } from '../shared/api.js'
+import type { WorkStatus } from '../../work/model.js'
 
 type LinkedWork = {
   projectLinks: readonly { projectId: string; isPrimary: boolean }[]
@@ -15,9 +16,10 @@ export function workBelongsToProject(work: LinkedWork, projectId: string): boole
   return owning === projectId
 }
 export type ProgressWorkState = 'active' | 'draft' | 'history' | 'unknown'
-export function progressWorkState(workId: string, tickets: readonly Pick<TicketView, 'status' | 'links'>[] | null): ProgressWorkState {
+export function progressWorkState(workId: string, tickets: readonly Pick<TicketView, 'status' | 'links'>[] | null, status: WorkStatus = 'draft'): ProgressWorkState {
+  if (status === 'completed' || status === 'canceled' || status === 'failed') return 'history'
   if (!tickets) return 'unknown'
   const linked = tickets.filter(ticket => ticket.links.some(link => link.kind === 'work' && link.id === workId))
-  if (!linked.length) return 'draft'
+  if (!linked.length) return status !== 'draft' ? 'active' : 'draft'
   return linked.every(ticket => ['COMPLETED', 'FAILED', 'CANCELLED', 'PAUSED'].includes(ticket.status)) ? 'history' : 'active'
 }

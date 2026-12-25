@@ -20,7 +20,7 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 }
 
 type Props = {
-  api: Pick<WorkbenchRemote, 'listProjectWorks' | 'getWork'>
+  api: Pick<WorkbenchRemote, 'listWorkPage'>
   readWorkspace: () => Promise<SuperagentWorkspaceView>
   readTickets: (projectId: string) => Promise<TicketView[]>
   sessions: ISessions
@@ -82,11 +82,19 @@ export function ImmersiveProgress(props: Props) {
   const [requestedProject, setRequestedProject] = useState(props.preferredProject)
   const [workspaceError, setWorkspaceError] = useState(false)
   const projectId = scopedProjectId(workspace?.projects ?? [], requestedProject, workspace?.selected)
-  const [loadedList, setLoadedList] = useState<{ projectId: string; rows: Work[]; tickets: TicketView[] | null; error?: boolean }>()
-  const visibleList = loadedList?.projectId === projectId ? loadedList : undefined
+  const [query, setQuery] = useState('')
+  const term = query.trim()
+  const key = JSON.stringify([projectId, term])
+  const [request, setRequest] = useState<{ cursor?: string }>({})
+  const [loadedList, setLoadedList] = useState<{ key: string; rows: Work[]; cursor?: string; loading: boolean; error?: boolean }>()
+  const visibleList = loadedList?.key === key ? loadedList : undefined
   const rows = visibleList?.rows ?? []
-  const selected = rows.some(work => work.workId === workId) ? workId : ''
-  const [detail, setDetail] = useState<{ workId: string; work: Work | null; failed: boolean }>()
+  const [ticketsView, setTicketsView] = useState<{ projectId: string; tickets: TicketView[] | null }>()
+  const ticketsReady = ticketsView?.projectId === projectId
+  const tickets = ticketsReady ? ticketsView.tickets : null
+  const [detail, setDetail] = useState<{ projectId: string; workId: string; work?: Work }>()
+  const current = detail?.projectId === projectId && detail.workId === workId ? detail : undefined
+  const selected = current?.work ? workId : ''
   const [worker, setWorker] = useState<WorkSessionDetail | null>(null)
   const [draftChat, setDraftChat] = useState('')
   useEffect(() => {
@@ -99,33 +107,57 @@ export function ImmersiveProgress(props: Props) {
   useEffect(() => {
     if (!projectId) return
     let active = true
-    void Promise.all([
-      value(props.api.listProjectWorks({ projectId, limit: 100 })),
-      props.readTickets(projectId).catch(() => null),
-    ]).then(([works, tickets]) => {
-      if (active) setLoadedList({ projectId, rows: works.filter(work => workBelongsToProject(work, projectId)), tickets })
-    }, () => { if (active) setLoadedList({ projectId, rows: [], tickets: null, error: true }) })
+    void props.readTickets(projectId).then(tickets => {
+      if (active) setTicketsView({ projectId, tickets })
+    }, () => { if (active) setTicketsView({ projectId, tickets: null }) })
     return () => { active = false }
-  }, [props.api, props.readTickets, projectId])
+  }, [props.readTickets, projectId])
+
   useEffect(() => {
-    if (!selected) return
+    if (!projectId) return
     let active = true
-    void value(props.api.getWork(selected)).then(work => {
-      if (active) setDetail({ workId: selected, work: work && workBelongsToProject(work, projectId) ? work : null, failed: false })
-    }, () => { if (active) setDetail({ workId: selected, work: null, failed: true }) })
+    const cursor = request.cursor
+    const initial = { key, rows: [] as Work[], loading: true }
+    setLoadedList(previous => cursor && previous?.key === key ? { ...previous, loading: true, error: false } : initial)
+    const timer = setTimeout(async () => {
+      try {
+        const page = await value(props.api.listWorkPage({ projectId, limit: 100, queryMode: 'title-id', query: term || undefined, cursor }))
+        if (!active) return
+        if (page.hasMore && (!page.nextCursor || page.nextCursor === cursor)) throw Error('cursor')
+        const valid = page.items.filter(work => workBelongsToProject(work, projectId))
+        setLoadedList(previous => ({
+          key, rows: [...new Map([...(cursor && previous?.key === key ? previous.rows : []), ...valid].map(work => [work.workId, work])).values()],
+          cursor: page.hasMore ? page.nextCursor : undefined, loading: false,
+        }))
+      } catch {
+        if (active) setLoadedList(previous => ({ ...previous!, loading: false, error: true }))
+      }
+    }, term && !cursor ? 200 : 0)
+    return () => { active = false; clearTimeout(timer) }
+  }, [props.api, projectId, term, key, request])
+
+  // The exact project-authorized WorkPage item is the same public Work projection
+  // as getWork. A query is not an instruction to switch the selected Work.
+  useEffect(() => {
+    if (!projectId || !workId) return
+    let active = true
+    const finish = (work?: Work) => { if (active) setDetail({ projectId, workId, work }) }
+    void value(props.api.listWorkPage({ projectId, limit: 100, queryMode: 'title-id', query: workId })).then(page => {
+      finish(page.items.find(work => work.workId === workId && workBelongsToProject(work, projectId)))
+    }, () => finish())
     return () => { active = false }
-  }, [props.api, projectId, selected])
-  const current = detail?.workId === selected ? detail : undefined
-  const controller = resolveWorkSession(selected, current?.work ?? null)
-  const stateOf = (id: string) => progressWorkState(id, visibleList?.tickets ?? null)
-  const isDraft = !!selected && stateOf(selected) === 'draft'
+  }, [props.api, projectId, workId])
+  const controller = ticketsReady ? resolveWorkSession(selected, current?.work ?? null) : null
+  const stateOf = (work: Work) => progressWorkState(work.workId, tickets, work.status)
+  const selectedState = current?.work && stateOf(current.work)
+  const isDraft = selectedState === 'draft'
   const conversation = isDraft && draftChat !== selected ? null : visibleWorkConversation(selected, controller, worker)
   const viewingWorker = !!conversation && conversation !== controller
   // Paused work may resume; terminal history/archived work and Worker views must not acquire a new control grant.
   const controlWork = current?.work
-  const paused = visibleList?.tickets?.some(ticket => ticket.status === 'PAUSED' && ticket.links.some(link => link.kind === 'work' && link.id === selected))
+  const paused = tickets?.some(ticket => ticket.status === 'PAUSED' && ticket.links.some(link => link.kind === 'work' && link.id === selected))
   const prepareController = !viewingWorker && !!controlWork && !controlWork.archivedAt
-    && !['completed', 'canceled', 'failed'].includes(controlWork.status) && (stateOf(selected) !== 'history' || paused)
+    && !['completed', 'canceled', 'failed'].includes(controlWork.status) && (selectedState !== 'history' || paused)
   const row = (work: Work) => <button className="twb-progress-work" key={work.workId} type="button" aria-current={selected === work.workId ? 'true' : undefined} onClick={() => select(work.workId)} title={work.title}><span>{work.title.split(/[。\n]/u, 1)[0]}</span></button>
   const select = (id: string) => {
     if (id === workId) return
@@ -140,19 +172,23 @@ export function ImmersiveProgress(props: Props) {
       <header><h2>项目推进</h2><button type="button" onClick={props.manageWork}>管理工作</button></header>
       {props.initializations}
       {workspace && <select aria-label="当前项目" value={projectId} disabled={!workspace.projects.length} onChange={event => {
-        props.rememberProject(event.target.value); setRequestedProject(event.target.value); setWorkId(''); setDetail(undefined); setWorker(null); setDraftChat(''); props.rememberWork('')
+        props.rememberProject(event.target.value); setRequestedProject(event.target.value); setQuery(''); setRequest({}); setWorkId(''); setDetail(undefined); setWorker(null); setDraftChat(''); props.rememberWork('')
       }}>
         {!workspace.projects.length && <option value="">暂无项目</option>}
         {workspace.projects.map(project => <option value={project.id} key={project.id}>{project.name}</option>)}
       </select>}
-      {workspaceError || visibleList?.error ? <p role="alert">无法读取当前项目的工作列表。</p> : !workspace || (projectId && !visibleList) ? <p role="status">正在读取项目工作…</p> : rows.length === 0 ? <p>当前项目暂无工作。</p> : null}
-      {rows.filter(work => ['active','unknown'].includes(stateOf(work.workId))).map(row)}
+      {projectId && <input type="search" className="twb-progress-search" aria-label="搜索工作" placeholder="按标题或编号搜索" value={query} onChange={event => { setQuery(event.target.value); setRequest({}) }} />}
+      {workspaceError ? <p role="alert">无法读取项目列表。</p> : visibleList?.error ? <div role="alert">工作列表读取失败。<button type="button" onClick={() => setRequest({ cursor: request.cursor })}>重试</button></div>
+        : !workspace || (projectId && (!visibleList || visibleList.loading && !rows.length)) ? <p role="status">正在读取项目工作。</p>
+        : rows.length === 0 && !visibleList?.cursor ? <p>{term ? '没有匹配的工作。' : '当前项目暂无工作。'}</p> : null}
+      {rows.filter(work => ['active','unknown'].includes(stateOf(work))).map(row)}
       {(['draft','history'] as const).map(kind => {
-        const group = rows.filter(work => stateOf(work.workId) === kind)
+        const group = rows.filter(work => stateOf(work) === kind)
         return group.length > 0 && <details key={kind} open={group.some(work => work.workId === selected) || undefined}>
           <summary>{kind === 'draft' ? '未创建执行单' : '已结束或暂停'} ({group.length})</summary>{group.map(row)}
         </details>
       })}
+      {visibleList?.cursor && <button type="button" className="twb-progress-more" disabled={visibleList.loading} onClick={() => setRequest({ cursor: visibleList.cursor })}>{visibleList.loading ? '正在加载…' : '加载更多'}</button>}
     </aside>
     <div className="twb-progress-board" role="region" aria-label="当前工作流程">
       {isDraft && <p role="status">这是工作草稿，尚未创建执行单，也没有派工。
@@ -161,7 +197,7 @@ export function ImmersiveProgress(props: Props) {
       {controller ? props.renderBoard(controller, sessionId => {
         if (isDraft) setDraftChat(selected)
         setWorker(sessionId === controller || !sessionId.startsWith('sa-worker-') ? null : { workId: selected, sessionId })
-      }) : <p role={current?.failed ? 'alert' : 'status'}>{!selected ? '选择一条工作，查看它的运行流程与主控对话。' : !current ? '正在读取当前工作…' : current.failed || !current.work ? '无法读取这条工作。' : '这条工作还没有绑定主控。可通过「管理工作」主动交给主控。'}</p>}
+      }) : <p role={current && !current.work ? 'alert' : 'status'}>{!workId ? '选择工作，查看流程与主控对话。' : !current || !ticketsReady ? '正在读取当前工作…' : !current.work ? '无法读取这条工作。' : selectedState === 'history' ? '历史工作，可在「管理工作」查看结果。' : '未绑定主控，可在「管理工作」中交给主控。'}</p>}
     </div>
     {conversation && <aside className="twb-progress-chat" aria-label={viewingWorker ? '执行会话' : '当前工作主控对话'}>
       <header><h2>{viewingWorker ? '执行会话' : '主控对话'}</h2>{viewingWorker && <button type="button" onClick={() => setWorker(null)}>返回主控对话</button>}</header>

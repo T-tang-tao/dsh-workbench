@@ -13,16 +13,11 @@ import { WorkPlanSection } from './WorkPlanSection.js'
 import { WorkRunSection } from './WorkRunSection.js'
 import { WorkArtifactSection } from './WorkArtifactSection.js'
 import { WorkUiDesignSection } from './WorkUiDesignSection.js'
-import { WORK_STATUS_LABELS, Status, Badge, Card, Empty, Hint, Loading, formatTime, statusName, dialogKeys, useDialogFocus, WorkReasonDialog, type Tone } from './ui.js'
+import { WORK_STATUS_LABELS, WORK_PRIORITY_LABELS, Status, Badge, Card, Empty, Hint, Loading, formatTime, statusName, dialogKeys, useDialogFocus, WorkReasonDialog, type Tone } from './ui.js'
 import { ticketStageLabel, ticketStatusLabel, ticketWaitingLabel } from '../shared/task-labels.js'
 
 const statusLabels = WORK_STATUS_LABELS
-const priorityLabels: Record<WorkPriority, string> = {
-  low: '低',
-  normal: '普通',
-  high: '高',
-  urgent: '紧急',
-}
+const priorityLabels = WORK_PRIORITY_LABELS
 const priorityTones: Record<WorkPriority, Tone> = {
   low: 'gray',
   normal: 'blue',

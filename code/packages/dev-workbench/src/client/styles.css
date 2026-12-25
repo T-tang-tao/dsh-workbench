@@ -2898,8 +2898,8 @@
 .twb-mode-head button[aria-current=page] { font-weight:650; }
 .twb-mode-body { flex:1; min-height:0; overflow:auto; }
 
-.twb-progress { display:grid; grid-template-columns:minmax(180px, 235px) minmax(0,1fr) minmax(285px,380px); align-items:stretch; min-height:100%; }
-.twb-progress-list,.twb-progress-chat { min-width:0; padding:14px; }
+.twb-progress { display:grid; align-items:stretch; min-height:100%; }
+.twb-progress-list,.twb-progress-chat { min-width:0; }
 .twb-progress-list { border-inline-end:1px solid var(--border-subtle,#ddd); }
 .twb-progress-list header,.twb-progress-chat header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
 .twb-progress-list h2,.twb-progress-chat h2 { margin:0; font-size:15px; }
@@ -2910,8 +2910,8 @@
 .twb-progress-board>p { padding:16px; }
 .twb-progress-chat { min-height:0; display:flex; flex-direction:column; border-inline-start:1px solid var(--border-subtle,#ddd); }
 .twb-progress-chat .sa-chat-tab { min-height:360px; flex:1; }
-@media(max-width:1050px) { .twb-progress { grid-template-columns:minmax(155px, 210px) minmax(0,1fr); }.twb-progress-chat { grid-column:1/-1; border-inline-start:0; border-block-start:1px solid var(--border-subtle,#ddd); } }
-@media(max-width:620px) { .twb-progress { grid-template-columns:minmax(0,1fr); }.twb-progress-list { border-inline-end:0; border-block-end:1px solid var(--border-subtle,#ddd); } }
+@media(max-width:1050px) { .twb-progress-chat { grid-column:1/-1; border-inline-start:0; border-block-start:1px solid var(--border-subtle,#ddd); } }
+@media(max-width:620px) { .twb-progress-list { border-inline-end:0; border-block-end:1px solid var(--border-subtle,#ddd); } }
 
 /* The Workbench root replaces AppFrame, so it owns the normal Windows caption clearance. */
 html[data-windows-titlebar] .twb-mode { box-sizing:border-box; padding-top:var(--dsh-windows-titlebar-height, 40px); position:relative; }
@@ -2942,12 +2942,12 @@ html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; i
 .twb-progress:has(.twb-progress-chat) { grid-template-columns: minmax(165px, 215px) minmax(0, 1fr) clamp(285px, 25vw, 360px); }
 .twb-progress-list, .twb-progress-chat { padding: 16px; }
 .twb-progress-list > header, .twb-progress-chat > header { min-height: 32px; margin-bottom: 12px; }
-.twb-progress-list > select, .twb-progress aside > header button, .twb-progress-board > p > button {
+.twb-progress-list > select,.twb-progress-search,.twb-progress-more, .twb-progress aside > header button, .twb-progress-board > p > button {
   min-height: 32px; padding: 5px 9px; border: 1px solid var(--progress-line);
   border-radius: 8px; background: var(--progress-bg); color: inherit; font: inherit; font-size: 12px;
 }
-.twb-progress-list > select { width: 100%; margin-block-end: 12px; }
-.twb-progress aside > header button, .twb-progress-board > p > button { cursor: pointer; }
+.twb-progress-list > select,.twb-progress-search,.twb-progress-more { width:100%; box-sizing:border-box; margin-block-end:12px; min-width:0; }
+.twb-progress-more,.twb-progress aside > header button, .twb-progress-board > p > button { cursor:pointer; }
 .twb-progress-list > details { padding-block: 9px; margin-top: 8px; border-top: 1px solid var(--progress-line); }
 .twb-progress-list > details > summary { font-size: 12px; color: var(--progress-muted); cursor: pointer; }
 .twb-progress-board > p { margin: 16px; border: 1px solid var(--progress-line); border-radius: 10px; }

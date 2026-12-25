@@ -166,7 +166,7 @@ export function AgentGraph(props: GraphProps) {
         onBlur={() => setHovered(null)}
         onClick={() => onFocus(selected ? null : item.nodeId)}
         onKeyDown={event => {
-          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onFocus(selected ? null : item.nodeId) }
+          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onFocus(selected ? null : item.nodeId) }
           if (event.key === 'Escape') onFocus(null)
         }}
       >
