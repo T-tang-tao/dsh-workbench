@@ -205,6 +205,23 @@ describe('requirement version descriptors and renderers', () => {
     expect(toolDescriptor('requirementVersionActivate').description).toContain('人工')
   })
 
+  it('renders the exact immutable version body and all ACs for the scoped read-only reviewer', () => {
+    const reply = { ok: true, action: 'get', requirementId: version.requirementId, requirementVersionId: version.requirementVersionId, version, warnings: ['历史版本'] }
+    const text = renderToolResult('requirementVersionGet', reply)
+    expect(text).toContain('历史可读不等于具有执行资格')
+    const payload = JSON.parse(text.slice(text.indexOf('\n') + 1))
+    expect(payload).toEqual(reply)
+    expect(payload.version.content.acceptanceCriteria[0].text).toBe(version.content.acceptanceCriteria[0].text)
+  })
+
+  it('renders exact list revision, pagination and version identities without duplicating full version bodies', () => {
+    const reply = { ok: true, action: 'list', requirementId: version.requirementId, revision: 3, activeVersionId: null, latestVersionId: version.requirementVersionId, legacyUnversioned: false, versionUnconfirmed: false, versions: [version], nextCursor: '20' }
+    const text = renderToolResult('requirementVersionList', reply)
+    const payload = JSON.parse(text.slice(text.indexOf('\n') + 1))
+    expect(payload).toMatchObject({ requirementId: version.requirementId, revision: 3, activeVersionId: null, latestVersionId: version.requirementVersionId, nextCursor: '20', versions: [{ requirementVersionId: version.requirementVersionId, status: 'draft', contentHash: version.contentHash }] })
+    expect(payload.versions[0]).not.toHaveProperty('content')
+  })
+
   it('renders concrete next steps for create, restore, compare and fail-closed activation', () => {
     const created = renderToolResult('requirementVersionCreateDraft', { ok: true, action: 'create-draft', requirementId: 'DEMO-AUTH-002', requirementVersionId: 'RV-1', revision: 1, version: { status: 'draft', contentHash: version.contentHash } })
     expect(created).toContain('RV-1')

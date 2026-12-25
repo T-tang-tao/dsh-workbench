@@ -178,15 +178,19 @@ function versionGetText(value:JsonObject):string {
   const version=objectOf(value.version)
   const status=textOf(version.status)
   const hash=textOf(version.contentHash)
-  return `需求版本 ${textOf(value.requirementVersionId)||textOf(version.requirementVersionId)}：${status||'状态未知'}${hash?`，内容哈希 ${hash}`:''}。历史可读不等于具有执行资格。`
+  // Explicit project-scoped get is a lossless review read, not a write summary.
+  return `需求版本 ${textOf(value.requirementVersionId)||textOf(version.requirementVersionId)}：${status||'状态未知'}${hash?`，内容哈希 ${hash}`:''}。历史可读不等于具有执行资格。\n${JSON.stringify(value,null,2)}`
 }
 function versionListText(value:JsonObject):string {
   if(value.ok!==true)return versionFailureText(value)
-  const versions=Array.isArray(value.versions)?value.versions.length:0
+  const versions=Array.isArray(value.versions)?value.versions.map(item=>{
+    const version=objectOf(item)
+    return { requirementVersionId:version.requirementVersionId,requirementId:version.requirementId,status:version.status,contentHash:version.contentHash,createdAt:version.createdAt,sourceVersionId:version.sourceVersionId }
+  }):[]
   const active=textOf(value.activeVersionId)||'无'
   const latest=textOf(value.latestVersionId)||'无'
   const unconfirmed=value.versionUnconfirmed===true?'；存在版本来历未确认':''
-  return `共返回 ${versions} 个需求版本，Active=${active}，Latest=${latest}${unconfirmed}。revision 用于后续 CAS。`
+  return `共返回 ${versions.length} 个需求版本，Active=${active}，Latest=${latest}${unconfirmed}。revision 用于后续 CAS；用精确版本 ID 读取完整内容。\n${JSON.stringify({...value,versions},null,2)}`
 }const renderers:Record<string,(value:JsonObject)=>string>={
   moduleCreate:moduleText,requirementCreate:writeText,requirementUpdate:writeText,entityPatch:writeText,validateEntity:validationText,writePreview:previewText,
   requirementVersionGet:versionGetText,requirementVersionList:versionListText,requirementVersionCreateDraft:versionCreateText,requirementVersionCompare:versionCompareText,requirementVersionRestoreAsDraft:versionRestoreText,requirementVersionApprove:versionApproveText,requirementVersionActivationPreflight:versionPreflightText,requirementVersionActivate:versionActivateText,
