@@ -1194,6 +1194,14 @@ export class SuperagentService {
     for (const item of stages) {
       if (importedNames.has(item.name)) item.status = 'PASSED' as never
     }
+    // An exact-version requirement follow-up may explicitly schedule new work in an imported stage.
+    // Imported context is not a receipt for that newly requested execution.
+    if (!entry && kind === 'requirement' && origin?.kind === 'requirement' && origin.revision?.startsWith('RV-')
+      && input.stages?.includes('requirements') && input.plan?.some(step => step.stage === 'requirements' && step.role !== 'review')
+      && stages.every(item => item.status === 'PASSED')) {
+      const selected = stages.find(item => item.name === 'requirements')
+      if (selected) selected.status = 'PENDING'
+    }
     const stage = stages.find(item => item.status !== 'PASSED')?.name ?? stages[0].name
     const auditAcceptance = technicalAudit?.paths.map((path, index) => ({
       acId: `AC-AUDIT-${index + 1}`,
@@ -1716,6 +1724,36 @@ export class SuperagentService {
     }).then(ticket => this.view(ticket))
   }
 
+  /** Bind a new exact-version follow-up to its actual source before dispatch. Older unstarted
+   * tickets may have incorrectly marked every explicitly scheduled stage as imported. */
+  private async bindRequirementFollowupBeforeStart(ticket: TicketRecord): Promise<TicketRecord> {
+    const origin = ticket.origin
+    const pending = ticket.plan.find(step => step.stage === 'requirements' && (step.role ?? 'execute') === 'execute'
+      && step.agentId === 'agent-product' && step.status === 'PENDING')
+    if (ticket.scenarioComposition || ticket.kind !== 'requirement' || origin?.kind !== 'requirement' || !origin.moduleId
+      || !origin.revision?.startsWith('RV-') || !pending || this.store.assignments(ticket.ticketId).length) return ticket
+    const importedOnly = ticket.stages.every(stage => stage.status === 'PASSED') && ticket.stages.some(stage => stage.name === 'requirements')
+    if (!importedOnly && ticket.stage !== 'requirements') return ticket
+    const [version, assets] = await Promise.all([
+      this.workbench.registeredRequirement?.(ticket.projectId, origin.id), this.workbench.assets(ticket.projectId),
+    ])
+    const row = assets?.requirements?.find(item => item.requirementId === origin.id)
+    if (version !== origin.revision || row?.moduleId !== origin.moduleId) throw new Error('续接需求版本或模块不匹配，请重新核对原始来源')
+    const hasLink = ticket.links.some(link => link.kind === 'requirement' && link.id === origin.id)
+    if (!importedOnly && hasLink) return ticket
+    const now = new Date().toISOString()
+    const updated = await this.store.updateTicket(ticket.ticketId, current => {
+      if (current.revision !== ticket.revision || current.status !== 'READY' || this.store.assignments(ticket.ticketId).length) throw new Error('任务已变化，请重新确认启动')
+      return { ...current,
+        ...(importedOnly ? { stage: 'requirements' as const, activeStepId: undefined, stages: current.stages.map(item => item.name === 'requirements' ? { ...item, status: 'READY' as const, enteredAt: now, acceptedAt: undefined } : item) } : {}),
+        links: hasLink ? current.links : [...current.links, { kind: 'requirement' as const, id: origin.id, title: row.title }],
+        revision: current.revision + 1, updatedAt: now,
+      }
+    })
+    await this.store.appendEvent(ticket.ticketId, 'requirement.followup-bound', `已核实续接需求 ${origin.id} / ${origin.revision}；保留导入上下文，执行显式计划步骤`)
+    return updated
+  }
+
   async startTicket(ticketId: string): Promise<TicketView> {
     this.assertReportSettled(ticketId)
     let ticket = this.mustTicket(ticketId)
@@ -1725,6 +1763,7 @@ export class SuperagentService {
     if (ticket.status !== 'READY') throw new Error(`Ticket 当前状态 ${ticket.status}，不能启动`)
     await this.assertFreshScenarioComposition(ticket)
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
+    ticket = await this.bindRequirementFollowupBeforeStart(ticket)
     const policy = this.projectPolicy(ticket.projectId)
     const reviewed = applyReviewPolicy(ticket.plan, policy, true)
     if (reviewed.changed) {

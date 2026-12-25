@@ -9,7 +9,7 @@ const metadataTools = new Set([
   'dsh_dev_get_project','dsh_dev_get_assets','dsh_dev_list_documents','dsh_dev_read_document','dsh_dev_get_proposals',
   'dsh_dev_list_requirement_versions','dsh_dev_requirement_version_get','dsh_dev_compare_requirement_versions',
   'dsh_dev_list_environments','dsh_dev_get_overview','dsh_dev_list_runs','dsh_dev_list_tasks','dsh_dev_audit_project',
-  'dsh_dev_get_product_docs_baseline','dsh_dev_create_requirement_draft','dsh_dev_create_proposal','dsh_dev_revise_proposal',
+  'dsh_dev_get_product_docs_baseline','dsh_dev_module_create','dsh_dev_create_requirement_draft','dsh_dev_create_proposal','dsh_dev_revise_proposal',
 ])
 const ticketTools = new Set(['dsh_superagent_report','dsh_superagent_review','dsh_superagent_audit_read','dsh_superagent_test_asset','dsh_superagent_read','dsh_superagent_submit','dsh_superagent_decide','dsh_superagent_ticket','dsh_superagent_draft'])
 const fileTools = new Set(['read','write','edit'])

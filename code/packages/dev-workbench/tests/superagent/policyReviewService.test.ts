@@ -84,7 +84,7 @@ function makeService(
   identities = new Map<string, SessionIdentity>(),
   workControl?: WorkControlPort,
   extraProject = false,
-  activation?: Pick<WorkbenchPort, 'recoverActivationDeliveries' | 'acknowledgeActivationDelivery'>,
+  activation?: Partial<Pick<WorkbenchPort, 'recoverActivationDeliveries' | 'acknowledgeActivationDelivery' | 'assets' | 'registeredRequirement'>>,
 ): SuperagentService {
   const ensured: Array<{ sessionId: string; permission: string; preset: string }> = []
   const runtime = {
@@ -98,11 +98,12 @@ function makeService(
   } as unknown as Runtime
   const registeredRoot = store.ticket('SA-POLICY')?.projectRoot ?? 'F:/demo'
   const workbench = {
-    ...activation,
+
     available: () => true,
     projects: async () => [{ id: 'demo', name: 'Demo', projectRoot: registeredRoot }, ...(extraProject ? [{ id: 'other', name: 'Other', projectRoot: 'F:/other' }] : [])],
     project: async (id: string) => extraProject && id === 'other' ? { id: 'other', name: 'Other', projectRoot: 'F:/other' } : { id: 'demo', name: 'Demo', projectRoot: registeredRoot },
     assets: async () => ({}),
+    ...activation,
     run: async () => undefined,
   } as unknown as WorkbenchPort
   const policy = {
@@ -197,6 +198,31 @@ describe('review policy wiring', () => {
     const otherReceipt = await restarted.deliverRequirementActivations('other', event.eventId)
     expect(otherReceipt).not.toBe(originalReceipt)
     expect(repo.events('SA-OTHER').filter(item => item.type === 'requirement.activated')).toHaveLength(1)
+  })
+
+  it('does not import away an explicitly requested requirement follow-up step', async () => {
+    const repo = store(); await seedAgents(repo)
+    const service = makeService(repo)
+    const origin = { kind: 'requirement' as const, id: 'REQ-1', title: 'Todo', moduleId: 'todo', revision: 'RV-REQ-1-0001' }
+    const t = await service.createTicket({ projectId: 'demo', title: 'Declare module', goal: 'Declare existing module', kind: 'requirement', stages: ['requirements'], origin, autonomy: 'manual', acceptance: [{ text: 'Declare a module' }], plan: [{ id: 'module', stage: 'requirements', title: 'Declare', agentId: 'agent-product', role: 'execute', instruction: 'Declare module' }] }, 'ui')
+    expect(t.stage).toBe('requirements')
+    expect(t.stages.map(s => [s.name, s.status])).toEqual([['analysis', 'PASSED'], ['requirements', 'READY']])
+  })
+
+  it.each([true, false])('repairs an unstarted imported-only requirement task only when the exact source matches (%s)', async matches => {
+    const repo = store(); await seedAgents(repo)
+    const origin = { kind: 'requirement' as const, id: 'REQ-1', title: 'Todo', moduleId: 'todo', revision: 'RV-REQ-1-0001' }
+    await repo.putTicket(baseTicket({ projectRoot, status: 'READY', stage: 'analysis', stages: [{ name: 'analysis', status: 'PASSED' }, { name: 'requirements', status: 'PASSED' }], plan: [{ id: 'module', stage: 'requirements', title: 'Declare', agentId: 'agent-product', role: 'execute', status: 'PENDING', instruction: 'Declare module' }], origin, links: [] }))
+    const service = makeService(repo, undefined, undefined, undefined, false, { assets: async () => ({ requirements: [{ requirementId: 'REQ-1', title: 'Todo', moduleId: matches ? 'todo' : 'other' }] }), registeredRequirement: async () => origin.revision })
+    if (!matches) {
+      await expect(service.startTicket('SA-POLICY')).rejects.toThrow()
+      expect(repo.assignments('SA-POLICY')).toHaveLength(0)
+      expect(repo.ticket('SA-POLICY')?.stage).toBe('analysis')
+      return
+    }
+    await service.startTicket('SA-POLICY')
+    expect(repo.ticket('SA-POLICY')).toMatchObject({ stage: 'requirements', activeStepId: 'module', links: [{ kind: 'requirement', id: 'REQ-1', title: 'Todo' }] })
+    expect(repo.assignments('SA-POLICY')[0]).toMatchObject({ stage: 'requirements', agentId: 'agent-product', stepId: 'module' })
   })
 
   it('scopes create request keys to the project and serializes concurrent duplicate requests', async () => {

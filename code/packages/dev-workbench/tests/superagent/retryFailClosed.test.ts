@@ -313,6 +313,21 @@ describe('retry fail-closed', () => {
     expect(policy.check(sessionId, 'dsh_dev_create_requirement_draft', { request })).toBeUndefined()
     expect(policy.check(sessionId, 'dsh_dev_create_requirement_draft', { request: { ...request, projectId: 'other' } })?.hard).toBe(true)
     expect(policy.check(sessionId, 'dsh_dev_activate_requirement_version', { request })?.hard).toBe(true)
+    const moduleRequest = { projectId: 'demo', moduleId: 'todo', status: 'draft', idempotencyKey: 'declare-todo' }
+    expect(policy.check(sessionId, 'dsh_dev_module_create', { request: moduleRequest })?.hard).toBe(true)
+    await store.updateTicket(id, item => ({ ...item, origin: { kind: 'requirement', id: 'REQ-1', title: 'Todo', moduleId: 'todo', revision: 'RV-REQ-1-0001' }, links: [{ kind: 'requirement', id: 'REQ-1', title: 'Todo' }] }))
+    expect(policy.check(sessionId, 'dsh_dev_module_create', { request: moduleRequest })).toBeUndefined()
+    for (const invalid of [{ ...moduleRequest, projectId: 'other' }, { ...moduleRequest, moduleId: 'foreign' }, { ...moduleRequest, status: 'active' }, { ...moduleRequest, docs: 'foreign/path' }, { ...moduleRequest, name: 'renamed' }, { ...moduleRequest, idempotencyKey: '' }]) {
+      expect(policy.check(sessionId, 'dsh_dev_module_create', { request: invalid })?.hard).toBe(true)
+    }
+    expect(policy.check(sessionId, 'dsh_dev_entity_patch', { request: moduleRequest })?.hard).toBe(true)
+    expect(policy.check(sessionId, 'dsh_dev_module_create', { request: { ...moduleRequest, docs: 'docs/功能模块/todo' } })).toBeUndefined()
+    await store.updateTicket(id, item => ({ ...item, origin: { ...item.origin!, moduleId: undefined } }))
+    expect(policy.check(sessionId, 'dsh_dev_module_create', { request: moduleRequest })?.hard).toBe(true)
+    await store.updateTicket(id, item => ({ ...item, status: 'PAUSED', origin: { ...item.origin!, moduleId: 'todo' } }))
+    expect(policy.check(sessionId, 'dsh_dev_module_create', { request: moduleRequest })?.hard).toBe(true)
+
+
   })
 
   it('returns the retry step and stage to FAILED when the replacement session fails to start', async () => {

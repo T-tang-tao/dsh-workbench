@@ -70,13 +70,18 @@ const STAGE_WRITES = new Set([
 ])
 
 const REQUIREMENT_DRAFT_TOOL = 'dsh_dev_create_requirement_draft'
+const REQUIREMENT_MODULE_TOOL = 'dsh_dev_module_create'
 /** Draft authoring is a scoped business capability, not a native file write or approval. */
-function canAuthorRequirementDraft(store:Store,identity:SessionIdentity,ticket:TicketRecord,input:unknown):boolean {
+function canAuthorRequirementStep(store:Store,identity:SessionIdentity,ticket:TicketRecord):boolean {
   if(identity.role!=='worker'||identity.preset!=='requirement-engineer'||ticket.status!=='IN_PROGRESS'||ticket.stage!=='requirements'||ticket.activeAssignmentId!==identity.assignmentId)return false
   const assignment=store.assignment(identity.assignmentId)
   if(!assignment||assignment.ticketId!==ticket.ticketId||assignment.agentId!==identity.agentId||assignment.currentSessionId!==identity.sessionId||assignment.status!=='RUNNING'||assignment.stage!=='requirements'||(assignment.role??'execute')!=='execute'||!assignment.stepId||ticket.activeStepId!==assignment.stepId)return false
   const step=ticket.plan.find(item=>item.id===assignment.stepId)
   if(!step||step.stage!=='requirements'||(step.role??'execute')!=='execute'||step.agentId!==identity.agentId||step.status!=='RUNNING')return false
+  return true
+}
+function canAuthorRequirementDraft(store:Store,identity:SessionIdentity,ticket:TicketRecord,input:unknown):boolean {
+  if(!canAuthorRequirementStep(store,identity,ticket))return false
   const raw=(input as {request?:unknown}|null)?.request
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return false
   const req=raw as Record<string,unknown>
@@ -84,6 +89,19 @@ function canAuthorRequirementDraft(store:Store,identity:SessionIdentity,ticket:T
   if(req.requirementId===undefined)return req.baseVersionId===undefined&&req.expectedRevision===0
   if(typeof req.requirementId!=='string'||!req.requirementId.trim()||typeof req.baseVersionId!=='string'||!req.baseVersionId.trim())return false
   return ticket.links.some(link=>link.kind==='requirement'&&link.id===req.requirementId)||ticket.versionTarget?.requirementIds.includes(req.requirementId)||false
+}
+/** Declare only the current linked requirement's module, as draft metadata. */
+function canDeclareRequirementModule(store:Store,identity:SessionIdentity,ticket:TicketRecord,input:unknown):boolean {
+  if(identity.agentId!=='agent-product'||!canAuthorRequirementStep(store,identity,ticket))return false
+  const origin=ticket.origin
+  if(origin?.kind!=='requirement'||!origin.moduleId||!origin.revision?.startsWith('RV-')||!ticket.links.some(link=>link.kind==='requirement'&&link.id===origin.id))return false
+  const raw=(input as {request?:unknown}|null)?.request
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return false
+  const req=raw as Record<string,unknown>
+  if(Object.keys(req).some(key=>!['projectId','moduleId','name','docs','status','idempotencyKey'].includes(key)))return false
+  return req.projectId===ticket.projectId&&req.moduleId===origin.moduleId
+    &&(req.name===undefined||req.name===origin.moduleId)&&(req.docs===undefined||req.docs===`docs/功能模块/${origin.moduleId}`)
+    &&(req.status===undefined||req.status==='draft')&&typeof req.idempotencyKey==='string'&&!!req.idempotencyKey.trim()
 }
 const GIT_TOOL = 'dsh_superagent_git'
 const WORKER_EXTRA_DENY = new Set(['dsh_superagent_submit', 'dsh_superagent_decide', 'dsh_superagent_agents', 'dsh_superagent_ticket'])
@@ -189,7 +207,7 @@ export class PolicyEngine {
     if (identity.role === 'orchestrator' && ORCHESTRATOR_EXTRA_DENY.has(tool)) return { reason: `主控 Agent 不允许调用 ${tool}`, hard: true, operation: tool }
     if (tool === 'dsh_dev_start_run' || tool === 'dsh_dev_stop_run') return { reason: '正式测试只能由工程师在工作台手动启动', hard: true, operation: tool }
     const requirementDraft = tool === REQUIREMENT_DRAFT_TOOL && canAuthorRequirementDraft(this.store, identity, ticket, args)
-    const stageWrite = requirementDraft || (identity.role === 'worker' && ticket.stage === 'design' && STAGE_WRITES.has(tool))
+    const stageWrite = requirementDraft || (tool === REQUIREMENT_MODULE_TOOL && canDeclareRequirementModule(this.store, identity, ticket, args)) || (identity.role === 'worker' && ticket.stage === 'design' && STAGE_WRITES.has(tool))
     if (tool.startsWith('dsh_dev_') && !WORKBENCH_READ.test(tool) && !stageWrite) return { reason: `SuperAgent 会话不允许工作台写操作 ${tool}`, hard: true, operation: tool }
     const command = commandOf(args)
     if (command) {
