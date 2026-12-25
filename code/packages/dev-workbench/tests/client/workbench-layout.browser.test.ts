@@ -681,3 +681,29 @@ it.skipIf(!browser)('keeps keyboard focus on the newly selected tab when the imm
     expect(result).toEqual({after:{selected:'cockpit',focused:true,remounted:true,project:'demo'},back:{selected:'projects',focused:true,remounted:true,project:'demo'}})
   }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
 },25000)
+
+it.skipIf(!browser)('keeps dedicated technical audit scope out of ordinary scene preview', async () => {
+  const work = join(root, 'packages/dev-workbench')
+  const scratch = join(root, '..', 'tmp', 'workbench-audit-preview', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'dedicated-audit-'))
+  try {
+    const built = await build({
+      stdin: { loader: 'jsx', resolveDir: work, contents: [
+        "import React from 'react'; import {createRoot} from 'react-dom/client';",
+        "import {ProjectScenarioTeam} from './src/client/modules/agentCenter/ProjectScenarioTeam.tsx';",
+        "const config={workspaceRoot:'QA',projectId:'P',workspaceRevision:1,projectRevision:2,workspaceRequestedIds:null,projectRequestedIds:['review'],effectiveRequestedIds:['review'],enabled:['review'],inherited:false,diagnostics:[],scenarioVersions:[]};",
+        "const calls=[];const api={getScenarioComposition:async()=>({ok:true,value:config}),saveScenarioComposition:async()=>{throw Error('write forbidden')}};",
+        "const service={team:async()=>({agents:[]}),catalog:async()=>[],previewComposition:async input=>{calls.push(input.kind); if(input.kind==='technical-audit')throw Error('requires explicit scope');return {config,kind:input.kind,primaryScenarioIds:['review'],requiredScenarioIds:['review'],diagnostics:[],resolution:'resolved',steps:[]}}};",
+        "const root1=createRoot(document.querySelector('main'));root1.render(<ProjectScenarioTeam api={api} service={service} workspaceRoot='QA' projectId='P' available embedded onRules={()=>{}}/>);",
+        "const delay=ms=>new Promise(r=>setTimeout(r,ms)); const selectKind=()=>[...document.querySelectorAll('select')].find(s=>[...s.options].some(o=>o.value==='technical-audit'));",
+        "async function run(){await delay(250);let s=selectKind();s.value='technical-audit';s.dispatchEvent(new Event('change',{bubbles:true}));await delay(200);const embedded={label:s.options[s.selectedIndex].text,guide:document.body.innerText.includes('只读技术审计需在项目主控会话的「只读审计」入口确认范围'),rpc:calls.includes('technical-audit'),error:document.body.innerText.includes('requires explicit scope')};root1.unmount();const root2=createRoot(document.querySelector('main'));root2.render(<ProjectScenarioTeam api={api} service={service} workspaceRoot='QA' projectId='P' available onRules={()=>{}}/>);await delay(150);[...document.querySelectorAll('[aria-label=场景筛选] button')].find(b=>b.innerText.startsWith('审核')).click();await delay(100);s=selectKind();s.value='technical-audit';s.dispatchEvent(new Event('change',{bubbles:true}));await delay(100);const button=[...document.querySelectorAll('button')].find(b=>b.textContent==='预览流程与团队');const standalone={hiddenOrDisabled:!button||button.disabled,guide:document.body.innerText.includes('只读技术审计需在项目主控会话的「只读审计」入口确认范围'),rpc:calls.includes('technical-audit')};document.querySelector('#result').textContent=JSON.stringify({embedded,standalone})}run().catch(e=>document.querySelector('#result').textContent=e.stack);",
+      ].join('\n') }, bundle: true, write: false, platform: 'browser', define: { 'process.env.NODE_ENV': '"production"' },
+    })
+    const html = join(home, 'fixture.html')
+    await writeFile(html, '<meta charset="utf-8"><main></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--no-first-run','--virtual-time-budget=5000','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(html).href],{encoding:'utf8',timeout:20000,maxBuffer:4_000_000,windowsHide:true})
+    const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy()
+    expect(JSON.parse(raw!)).toEqual({embedded:{label:'只读技术审计',guide:true,rpc:false,error:false},standalone:{hiddenOrDisabled:true,guide:true,rpc:false}})
+  } finally { await rm(home,{recursive:true,force:true,maxRetries:12,retryDelay:200}) }
+}, 30000)

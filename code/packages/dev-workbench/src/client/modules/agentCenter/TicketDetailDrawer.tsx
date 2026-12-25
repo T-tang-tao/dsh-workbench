@@ -5,7 +5,7 @@ import { X } from 'lucide-react'
 import type {
   Decision, RetryMode, ReviewTargetKind, TaskWorkflow, TicketDetailView, SessionToolAuditView, VersionHandoffInput,
 } from '../../../superagent/shared/api.js'
-import type { TicketPodView } from './agentCenterView.js'
+import { participantsOf, type TicketPodView } from './agentCenterView.js'
 import { Banner, EmptyBlock, LoadingBlock, StatusTag } from './AgentCenterCommon.js'
 import { STATUS_LABEL } from '../../../superagent/client/labels.js'
 import { Badge, trapDialogTab } from '../../ui.js'
@@ -139,12 +139,13 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
     }
     if (!showTab) return null
     if (detail.ticket.ticketId !== task.ticket.ticketId || detail.ticket.projectId !== task.ticket.projectId) return detailLoading ? <LoadingBlock text="正在切换需求…" /> : <Banner tone="error" title="任务详情与当前选择不一致" detail="已隐藏不属于当前任务的记录；请原位重试。" retry="重试" onRetry={onRefresh} />
+    const detailPod = { ...pod, participants: participantsOf(task, detail) }
     switch (tab) {
       case 'overview':
         return <TicketOverviewTab
           detail={detail}
           task={task}
-          pod={pod}
+          pod={detailPod}
           isHistory={isHistory || Boolean(detailError)}
           busy={busy}
           actionError={actionError}
@@ -171,7 +172,7 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
           <TicketWorkflowTab detail={detail} task={task} pod={pod} nodeFocusId={nodeFocusId} onOpenSession={onOpenSession} />
         </>
       case 'participants':
-        return <TicketParticipantsTab pod={pod} onOpenSession={onOpenSession} />
+        return <TicketParticipantsTab pod={detailPod} onOpenSession={onOpenSession} />
       case 'artifacts':
         return <TicketArtifactsTab detail={detail} onOpenWork={onOpenWork} onToolAudit={onToolAudit} />
       case 'events':

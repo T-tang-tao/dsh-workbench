@@ -181,3 +181,5 @@ pnpm dev:sync
 
 
 2026-12-25：补充[TT 隔离桌面场景组合及导航恢复实测](../archive/design/scenario-composition-native-acceptance-2026-12-25.md)，冻结产品源码 b69efd0c。单场景、组合、全停用、重启、个人偏好及历史链接验证，原资产仍完整；不能替代独立审核或未执行路径。
+
+2026-12-25：补充[TT 隔离桌面 Agent 三层团队和场景预览实测](../archive/design/scenario-team-native-acceptance-2026-12-25.md)，13种普通预览、专用审计范围拒绝、真实历史参与流水和缺陷定位。未实际执行的仍保持未验证。

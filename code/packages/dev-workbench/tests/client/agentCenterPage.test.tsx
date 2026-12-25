@@ -223,6 +223,14 @@ describe('Agent Center detail drawer', () => {
     expect(html).toContain('session-second')
     expect(html).toContain('1 条会话记录未核对')
     expect(html).not.toContain('foreign-secret')
+    const memberHtml = renderToStaticMarkup(<TicketDetailDrawer
+      detail={d} task={t} pod={buildPod(t)} tab="participants" onTab={vi.fn()} onClose={vi.fn()}
+      isHistory={false} onOpenSession={vi.fn()} onAction={vi.fn()} onRetry={vi.fn()} onStartReview={vi.fn()}
+      onDecide={vi.fn()} onApprove={vi.fn()} onRefresh={vi.fn()} onReadOnlyHistory={vi.fn()} />)
+    expect(memberHtml).toContain('session-first')
+    expect(memberHtml).toContain('session-second')
+    expect(memberHtml).not.toContain('foreign-secret')
+    expect(memberHtml).toContain('分派 1 次 · 已核对会话 2 个')
     const running = {...d,ticket:{...d.ticket,status:'IN_PROGRESS' as const,activeAssignmentId:'asg-a'},
       assignments:d.assignments.map(a=>({...a,status:'RUNNING' as const,currentSessionId:'session-second'})),
       sessions:d.sessions.map(s=>s.sessionId==='session-second'?{...s,status:'RUNNING' as const}:s)}

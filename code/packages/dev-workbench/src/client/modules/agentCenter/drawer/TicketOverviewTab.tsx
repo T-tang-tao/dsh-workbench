@@ -210,7 +210,7 @@ export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionEr
         ? <ul className="twb-ac-participant-mini">{pod.participants.map(item => <li key={item.agentId}>
           <Users size={13} aria-hidden="true" />
           <span>{item.name}{item.current ? '（当前）' : ''}</span>
-          <span className="twb-ac-muted">{item.roles.length ? item.roles.map(role => label(PLAN_ROLE_LABEL, role, role)).join(' / ') : '未记录角色'} · 尝试 {item.attempts} 次</span>
+          <span className="twb-ac-muted">{item.roles.length ? item.roles.map(role => label(PLAN_ROLE_LABEL, role, role)).join(' / ') : '未记录角色'} · 分派 {item.attempts} 次 · 已核对会话 {item.sessionIds.length} 个</span>
           {item.sessionIds.length > 0 && <button type="button" className="twb-ac-link" onClick={() => onOpenSession(item.sessionIds[item.sessionIds.length - 1])}><MessageSquare size={12} />打开会话</button>}
         </li>)}</ul>
         : <p className="twb-ac-muted">还没有真实的执行参与记录（参与者只来自 attempts）。</p>}

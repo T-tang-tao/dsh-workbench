@@ -282,10 +282,11 @@ describe('pod and graph', () => {
         node({ nodeId: 'n-dev', stage: 'development', status: 'RUNNING', agentName: '开发 Agent', sessionId: 's1', attempts: [attempt({ assignmentId: 'a1', agentId: 'agent-dev', agentName: '开发 Agent', status: 'RUNNING', sessionId: 's1', roleLabel: '开发' })] }),
         node({ nodeId: 'n-review', stage: 'development', status: 'REVIEW', agentName: '审核 Agent', attempts: [attempt({ assignmentId: 'a2', agentId: 'agent-review', agentName: '审核 Agent', status: 'ENDED', roleLabel: '审核', sessionId: 's2' })] }),
         node({ nodeId: 'n-analysis', stage: 'analysis', status: 'PASSED', agentName: '分析师' }),
+        node({ nodeId: 'n-pending', stage: 'testing', status: 'PENDING', attempts: [attempt({ assignmentId: 'a-pending', agentId: 'agent-not-run', status: 'PENDING' })] }),
       ],
     })
     const pod = buildPod(running, boardTicket({ ticket: running.ticket }))
-    expect(pod.graph.nodes.map(item => item.nodeId)).toEqual(['n-analysis', 'n-dev', 'n-review'])
+    expect(pod.graph.nodes.map(item => item.nodeId)).toEqual(['n-analysis', 'n-dev', 'n-review', 'n-pending'])
     expect(pod.graph.nodes.some(item => item.nodeId === 'orchestrator')).toBe(false)
     expect(pod.participants.map(item => item.agentId)).toEqual(['agent-dev', 'agent-review'])
     expect(pod.participants.find(item => item.agentId === 'agent-dev')).toMatchObject({ current: true })

@@ -1,5 +1,5 @@
 import type {
-  BoardTicketView, BoardView, ProjectOption, StageName, TaskWorkflow, TicketDetailView, TicketStatus, TicketView,
+  AssignmentView, BoardTicketView, BoardView, ProjectOption, SessionView, StageName, TaskWorkflow, TicketDetailView, TicketStatus, TicketView,
   WorkflowAttempt, WorkflowEdge, WorkflowNode,
 } from '../../../superagent/shared/api.ts'
 import { buildFleetForest, buildFleetEvents, type FleetEventItem, type FleetNode } from '../../../superagent/client/fleet/fleetForest.js'
@@ -417,11 +417,24 @@ function stageOf(node: WorkflowNode): StageName | undefined {
   return node.stage
 }
 
-export function participantsOf(task: TaskWorkflow): PodParticipant[] {
+/** Canonical matching for actual Assignment-bound Session evidence. Never follow a foreign ticket or agent. */
+export function boundAssignmentSessions(assignment: AssignmentView, sessions: ReadonlyMap<string, SessionView>, ticketId: string): SessionView[] {
+  if (assignment.ticketId !== ticketId) return []
+  return [...new Set(assignment.sessionIds ?? [])].flatMap(id => {
+    const session = sessions.get(id)
+    return session && session.ticketId === ticketId && session.assignmentId === assignment.assignmentId && session.agentId === assignment.agentId ? [session] : []
+  })
+}
+
+export function participantsOf(task: TaskWorkflow, detail?: TicketDetailView): PodParticipant[] {
+  const verified = detail?.ticket.ticketId === task.ticket.ticketId && detail.ticket.projectId === task.ticket.projectId ? detail : undefined
+  const assignments = verified ? new Map(verified.assignments.filter(a => a.ticketId === task.ticket.ticketId).map(a => [a.assignmentId, a])) : undefined
+  const sessions = verified ? new Map(verified.sessions.filter(s => s.ticketId === task.ticket.ticketId).map(s => [s.sessionId, s])) : undefined
   const byAgent = new Map<string, PodParticipant>()
   for (const node of task.nodes) {
     if (node.kind === 'orchestrator') continue
     for (const attempt of node.attempts ?? []) {
+      if (attempt.status === 'PENDING') continue
       const key = attempt.agentId || `node:${node.nodeId}`
       const item = byAgent.get(key) ?? {
         agentId: attempt.agentId,
@@ -436,7 +449,14 @@ export function participantsOf(task: TaskWorkflow): PodParticipant[] {
       const stage = stageOf(node)
       if (stage && !item.stages.includes(stage)) item.stages.push(stage)
       item.attempts += 1
-      if (attempt.sessionId && !item.sessionIds.includes(attempt.sessionId)) item.sessionIds.push(attempt.sessionId)
+      if (verified && assignments && sessions) {
+        const assignment = assignments.get(attempt.assignmentId)
+        if (assignment?.agentId === attempt.agentId) {
+          for (const session of boundAssignmentSessions(assignment, sessions, task.ticket.ticketId)) {
+            if (!item.sessionIds.includes(session.sessionId)) item.sessionIds.push(session.sessionId)
+          }
+        }
+      } else if (attempt.sessionId && !item.sessionIds.includes(attempt.sessionId)) item.sessionIds.push(attempt.sessionId)
       if (ACTIVE_ATTEMPT.has(attempt.status)) item.current = true
       byAgent.set(key, item)
     }

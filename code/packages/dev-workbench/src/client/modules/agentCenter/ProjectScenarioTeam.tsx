@@ -16,7 +16,7 @@ const reasons = { primary: '专业角色', shared: '共享角色', 'conditional-
 const kinds: Record<string, string> = {
   requirement: '需求研发', document: '产品文档', 'ui-design': 'UI 设计',
   refactor: '重构', feature: '产品功能开发', bug: '小修', defect: '缺陷修复', config: '配置变更',
-  'test-design': '测试设计', automation: '测试自动化开发', 'test-run': '测试执行', change: '变更分析', 'release-plan': '发布计划',
+  'test-design': '测试设计', automation: '测试自动化开发', 'test-run': '测试执行', change: '变更分析', 'technical-audit': '只读技术审计', 'release-plan': '发布计划',
 }
 
 export function isCurrentScenarioPreview(preview: ScenarioTicketPreview, view: ScenarioCompositionView): boolean {
@@ -80,6 +80,7 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
   const roleIds = [...new Set(roleScenes.flatMap(item => item.agents ?? []))]
   const result = preview && view && !resource.error && resource.phase === 'idle' && isCurrentScenarioPreview(preview, view) ? preview : undefined
   const focused = result?.steps?.find(step => step.stepId === focus)
+  const dedicatedAudit = kind === 'technical-audit'
   const eligibleKinds = scene?.capabilities?.workflowKinds ?? []
   const kindSelect = eligibleKinds.length > 1 && <label>任务类型 <select value={kind} onChange={event => { dirty(); setKind(event.target.value) }}>
     {eligibleKinds.map(id => <option key={id} value={id}>{kinds[id] ?? id}</option>)}
@@ -100,7 +101,7 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
   const previewGoal = (goal.trim() || (embedded ? scene?.launch?.title : '')) ?? ''
   const requestPreview = async (event?: React.FormEvent) => {
     event?.preventDefault()
-    if (!service.previewComposition || !view || !scene || !kind || !previewGoal || !projectId || !view.enabled.includes(scene.id)) return
+    if (dedicatedAudit || !service.previewComposition || !view || !scene || !kind || !previewGoal || !projectId || !view.enabled.includes(scene.id)) return
     const token = ++request.current
     setBusy(true)
     setPreview(undefined)
@@ -128,8 +129,8 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
   }, [embedded, firstEnabled, sceneId, view, resource.phase])
 
   useEffect(() => {
-    if (embedded && view && !resource.error && resource.phase === 'idle' && sceneId && kind) void requestPreview()
-  }, [embedded, sceneId, kind, projectId, service, view?.workspaceRevision, view?.projectRevision, resource.phase, resource.error])
+    if (embedded && !dedicatedAudit && view && !resource.error && resource.phase === 'idle' && sceneId && kind) void requestPreview()
+  }, [embedded, dedicatedAudit, sceneId, kind, projectId, service, view?.workspaceRevision, view?.projectRevision, resource.phase, resource.error])
 
   return <section className={embedded ? 'twb-card twb-team-workflow-panel' : 'twb-card'} aria-label={embedded ? '工作流程' : '项目场景与团队'}>
     <div className="twb-section-head"><div><h2>{embedded ? '工作流程' : '场景与团队'}</h2></div><div className="twb-inline-actions">
@@ -180,7 +181,7 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
             {!embedded && <label>工作目标<textarea value={goal} maxLength={5000} required onChange={event => { dirty(); setGoal(event.target.value) }} /></label>}
           </div>
           <div className="twb-inline-actions">
-            <button className="twb-primary" disabled={!view || !!resource.error || resource.phase !== 'idle' || busy || !projectId || !kind || !previewGoal || !service.previewComposition || !view.enabled.includes(scene.id)}>
+            <button className="twb-primary" disabled={dedicatedAudit || !view || !!resource.error || resource.phase !== 'idle' || busy || !projectId || !kind || !previewGoal || !service.previewComposition || !view.enabled.includes(scene.id)}>
               {busy ? '正在读取预期流程…' : '预览流程与团队'}
             </button>
             {!service.previewComposition && <span className="twb-muted">当前 Host 未提供流程预览。</span>}
@@ -190,7 +191,7 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
         {embedded && !service.previewComposition && <p role="status">当前 Host 未提供流程预览。</p>}
         {error && <p role="alert">{error} <button type="button" onClick={() => { dirty(); void resource.reload() }}>重新读取组合</button></p>}
         {preview && !result && <p role="status">配置已变化，请重新预览。</p>}
-        {result ? <ScenarioExpectedFlow preview={result} focused={focus} onFocus={setFocus} agents={agents} />
+        {dedicatedAudit ? <div className="twb-team-canvas" role="status">只读技术审计需在项目主控会话的「只读审计」入口确认范围（1–32 个源文件、1–8 个维度、1–120 分钟）。本页不预览或授权专用审计流程，不改代码、不执行 Git 或正式测试。</div> : result ? <ScenarioExpectedFlow preview={result} focused={focus} onFocus={setFocus} agents={agents} />
           : embedded ? <div className="twb-team-canvas" role="status">{busy ? '正在读取场景流程…' : error ? '流程暂不可用' : '等待当前场景流程'}</div> : null}
       </div>
       <aside aria-label="场景与步骤详情">
@@ -202,7 +203,7 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
           {result?.diagnostics.filter(item => item.stepId === focused.stepId).map((item, index) => <p key={index}>{item.message}</p>)}
         </> : <>
           <h3>预期产物</h3>
-          <ul className="twb-plain-list">{(result?.expected ?? scene.launch?.expected ?? []).map(output => <li key={output}>{output}</li>)}</ul>
+          <ul className="twb-plain-list">{(dedicatedAudit ? ['指定源文件的只读检查报告', '问题、证据定位及未覆盖风险'] : result?.expected ?? scene.launch?.expected ?? []).map(output => <li key={output}>{output}</li>)}</ul>
         </>}
         {scene.capabilities && <details>
           <summary>场景声明能力</summary>

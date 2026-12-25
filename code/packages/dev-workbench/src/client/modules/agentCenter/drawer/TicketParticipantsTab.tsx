@@ -27,7 +27,7 @@ export function TicketParticipantsTab({ pod, onOpenSession }: {
       <p className="twb-ac-muted">
         角色：{item.roles.length ? item.roles.map(role => label(PLAN_ROLE_LABEL, role, role)).join(' / ') : '未记录'}
         {' · '}阶段：{item.stages.length ? item.stages.map(stage => STAGE_LABEL[stage]).join(' / ') : '未记录'}
-        {' · '}尝试 {item.attempts} 次
+        {' · '}分派 {item.attempts} 次 · 已核对会话 {item.sessionIds.length} 个
       </p>
       {item.sessionIds.length > 0
         ? <div className="twb-ac-inline">{item.sessionIds.map(sessionId => <button type="button" key={sessionId} className="twb-ac-link" onClick={() => onOpenSession(sessionId)}><MessageSquare size={12} />打开会话 <code>{sessionId}</code></button>)}</div>

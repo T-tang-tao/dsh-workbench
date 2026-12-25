@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { MessageSquare } from 'lucide-react'
 import type { AssignmentView, TaskWorkflow, TicketDetailView } from '../../../../superagent/shared/api.js'
 import { PLAN_ROLE_LABEL, PLAN_STATUS_LABEL, STAGE_LABEL, time } from '../../../../superagent/client/labels.js'
-import { stageAttempts, type TicketPodView } from '../agentCenterView.js'
+import { boundAssignmentSessions, stageAttempts, type TicketPodView } from '../agentCenterView.js'
 import { TicketPodGraph } from '../TicketPodGraph.js'
 import { Badge } from '../../../ui.js'
 import { assignmentEndLabel } from '../../../../superagent/shared/run-center-filters.js'
@@ -25,10 +25,7 @@ export function TicketWorkflowTab({ detail, task, pod, nodeFocusId, onOpenSessio
   const attempts = stageAttempts(task)
   const assignments = new Map(detail.assignments.filter(item => item.ticketId === detail.ticket.ticketId).map(item => [item.assignmentId, item]))
   const sessions = new Map(detail.sessions.filter(item => item.ticketId === detail.ticket.ticketId).map(item => [item.sessionId, item]))
-  const boundSessions = (assignment: AssignmentView) => [...new Set(assignment.sessionIds ?? [])].flatMap(id => {
-    const session = sessions.get(id)
-    return session && session.assignmentId === assignment.assignmentId && session.agentId === assignment.agentId ? [session] : []
-  })
+  const boundSessions = (assignment: AssignmentView) => boundAssignmentSessions(assignment, sessions, detail.ticket.ticketId)
   const activeAssignment = detail.ticket.activeAssignmentId ? assignments.get(detail.ticket.activeAssignmentId) : undefined
   const activeSession = activeAssignment && boundSessions(activeAssignment).find(session => session.sessionId === activeAssignment.currentSessionId)
   const actualActive = detail.ticket.status === 'IN_PROGRESS' && activeAssignment?.status === 'RUNNING' && activeSession?.status === 'RUNNING'
