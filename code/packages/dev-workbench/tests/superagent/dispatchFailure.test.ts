@@ -300,6 +300,20 @@ describe('派发提交标记与所有权', () => {
     }
   }
 
+  it.each(['agent-requirement-reviewer', 'agent-code-reviewer'])('retries explicit requirement review in analysis using the requirement reviewer, prior agent %s', async priorAgent => {
+    const codeReviewer = { ...REVIEWER, agentId: 'agent-code-reviewer', preset: 'code-reviewer' }
+    const h = harness(undefined, 1, { agents: [REVIEWER, codeReviewer] })
+    const prior: AssignmentRecord = { ...endedAssignmentOf(1), agentId: priorAgent, role: 'review', stepId: 'step-review', sessionIds: ['sa-old'], currentSessionId: 'sa-old' }
+    h.assignments.set(prior.assignmentId, prior)
+    h.sessions.set('sa-old', { sessionId: 'sa-old', assignmentId: prior.assignmentId, ticketId: h.ticket.ticketId, agentId: priorAgent, preset: priorAgent === REVIEWER.agentId ? REVIEWER.preset : codeReviewer.preset, status: 'INTERRUPTED', startedAt: NOW, endedAt: NOW, metrics: { messages: 0, toolCalls: 0 } })
+    Object.assign(h.ticket, { status: 'BLOCKED', attempt: 1, activeAssignmentId: prior.assignmentId, activeStepId: 'step-review', plan: [{ id: 'step-review', title: 'requirement review', stage: 'analysis', agentId: REVIEWER.agentId, instruction: 'review exact requirement version', role: 'review', reviewTarget: 'requirement', status: 'PASSED' }] })
+    await h.dispatcher.relaunch(h.ticket, prior, 'new-session')
+    const fresh = [...h.sessions.values()].find(x => x.status === 'RUNNING')!
+    expect(fresh).toMatchObject({ agentId: REVIEWER.agentId, preset: REVIEWER.preset })
+    expect(h.assignments.get(prior.assignmentId)).toMatchObject({ agentId: REVIEWER.agentId, role: 'review', stepId: 'step-review' })
+    expect(h.sessions.get('sa-old')).toMatchObject({ agentId: priorAgent, status: 'INTERRUPTED' })
+  })
+
   it('审核派发接受 REVIEW 状态的 Ticket', async () => {
     const h = harness(undefined, 1, { agents: [REVIEWER] })
     h.ticket.status = 'REVIEW'

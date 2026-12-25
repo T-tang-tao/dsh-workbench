@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { versionSeedCommit } from './git.ts'
 import { strictStepAgent } from './composition-preview.ts'
-import { REVIEWER_AGENT, REVIEWER_PRESET, TEST_DEVELOPMENT_AGENT, pickAgent, pickAgentForStep, reviewTargetFor } from './agents.ts'
+import { REVIEWER_AGENT, REVIEWER_PRESET, TEST_DEVELOPMENT_AGENT, pickAgent, pickAgentForStep, stepReviewTarget } from './agents.ts'
 import type { PolicyEngine } from './policy.ts'
 import { currentStep } from './plan.ts'
 import type { AssignmentRequirementScope, PlanStep } from '../shared/api.ts'
@@ -84,14 +84,14 @@ export class Dispatcher {
     const reviewStep = step?.role === 'review'
     const audit = ticket.kind === TECHNICAL_AUDIT
     if (audit && (!ticket.technicalAudit || ticket.stage !== 'analysis' || step?.role !== 'execute')) throw new Error('技术审计缺少有效的只读分析计划')
-    const reviewTarget = reviewStep && step ? reviewTargetFor(step.stage) : undefined
+    const reviewTarget = reviewStep && step ? stepReviewTarget(step) : undefined
     const agents = this.store.agents()
     const agent = ticket.scenarioComposition
       ? scenarioAgent(ticket, agents, step)
       : step ? pickAgentForStep(agents, step) : pickAgent(agents, ticket.stage)
     if (!agent && reviewTarget) {
-      const label = reviewTarget === 'code' ? '代码' : '需求'
-      throw new Error(`固定${label} Reviewer 未绑定：需要 ${REVIEWER_AGENT[reviewTarget]} / ${REVIEWER_PRESET[reviewTarget]}，且 enabled、assignable`)
+      const label = reviewTarget !== 'requirement' ? '代码' : '需求'
+      throw new Error(`固定${label} Reviewer 未绑定：需要 ${REVIEWER_AGENT[reviewTarget]} / ${REVIEWER_PRESET[reviewTarget === 'requirement' ? 'requirement' : 'code']}，且 enabled、assignable`)
     }
     if (!agent) throw new Error(`没有可用的 Agent 执行阶段 ${ticket.stage}${step ? ` 的 ${step.role} 步骤` : ''}`)
     const testDevelopment = isTestDevelopmentStep(ticket, step)
@@ -299,10 +299,10 @@ export class Dispatcher {
       if (assignment.stage !== ticket.stage || step.stage !== ticket.stage) {
         throw new Error('审核分派、步骤与任务单阶段不一致')
       }
-      const target = reviewTargetFor(step.stage)
+      const target = stepReviewTarget(step)
       agent = this.store.agent(REVIEWER_AGENT[target])
       if (!agent || !agent.enabled || !agent.assignable) throw new Error('固定审核 Agent 不可用')
-      if (agent.preset !== REVIEWER_PRESET[target]) throw new Error('固定审核 Agent 的 Preset 配置不一致')
+      if (agent.preset !== REVIEWER_PRESET[target === 'requirement' ? 'requirement' : 'code']) throw new Error('固定审核 Agent 的 Preset 配置不一致')
       assignment = await this.store.updateAssignment(assignment.assignmentId, current => ({
         ...current,
         agentId: agent!.agentId,
