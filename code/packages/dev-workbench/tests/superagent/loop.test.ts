@@ -275,6 +275,7 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
       expect(store.reports('SA-LOOP')).toHaveLength(1)
       if (method !== 'completeReport') {
         expect(store.evals('SA-LOOP')).toHaveLength(0)
+        expect(service.ticket('SA-LOOP').evalHistory).toEqual([])
         expect(service.ticket('SA-LOOP').reports[0].receiptState).toBe('pending')
         expect(service.ticket('SA-LOOP').reports[0]).not.toHaveProperty('receipt')
         await expect(service.decideTicket('SA-LOOP', 'PASS')).rejects.toThrow(/汇报正在恢复/)

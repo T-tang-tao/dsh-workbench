@@ -880,6 +880,8 @@ export interface TicketDetailView {
   sessions: SessionView[]
   reports: ReportView[]
   eval?: EvalView
+  /** Settled historical evaluations; omitted by legacy hosts. Never replaces the current Eval. */
+  evalHistory?: Pick<EvalView, 'evalId' | 'ticketId' | 'assignmentId' | 'gate' | 'checks' | 'summary' | 'createdAt'>[]
   qualityHistory?: { assignmentId: string; recordedAt: string; result: FormalQualityView }[]
   reviews: ReviewView[]
   policy?: PolicyView

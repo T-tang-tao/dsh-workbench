@@ -58,6 +58,18 @@ describe('Ticket execution evidence', () => {
     expect(html).toContain('Skill 实际加载未上报')
     expect(html).not.toMatch(/secret-session|unrelated-report|foreign-deliverable/)
   })
+  it('preserves the failed evaluation after a successful retry and renders a separate history', () => {
+    const current = { evalId:'success-eval', ticketId:'t', assignmentId:'a', gate:'PASS', summary:'new result', checks:[], createdAt:'2026-12-25' }
+    const old = { evalId:'failed-eval', ticketId:'t', assignmentId:'a', gate:'FAIL', summary:'old failure', checks:[{name:'formal-test',ok:false,detail:'token=secret123'}], createdAt:'2026-12-24' }
+    const detail = { ticket:{ticketId:'t',projectId:'p'}, sessions:[], assignments:[], reports:[],reviews:[],deliverables:[],eval:current,evalHistory:[old] } as unknown as TicketDetailView
+    const html=renderToStaticMarkup(React.createElement(TicketArtifactsTab,{detail}))
+    expect(html).toContain('success-eval')
+    expect(html).toContain('failed-eval')
+    expect(html).toContain('old failure')
+    expect(html).toContain('formal-test')
+    expect(html).not.toContain('secret123')
+  })
+
   it('places each receipt-bound artifact only in its reported session and leaves legacy evidence unbound', () => {
     const detail = {
       ticket: { ticketId:'t',projectId:'p' },

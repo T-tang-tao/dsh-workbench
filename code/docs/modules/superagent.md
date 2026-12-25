@@ -677,7 +677,7 @@ Workbench 侧栏有四个业务域，Agent 中心是其中的独立入口（默�
 ### 11.7 Ticket 详情
 Tab：概览 / 执行 / 证据 / 权限 / 事件。
 
-- 概览：目标、AC 与证据、计划步骤（当前阶段，标角色/状态/当前步骤）、阶段进度、gate/decision、阻塞原因、上下文。执行：Assignment/Session 时间线（全部 Session，标 `stepId` 与角色）、打开原生会话、重试/暂停/取消。证据：Report、审核记录（结果/轮次/commit/findings 分级）、交付物（资产引用）、Workbench 运行链接（`archiveComplete/effectivePass` 醒目）。权限：Policy/Mandate/Approval 列表与批准拒绝。事件：完整事件流倒序。 任务详情会话交付物按已应用 Report 回执中的精确交付物 ID、Ticket、Assignment、版本与 Session 关联投影，重试共用 Assignment 时不得把另一会话的成果重复列入。旧记录、直接登记或冲突/缺失来源的交付物单独显示为来源会话未核实，不作为某次会话交付事实；只读投影不修改台账或验收门禁。
+- 概览：目标、AC 与证据、计划步骤（当前阶段，标角色/状态/当前步骤）、阶段进度、gate/decision、阻塞原因、上下文。执行：Assignment/Session 时间线（全部 Session，标 `stepId` 与角色）、打开原生会话、重试/暂停/取消。证据：Report、审核记录（结果/轮次/commit/findings 分级）、交付物（资产引用）、Workbench 运行链接（`archiveComplete/effectivePass` 醒目）。权限：Policy/Mandate/Approval 列表与批准拒绝。事件：完整事件流倒序。 任务详情会话交付物按已应用 Report 回执中的精确交付物 ID、Ticket、Assignment、版本与 Session 关联投影，重试共用 Assignment 时不得把另一会话的成果重复列入。旧记录、直接登记或冲突/缺失来源的交付物单独显示为来源会话未核实，不作为某次会话交付事实；只读投影不修改台账或验收门禁。 评测区区分当前 Eval 与已结算的历史 Eval，历史按分派、记录ID、时间与结果分页展示，保留失败原因；重试成功不覆盖旧评测，未完成回执不进入历史。
 - 头部动作只保留当前状态唯一主操作（`READY` 按 `nextAction.kind` 开始或启动独立审核、`REVIEW` 查看阶段验收或最终验收、`PAUSED` 恢复、`ASSIGNED`/`IN_PROGRESS` 暂停），文案统一由 `ctaLabelForKind()` 生成，不得把阶段验收写成最终验收；取消与终止只在概览底部危险区；请求未返回时按钮禁用并显示「启动中…」「恢复中…」「暂停中…」；取消必须二次确认（「取消任务」→「确认取消任务」，可用「保留任务」退出），请求期间禁用。
 - 验收决策四态：通过 / 需要人工复核 / 不完整退回 / 不通过；后两者必须填备注，备注为空时按钮禁用并说明原因。点下必须真的提交：请求期间按钮禁用并显示「验收中…」，host 拒绝（如「本阶段还有未完成的计划步骤」）在决策区内就地显示错误条，不得点了没反应。所有状态、按钮、错误用中文；空态说明当前情况与下一步。
 

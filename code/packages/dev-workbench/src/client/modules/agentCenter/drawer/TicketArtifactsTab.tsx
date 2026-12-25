@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import type { TicketDetailView, SessionToolAuditView } from '../../../../superagent/shared/api.js'
 import { REVIEW_RESULT_LABEL, time } from '../../../../superagent/client/labels.js'
 import { TicketExecutionEvidence } from './TicketExecutionEvidence.js'
@@ -16,7 +16,7 @@ import {
 export function TicketArtifactsTab({ detail, onOpenWork, onToolAudit }: { detail: TicketDetailView; onOpenWork?: (id: string) => void; onToolAudit?: (ticketId: string, sessionId: string) => Promise<SessionToolAuditView> }): React.ReactElement {
   const evidence = detail.reports.flatMap(report => report.evidence.map(item => ({ ...item, reportId: report.reportId, createdAt: report.createdAt })))
   const empty = detail.reports.length === 0 && detail.reviews.length === 0 && !detail.eval
-    && detail.deliverables.length === 0 && evidence.length === 0
+    && detail.deliverables.length === 0 && evidence.length === 0 && !detail.evalHistory?.length
   if (empty) {
     return <div className="twb-ac-tab-artifacts">
       <TicketExecutionEvidence key={detail.ticket.ticketId} detail={detail} onOpenWork={onOpenWork} onToolAudit={onToolAudit} />
@@ -81,7 +81,7 @@ export function TicketArtifactsTab({ detail, onOpenWork, onToolAudit }: { detail
         </li>)}</ul>}
     </Block>
 
-    <Block title="评测">
+    <Block title="当前评测">
       {detail.eval
         ? <div>
           <div className="twb-ac-inline">
@@ -96,8 +96,10 @@ export function TicketArtifactsTab({ detail, onOpenWork, onToolAudit }: { detail
             {check.detail && <span className="twb-ac-muted">{redact(check.detail)}</span>}
           </li>)}</ul>
         </div>
-        : <p className="twb-ac-muted">没有评测记录；这不等于评测通过。</p>}
+        : <p className="twb-ac-muted">没有当前评测记录；这不等于评测通过。</p>}
     </Block>
+
+    <HistoricalEvaluations key={detail.ticket.ticketId} detail={detail} />
 
     <Block title={`证据（${evidence.length}）`}>
       {evidence.length === 0
@@ -112,4 +114,41 @@ export function TicketArtifactsTab({ detail, onOpenWork, onToolAudit }: { detail
         </li>)}</ul>}
     </Block>
   </div>
+}
+
+const EVAL_PAGE_SIZE = 8
+
+function HistoricalEvaluations({ detail }: { detail: TicketDetailView }) {
+  const [page, setPage] = useState(0)
+  const history = (detail.evalHistory ?? []).filter(item => item.ticketId === detail.ticket.ticketId && item.evalId !== detail.eval?.evalId)
+    .slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.evalId.localeCompare(b.evalId))
+  const pages = Math.max(1, Math.ceil(history.length / EVAL_PAGE_SIZE))
+  const current = Math.min(page, pages - 1)
+  return <Block title={`历史评测（${detail.evalHistory ? history.length : '未上报'}）`}>
+    {!detail.evalHistory ? <p className="twb-ac-muted">历史评测未上报。</p> : !history.length
+      ? <p className="twb-ac-muted">没有历史评测记录。</p>
+      : <ul className="twb-ac-artifact-list">{history.slice(current * EVAL_PAGE_SIZE, (current + 1) * EVAL_PAGE_SIZE).map(item =>
+        <li key={item.evalId} data-historical-eval-id={item.evalId}><div>
+          <div className="twb-ac-inline">
+            <Badge tone={toneOf(item.gate)}>{label(EVAL_GATE_LABEL, item.gate)}</Badge>
+            <code>{item.evalId}</code>
+            <span className="twb-ac-muted">{time(item.createdAt)}</span>
+          </div>
+          <p className="twb-ac-muted">Assignment {item.assignmentId}</p>
+          <p>{item.summary ? redact(item.summary) : '未填写评测摘要'}</p>
+          <details>
+            <summary>评测检查 · {item.checks.length} 项</summary>
+            <ul className="twb-ac-checks">{item.checks.map((check, index) => <li key={index}>
+              <Badge tone={check.ok ? 'green' : 'red'}>{check.ok ? '通过' : '未通过'}</Badge>
+              <span>{check.name}</span>
+              {check.detail && <span className="twb-ac-muted">{redact(check.detail)}</span>}
+            </li>)}</ul>
+          </details>
+        </div></li>)}</ul>}
+    {pages > 1 && <div className="twb-inline-actions" aria-label="历史评测分页">
+      <button type="button" disabled={!current} onClick={() => setPage(current - 1)}>上一页</button>
+      <span>{current + 1} / {pages}</span>
+      <button type="button" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>下一页</button>
+    </div>}
+  </Block>
 }

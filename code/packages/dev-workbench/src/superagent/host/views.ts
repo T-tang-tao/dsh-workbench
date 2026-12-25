@@ -174,7 +174,9 @@ export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketVie
     ...item,
     ...(receipt ? { receiptState: receipt.complete ? 'applied' as const : receipt.conflict ? 'conflict' as const : 'pending' as const, receiptError: receipt.conflict } : {}),
   }))
-  const evalRecord = ticket.latestEvalId ? store.eval(ticket.latestEvalId) : undefined
+  const candidateEval = ticket.latestEvalId ? store.eval(ticket.latestEvalId) : undefined
+  const evalRecord = candidateEval?.ticketId === ticket.ticketId ? candidateEval : undefined
+  const settledEvals = store.evals(ticket.ticketId)
   const policy = store.policy(`policy-${ticket.ticketId}-1`)
   return {
     ticket: view,
@@ -182,7 +184,9 @@ export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketVie
     sessions,
     reports,
     eval: evalRecord ? { ...evalRecord } as EvalView : undefined,
-    qualityHistory: store.evals(ticket.ticketId).flatMap(item => item.formalQuality && (item.formalQuality.source !== 'none' || item.formalQuality.status !== 'not-run')
+    evalHistory: settledEvals.filter(item => item.evalId !== evalRecord?.evalId)
+      .map(({ evalId, ticketId, assignmentId, gate, checks, summary, createdAt }) => ({ evalId, ticketId, assignmentId, gate, checks, summary, createdAt })),
+    qualityHistory: settledEvals.flatMap(item => item.formalQuality && (item.formalQuality.source !== 'none' || item.formalQuality.status !== 'not-run')
       ? [{ assignmentId: item.assignmentId, recordedAt: item.createdAt, result: item.formalQuality }]
       : []).sort((left, right) => right.recordedAt.localeCompare(left.recordedAt)).slice(0, 6),
     policy: policy ? { ...policy } : undefined,

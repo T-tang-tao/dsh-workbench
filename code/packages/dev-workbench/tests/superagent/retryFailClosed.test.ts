@@ -235,6 +235,9 @@ describe('retry fail-closed', () => {
     expect(ensureCalls).toEqual([])
     await expect(service.recheckDirectoryStepReport('SA-RETRY-FC', 'old-eval')).rejects.toThrow()
     expect(store.evals(current.ticketId)).toHaveLength(2)
+    const detail = service.ticket(current.ticketId)
+    expect(detail.eval?.gate).toBe('PASS')
+    expect(detail.evalHistory).toMatchObject([{ evalId: 'old-eval', assignmentId: 'asg-old', gate: 'INCOMPLETE', checks: [{ name: 'formal-test', ok: false }] }])
   })
 
   it.each(['released', 'vanished after confirmed stop', 'still exists', 'not stopped', 'port may be held'])(
