@@ -276,8 +276,7 @@
 @keyframes sa-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .sa-pulse { animation: none; }}
 .sa-live { width: 8px; height: 8px; border-radius: 50%; background: var(--sa-tert); box-shadow: 0 0 0 3px var(--sa-line); flex: none; }
-.sa-live.live { background: var(--sa-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sa-ok) 18%, transparent); animation: sa-breathe 2.4s ease-in-out infinite; }
-.sa-live.polling { background: var(--sa-warn); }
+.sa-live.live { animation: sa-breathe 2.4s ease-in-out infinite; }
 @keyframes sa-breathe { 50% { opacity: .45; } }
 .sa-select {
   max-width: 150px; padding: 6px 8px; border: 1px solid var(--sa-line);
@@ -292,17 +291,11 @@
 .sa-autonomy strong { display: block; font-size: 12px; }
 .sa-autonomy em { display: block; margin-top: 2px; color: var(--sa-sub); font-size: 12px; font-style: normal; }
 .sa-switch { width: 34px; height: 19px; border-radius: 99px; background: var(--sa-line-strong); position: relative; flex: none; transition: background .18s; }
-.sa-autonomy.auto .sa-switch { background: var(--sa-accent); }
 .sa-knob { position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border: 1px solid var(--sa-line-strong); border-radius: 50%; background: var(--sa-bg); box-sizing: border-box; transition: transform .18s; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
 .sa-autonomy.auto .sa-knob { transform: translateX(15px); }
 .sa-task { display: flex; flex-direction: column; gap: 5px; width: 100%; text-align: left; padding: 9px 10px; margin-bottom: 6px; border: 1px solid var(--sa-line); border-radius: 9px; background: var(--sa-panel); color: inherit; font: inherit; cursor: pointer; }
 .sa-task:hover { border-color: var(--sa-accent); transform: translateY(-1px); }
 .sa-task-meta { display: flex; align-items: center; gap: 8px; color: var(--sa-sub); font-size: 12px; }
-.sa-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--sa-tert); flex: none; }
-.sa-dot.active { background: var(--sa-accent); }
-.sa-dot.warn { background: var(--sa-warn); }
-.sa-dot.ok { background: var(--sa-ok); }
-.sa-dot.bad { background: var(--sa-bad); }
 
 /* ---------- Ticket modal ---------- */
 .sa-modal-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(15,23,42,.38); backdrop-filter: blur(2px); display: flex; justify-content: flex-end; }

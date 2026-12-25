@@ -26,6 +26,8 @@ audience: 维护者与 AI coding agents
 
 - 无关联 Ticket 的 Work 仍按自身生命周期区分：完成、取消或失败进入历史；非草稿的原生 Work 不显示为未派工草稿。终态仅查看历史结果，不授予新的主控权限。
 
+- 推进页以 Work 状态与关联执行单状态分别标记；执行单读取失败的非终态归为状态未知，不显示为进行中。详情或执行单读取失败可原位重试当前工作，核验前不打开或重新授权主控/执行会话。
+
 ## 2. Work 生命周期
 
 状态为 `draft`、`ready`、`in_progress`、`waiting_human`、`blocked`、`completed`、`canceled`、`failed`。合法转移由 Work 服务校验并记录原因、操作者、时间与 revision：
