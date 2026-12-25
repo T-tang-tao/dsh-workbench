@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
 import { buildCurrentSource, packCurrentSource } from '../../../../tools/pack-plugin.mjs'
 
@@ -17,4 +18,15 @@ it('never packages stale artifacts if the full build fails', async () => {
   expect(() => buildCurrentSource(run)).toThrow(/Full build before packaging failed/)
   expect(run.mock.calls[0][1].join(' ')).toContain('scripts')
   expect(run.mock.calls[0][1]).not.toContain('--typecheck')
+})
+
+it('keeps the candidate engine and every versioned DSH peer/build SDK on the current host version', () => {
+  const plugin = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+  const authoring = JSON.parse(readFileSync(new URL('../../../../package.json', import.meta.url), 'utf8'))
+  expect(plugin.engines.dsh).toBe('0.3.0-rc.5')
+  for (const deps of [plugin.peerDependencies, plugin.devDependencies, authoring.devDependencies]) {
+    for (const [name, version] of Object.entries(deps)) {
+      if (name.startsWith('@deepseek-ai/dsh-')) expect(version, name).toBe(plugin.engines.dsh)
+    }
+  }
 })
