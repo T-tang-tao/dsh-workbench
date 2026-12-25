@@ -197,6 +197,11 @@ describe('requirement version descriptors and renderers', () => {
     for (const [key, name] of Object.entries(expected)) expect(toolDescriptor(key).name).toBe(name)
   })
 
+  it('distinguishes top-level creation fields from revision changes and preserves AC identifiers', () => {
+    const description = toolDescriptor('requirementVersionCreateDraft').description
+    for (const field of ['changes', 'baseVersionId', 'acId', 'acceptanceCriteria']) expect(description).toContain(field)
+  })
+
   it('tells Agents that approval and activation stay human decisions', () => {
     expect(toolDescriptor('requirementVersionCreateDraft').description).toContain('expectedRevision')
     expect(toolDescriptor('requirementVersionCreateDraft').description).toContain('idempotencyKey')

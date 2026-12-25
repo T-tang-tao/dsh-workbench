@@ -149,6 +149,13 @@ describe('prompt budgets are constants, not conventions', () => {
     expect(skill).toContain('工作台 Worker 只通过需求 Draft 版本工具登记')
   })
 
+  it('directs strict requirement workers to the bound project and explicit revision shape', () => {
+    expect(STAGE_INSTRUCTIONS.requirements).toContain('changes')
+    expect(STAGE_INSTRUCTIONS.requirements).toContain('baseVersionId')
+    expect(STAGE_INSTRUCTIONS.requirements).toContain('dsh_dev_get_workspace')
+    expect(STAGE_INSTRUCTIONS.requirements).toContain('dsh_dev_get_feedback_workflow')
+  })
+
   it('keeps the orchestrator prompt inside its budget', () => {
     const line = describePromptBudget('orchestrator', ORCHESTRATOR_PROMPT.length, PROMPT_BUDGETS.orchestrator)
     expect(line).toContain(`orchestrator：${ORCHESTRATOR_PROMPT.length}/${PROMPT_BUDGETS.orchestrator} 字符`)

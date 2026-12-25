@@ -700,6 +700,23 @@ def test_snapshot_reads_are_deep_copies(project):
         )
     assert caught.value.code == "REQUIREMENT_VERSION_REQUIRED"
 
+def test_explicit_revision_without_changes_reports_shape_not_duplicate(project):
+    created = versions.create_draft(project, create_payload())
+    rid, vid = created["requirementId"], created["requirementVersionId"]
+    before = state_path(project).read_bytes()
+    with pytest.raises(WriteError) as failure:
+        versions.create_draft(project, {"requirementId": rid, "baseVersionId": vid,
+            "expectedRevision": 1, "idempotencyKey": "revision-flat", "description": "Revised"})
+    assert failure.value.code == "VALIDATION"
+    assert "changes" in str(failure.value)
+    assert state_path(project).read_bytes() == before
+    updated = versions.create_draft(project, {"requirementId": rid, "baseVersionId": vid,
+        "expectedRevision": 1, "idempotencyKey": "revision-flat", "changes": {"description": "Revised"}})
+    assert updated["revision"] == 2
+    assert updated["version"]["baseVersionId"] == vid
+    assert versions.get_version(project, rid, vid)["contentHash"] == created["version"]["contentHash"]
+
+
 def test_create_draft_requires_explicit_revision_and_idempotency_key(project):
     missing_revision = create_payload()
     missing_revision.pop("expectedRevision")

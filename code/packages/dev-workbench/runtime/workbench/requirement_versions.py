@@ -1055,6 +1055,13 @@ def create_draft(
         is_update = isinstance(changes, dict)
         if requirement_id and (requirement_id in state["requirements"] or requirement_by_id(yaml_rows, requirement_id)):
             if not is_update:
+                if request.get("baseVersionId") is not None or expected > 0:
+                    raise WriteError(
+                        "VALIDATION",
+                        "修订已有需求必须将变更字段放入 changes，保留 requirementId、baseVersionId、expectedRevision 和 idempotencyKey。",
+                        {"entity": "requirement", "entityId": requirement_id,
+                         "errors": [{"field": "changes", "code": "required", "message": "修订已有需求需提供 changes 对象。"}]},
+                    )
                 raise WriteError(
                     "VALIDATION",
                     f"需求 ID 已存在：{requirement_id}",

@@ -165,7 +165,7 @@ fragments:
     budget: 400
     source: workflows/worker/stage-analysis.md
   - id: workflow.worker.stage.requirements
-    version: 2
+    version: 3
     type: workflow
     appliesTo:
       agent: worker
