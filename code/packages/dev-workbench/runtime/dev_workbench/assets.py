@@ -160,6 +160,26 @@ def _design_files(context, declarations: list[dict[str, Any]], errors: list[str]
     return sorted(files)
 
 
+FUNCTIONAL_CASE_ALIASES = {
+    "caseId": ("case_id", "caseid", "用例id", "用例编号"),
+    "title": ("用例标题", "用例名称", "业务场景", "title", "scenario"),
+    "module": ("所属模块", "模块", "module", "module_id"),
+    "suite": ("类型", "测试类型", "type", "suite"),
+    "priority": ("级别", "优先级", "priority"),
+    "preconditions": ("前置条件", "preconditions"),
+    "steps": ("操作步骤", "测试步骤", "steps"),
+    "expected": ("预期结果", "期望结果", "expected"),
+    "stage": ("阶段", "stage"),
+    "status": ("实际状态", "用例状态", "状态", "status"),
+    "reviewStatus": ("评审状态", "审阅状态", "review_status", "reviewed"),
+    "requirementsRaw": ("需求id", "需求编号", "requirement_ids", "requirementids"),
+    "acceptanceRaw": ("acceptance_criteria", "acceptance_criteria_ids", "acceptancecriteriaids", "验收标准id"),
+    "requirementVersionRaw": ("requirement_version_id",),
+    "requirementHashRaw": ("requirement_content_hash",),
+    "automationRaw": ("自动化用例", "自动化用例id", "automation_case_ids"),
+}
+
+
 def _functional_cases(context, declarations, automation, errors, warnings):
     project = context.project_dir
     prefix = text((context.manifest.get("project") or {}).get("prefix")) or None
@@ -173,21 +193,7 @@ def _functional_cases(context, declarations, automation, errors, warnings):
                 label = text(module.get(field))
                 if label:
                     module_names.setdefault(label, set()).add(identity)
-    aliases = {
-        "caseId": ("case_id", "caseid", "用例id", "用例编号"),
-        "title": ("用例标题", "用例名称", "业务场景", "title", "scenario"),
-        "module": ("所属模块", "模块", "module", "module_id"),
-        "suite": ("类型", "测试类型", "type", "suite"),
-        "priority": ("级别", "优先级", "priority"),
-        "preconditions": ("前置条件", "preconditions"),
-        "steps": ("操作步骤", "测试步骤", "steps"),
-        "expected": ("预期结果", "期望结果", "expected"),
-        "stage": ("阶段", "stage"),
-        "status": ("实际状态", "用例状态", "状态", "status"),
-        "reviewStatus": ("评审状态", "审阅状态", "review_status", "reviewed"),
-        "requirementsRaw": ("需求id", "需求编号", "requirement_ids", "requirementids"),
-        "automationRaw": ("自动化用例", "自动化用例id", "automation_case_ids"),
-    }
+    aliases = FUNCTIONAL_CASE_ALIASES
     for path in _design_files(context, declarations, errors):
         try:
             with path.open(encoding="utf-8-sig", newline="") as stream:
@@ -223,6 +229,14 @@ def _functional_cases(context, declarations, automation, errors, warnings):
                     row["implemented"] = bool(binding and implemented(binding, project))
                     row["reviewed"] = row.pop("reviewStatus").lower() in {"true", "yes", "y", "1", "approved", "reviewed", "passed", "是", "已评审", "已通过", "评审通过"}
                     row["requirementIds"] = [value for value in re.split(r"[,;，；\s]+", row.pop("requirementsRaw")) if value]
+                    acceptance_ids = [value for value in re.split(r"[,;，；\s]+", row.pop("acceptanceRaw")) if value]
+                    if acceptance_ids:
+                        row["acceptanceCriteriaIds"] = acceptance_ids
+                    version_id, content_hash = row.pop("requirementVersionRaw"), row.pop("requirementHashRaw")
+                    if version_id:
+                        row["requirementVersionId"] = version_id
+                    if content_hash:
+                        row["requirementContentHash"] = content_hash
                     row["automationCaseIds"] = [canonical_case_id(value) for value in re.split(r"[,;，；\s]+", row.pop("automationRaw")) if value]
                     rows.append(row)
         except (OSError, UnicodeError, csv.Error) as exc:
@@ -354,6 +368,13 @@ def asset_view(context) -> dict[str, Any]:
                 errors.append(f"功能用例 {row['caseId']} 引用缺失需求 {identity}")
     for requirement in requirements:
         requirement["caseIds"] = list(dict.fromkeys(requirement["caseIds"] + [row["caseId"] for row in functional if requirement["id"] in row["requirementIds"]] + [row["caseId"] for row in new_cases if requirement["id"] in row["requirementIds"]]))
+        # Functional case drafts are design traceability, not the existing automation coverage KPI.
+        for ac in requirement["acceptanceCriteria"]:
+            linked_designs = [row["caseId"] for row in functional if requirement["id"] in row["requirementIds"]
+                              and ac["id"] in row.get("acceptanceCriteriaIds", [])]
+            if linked_designs:
+                ac["functionalCaseIds"] = list(dict.fromkeys(linked_designs))
+
     orphan_cases = [row for row in functional if not strings(row.get("requirementIds"))]
     if orphan_cases:
         samples = "、".join(row["caseId"] for row in orphan_cases[:5])

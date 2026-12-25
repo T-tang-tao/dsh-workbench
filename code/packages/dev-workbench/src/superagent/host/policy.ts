@@ -8,6 +8,7 @@ import { AUDIT_READ, TECHNICAL_AUDIT } from './technical-audit.ts'
 import { isProfessionalReviewEntry, isProfessionalReviewGitRead } from './scenario-review.ts'
 import { REVIEWER_AGENT, REVIEWER_PRESET, TEST_DEVELOPMENT_AGENT } from './agents.ts'
 import { isTestDevelopmentStep, testAssetReviewScope, TEST_ASSET_TOOL } from './test-development.ts'
+import { testingStepPurpose } from './testing-step.ts'
 
 export interface SessionIdentity {
   sessionId: string
@@ -115,6 +116,25 @@ function canCreateProductDocDraft(store:Store,identity:SessionIdentity,ticket:Ti
     &&req.requirementVersionId===origin.revision&&req.expectedRevision==='missing'
     &&(index?req.kind==='module-readme'||req.kind==='module-index':typeof req.body==='string'&&!!req.body.trim())
 }
+/** Functional design is a draft-only business capability, never a formal run or review. */
+function canAuthorFunctionalCases(store:Store,identity:SessionIdentity,ticket:TicketRecord,input:unknown):boolean {
+  if(identity.role!=='worker'||identity.agentId!=='agent-tester'||identity.preset!=='dev-workbench'||ticket.kind!=='test-design'
+    ||ticket.status!=='IN_PROGRESS'||ticket.stage!=='testing'||ticket.activeAssignmentId!==identity.assignmentId)return false
+  const assignment=store.assignment(identity.assignmentId)
+  if(!assignment||assignment.ticketId!==ticket.ticketId||assignment.agentId!==identity.agentId||assignment.currentSessionId!==identity.sessionId
+    ||assignment.status!=='RUNNING'||assignment.stage!=='testing'||(assignment.role??'execute')!=='execute'
+    ||!assignment.stepId||ticket.activeStepId!==assignment.stepId||testingStepPurpose(ticket,assignment.stepId)!=='prepare')return false
+  const step=ticket.plan.find(item=>item.id===assignment.stepId)
+  if(step?.status!=='RUNNING'||step.agentId!==identity.agentId)return false
+  const origin=ticket.origin
+  if(origin?.kind!=='requirement'||!origin.moduleId||!origin.revision?.startsWith('RV-')||!ticket.links.some(link=>link.kind==='requirement'&&link.id===origin.id))return false
+  if(!input||typeof input!=='object'||Array.isArray(input))return false
+  const req=input as Record<string,unknown>,write=req.action==='write'
+  if(Object.keys(req).some(k=>!['projectId','moduleId','requirementId','requirementVersionId','action',...(write?['expectedRevision','cases']:[])].includes(k)))return false
+  return req.projectId===ticket.projectId&&req.moduleId===origin.moduleId&&req.requirementId===origin.id
+    &&req.requirementVersionId===origin.revision&&(req.action==='read'||(write&&typeof req.expectedRevision==='string'
+    &&/^[a-f0-9]{64}$/.test(req.expectedRevision)&&Array.isArray(req.cases)&&req.cases.length>0&&req.cases.length<=50))
+}
 const GIT_TOOL = 'dsh_superagent_git'
 const WORKER_EXTRA_DENY = new Set(['dsh_superagent_submit', 'dsh_superagent_decide', 'dsh_superagent_agents', 'dsh_superagent_ticket'])
 const ORCHESTRATOR_EXTRA_DENY = new Set(['dsh_superagent_report', 'dsh_superagent_deliverable', GIT_TOOL, TEST_ASSET_TOOL])
@@ -219,7 +239,7 @@ export class PolicyEngine {
     if (identity.role === 'orchestrator' && ORCHESTRATOR_EXTRA_DENY.has(tool)) return { reason: `主控 Agent 不允许调用 ${tool}`, hard: true, operation: tool }
     if (tool === 'dsh_dev_start_run' || tool === 'dsh_dev_stop_run') return { reason: '正式测试只能由工程师在工作台手动启动', hard: true, operation: tool }
     const requirementDraft = tool === REQUIREMENT_DRAFT_TOOL && canAuthorRequirementDraft(this.store, identity, ticket, args)
-    const stageWrite = requirementDraft || (tool === 'dsh_dev_create_requirement_index_draft' && canCreateProductDocDraft(this.store, identity, ticket, args, true)) || (tool === 'dsh_dev_create_product_doc_draft' && canCreateProductDocDraft(this.store, identity, ticket, args)) || (tool === REQUIREMENT_MODULE_TOOL && canDeclareRequirementModule(this.store, identity, ticket, args)) || (identity.role === 'worker' && ticket.stage === 'design' && STAGE_WRITES.has(tool))
+    const stageWrite = requirementDraft || (tool === 'dsh_dev_functional_case_draft' && canAuthorFunctionalCases(this.store,identity,ticket,args)) || (tool === 'dsh_dev_create_requirement_index_draft' && canCreateProductDocDraft(this.store, identity, ticket, args, true)) || (tool === 'dsh_dev_create_product_doc_draft' && canCreateProductDocDraft(this.store, identity, ticket, args)) || (tool === REQUIREMENT_MODULE_TOOL && canDeclareRequirementModule(this.store, identity, ticket, args)) || (identity.role === 'worker' && ticket.stage === 'design' && STAGE_WRITES.has(tool))
     if (tool.startsWith('dsh_dev_') && !WORKBENCH_READ.test(tool) && !stageWrite) return { reason: `SuperAgent 会话不允许工作台写操作 ${tool}`, hard: true, operation: tool }
     const command = commandOf(args)
     if (command) {

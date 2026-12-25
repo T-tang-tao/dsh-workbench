@@ -344,6 +344,26 @@ describe('retry fail-closed', () => {
     expect(policy.check(sessionId, 'dsh_dev_module_create', { request: moduleRequest })?.hard).toBe(true)
     await store.updateTicket(id, item => ({ ...item, status: 'PAUSED', origin: { ...item.origin!, moduleId: 'todo' } }))
     expect(policy.check(sessionId, 'dsh_dev_module_create', { request: moduleRequest })?.hard).toBe(true)
+    const functional = { projectId:'demo', moduleId:'todo', requirementId:'REQ-1',
+      requirementVersionId:'RV-REQ-1-0001', action:'read' }
+    expect(policy.check(sessionId,'dsh_dev_functional_case_draft',functional)?.hard).toBe(true)
+    await store.updateTicket(id, item => ({ ...item, kind: 'test-design', status:'IN_PROGRESS',
+      stage:'testing', activeStepId:'case-design', plan:[{ id:'case-design',title:'Cases',stage:'testing',
+        agentId:'agent-tester',role:'execute',instruction:'Design cases',status:'RUNNING' }] }))
+    await store.updateAssignment('asg-old', item => ({ ...item, stage:'testing', stepId:'case-design',
+      agentId:'agent-tester',role:'execute',status:'RUNNING' }))
+    policy.register({ sessionId, ticketId:id, assignmentId:assignment.assignmentId, agentId:'agent-tester',
+      role:'worker',preset:'dev-workbench' })
+    expect(policy.check(sessionId,'dsh_dev_functional_case_draft',functional)).toBeUndefined()
+    const write = {...functional,action:'write',expectedRevision:'a'.repeat(64),cases:[{caseId:'demo_todo_01'}]}
+    expect(policy.check(sessionId,'dsh_dev_functional_case_draft',write)).toBeUndefined()
+    for(const invalid of [{...functional,projectId:'other'},{...functional,moduleId:'other'},
+      {...functional,requirementVersionId:'RV-REQ-2-0001'},{...functional,action:'approve'},
+      {...write,expectedRevision:'missing'},{...write,reviewed:true},{...write,path:'other.csv'}])
+      expect(policy.check(sessionId,'dsh_dev_functional_case_draft',invalid)?.hard).toBe(true)
+    expect(policy.check(sessionId,'dsh_dev_start_run',{projectId:'demo'})?.hard).toBe(true)
+    await store.updateTicket(id,item=>({...item,status:'PAUSED'}))
+    expect(policy.check(sessionId,'dsh_dev_functional_case_draft',write)?.hard).toBe(true)
 
 
   })

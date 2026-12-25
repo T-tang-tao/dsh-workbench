@@ -100,7 +100,7 @@ export interface LogView { text: string; nextCursor: number; done: boolean }
 export interface ArtifactView { name: string; content: string; contentType: string; run?: RunView }
 
 /** Read-only projections of external project assets; execution evidence stays separate. */
-export interface AcceptanceCriterion { id: string; text: string; caseIds: string[] }
+export interface AcceptanceCriterion { id: string; text: string; caseIds: string[]; functionalCaseIds?: string[] }
 export interface RequirementRow {
   id: string; title: string; description: string; module: string; risk: string; status: string
   source: string; caseIds: string[]; acceptanceCriteria: AcceptanceCriterion[]
@@ -117,7 +117,7 @@ export interface RequirementChange {
 export interface FunctionalCase {
   caseId: string; title: string; module: string; suite: string; priority: string
   preconditions: string; steps: string; expected: string; stage: string; status: string
-  source: string; implemented: boolean; reviewed?: boolean; requirementIds?: string[]; automationCaseIds?: string[]
+  source: string; implemented: boolean; reviewed?: boolean; requirementIds?: string[]; acceptanceCriteriaIds?: string[]; requirementVersionId?: string; requirementContentHash?: string; automationCaseIds?: string[]
 }
 export interface DefectRow {
   id: string; title: string; module: string; severity: string; status: string; expected: string; actual: string

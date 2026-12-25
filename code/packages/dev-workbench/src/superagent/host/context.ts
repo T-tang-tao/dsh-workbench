@@ -114,10 +114,12 @@ export function contextOf(ticket: TicketRecord, assets?: WorkbenchAsset): TaskCo
   if (['design', 'development', 'testing', 'delivery'].includes(ticket.stage)) {
     need('requirements', '需求上下文', hasRequirement, hasRequirement ? '已有需求/PRD 可续接' : '缺少已确认的需求或 PRD')
   }
-  if (['development', 'testing', 'delivery'].includes(ticket.stage)) {
+  const standaloneCaseDesign=ticket.kind==='test-design' && ticket.stage==='testing' && ticket.plan.some(step=>testingStepPurpose(ticket,step.id)==='prepare')
+    && ticket.plan.filter(step=>step.stage==='testing'&&step.role!=='review').length===1
+  if (['development', 'testing', 'delivery'].includes(ticket.stage) && !standaloneCaseDesign) {
     need('design', '方案上下文', hasDesign, hasDesign ? '已有技术方案可续接' : '缺少技术方案')
   }
-  if (['testing', 'delivery'].includes(ticket.stage)) {
+  if (['testing', 'delivery'].includes(ticket.stage) && !standaloneCaseDesign) {
     need('development', '开发交付', hasDevelopment, hasDevelopment ? '开发阶段已通过' : '缺少开发交付与变更说明')
   }
   if (ticket.stage === 'delivery') {

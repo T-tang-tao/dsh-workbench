@@ -56,7 +56,7 @@ import { PolicyEngine, type SessionIdentity } from './policy.ts'
 import { Runtime } from './runtime.ts'
 import { StopCoordinator } from './stop.ts'
 import { callerSessionId } from './call-session.ts'
-import type { ProductDocDraftRequest, RequirementIndexDraftRequest, WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
+import type { FunctionalCaseDraftRequest, ProductDocDraftRequest, RequirementIndexDraftRequest, WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
 import { buildRunCenter } from './run-center.ts'
 import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject } from './migration.ts'
 import { ExecutionIsolationManager, findProjectWriteLease, versionWriteScope } from './isolation.ts'
@@ -1728,12 +1728,14 @@ export class SuperagentService {
    * tickets may have incorrectly marked every explicitly scheduled stage as imported. */
   private async bindRequirementFollowupBeforeStart(ticket: TicketRecord): Promise<TicketRecord> {
     const origin = ticket.origin
-    const pending = ticket.plan.find(step => step.stage === 'requirements' && (step.role ?? 'execute') === 'execute'
-      && step.agentId === 'agent-product' && step.status === 'PENDING')
-    if (ticket.scenarioComposition || ticket.kind !== 'requirement' || origin?.kind !== 'requirement' || !origin.moduleId
+    const caseDesign=ticket.kind==='test-design' && ticket.stage==='testing'
+    const requiredStage=caseDesign?'testing':'requirements'
+    const pending = ticket.plan.find(step => step.stage === requiredStage && (step.role ?? 'execute') === 'execute'
+      && step.agentId === (caseDesign?'agent-tester':'agent-product') && step.status === 'PENDING')
+    if (ticket.scenarioComposition || (!caseDesign && ticket.kind !== 'requirement') || origin?.kind !== 'requirement' || !origin.moduleId
       || !origin.revision?.startsWith('RV-') || !pending || this.store.assignments(ticket.ticketId).length) return ticket
-    const importedOnly = ticket.stages.every(stage => stage.status === 'PASSED') && ticket.stages.some(stage => stage.name === 'requirements')
-    if (!importedOnly && ticket.stage !== 'requirements') return ticket
+    const importedOnly = !caseDesign && ticket.stages.every(stage => stage.status === 'PASSED') && ticket.stages.some(stage => stage.name === 'requirements')
+    if (!importedOnly && ticket.stage !== requiredStage) return ticket
     const [version, assets] = await Promise.all([
       this.workbench.registeredRequirement?.(ticket.projectId, origin.id), this.workbench.assets(ticket.projectId),
     ])
@@ -2735,6 +2737,20 @@ export class SuperagentService {
       // 停止本轮 drain，等待槽位释放后的下一次触发。
       if (this.store.ticket(next.ticketId)?.queuedAt) return
     }
+  }
+
+  async scopedFunctionalCaseDraft(input:FunctionalCaseDraftRequest & {projectId:string},sessionId:string) {
+    const identity=this.assertLiveAuthority(sessionId)
+    const ticket=this.mustTicket(identity.ticketId)
+    const denied=this.policy.check(sessionId,'dsh_dev_functional_case_draft',input)
+    if(denied)throw new Error(denied.reason)
+    const port=this.deps.workControl
+    if(!port?.functionalCaseDraft||!ticket.projectRoot)throw new Error('Functional case draft scope unavailable')
+    const {projectId,...request}=input
+    this.assertLiveAuthority(sessionId,ticket.ticketId)
+    const result=await port.functionalCaseDraft(projectId,ticket.projectRoot,request)
+    if(request.action==='write')await this.store.appendEvent(ticket.ticketId,'functional-case.draft-created',`Functional case draft: ${result.docPath} · ${result.revision}`)
+    return result
   }
 
   async scopedRequirementIndexDraft(input: RequirementIndexDraftRequest & { projectId: string }, sessionId: string) {

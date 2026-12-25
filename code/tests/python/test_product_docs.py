@@ -1121,3 +1121,66 @@ def test_scoped_requirement_index_rejects_missing_product_and_other_source(works
         with pytest.raises(ValueError):
             product_docs.create_scoped_index_draft(ctx, {**request, **bad})
     assert not (ctx.project_dir / MODULE_DIR / "README.md").exists()
+
+
+def test_scoped_functional_drafts_append_exact_ac_without_review(workspace, monkeypatch):
+    import csv
+    from workbench.requirement_versions import create_draft, get_version
+    from dev_workbench import product_docs, overview
+    configure(workspace, [module(status="draft")], [])
+    ctx = context(workspace)
+    receipt = create_draft(ctx.project_dir, {
+        "moduleId": MODULE_ID, "title": "Draft product",
+        "priority": "P1", "risk": "low", "source": "test", "description": "Product behavior exact source",
+        "acceptanceCriteria": ["\u7ed9\u5b9a\u6709\u6548\u6570\u636e\uff0c\u5f53\u7528\u6237\u63d0\u4ea4\uff0c\u5219\u8fd4\u56de\u7ed3\u679c"],
+        "expectedRevision": 0, "idempotencyKey": "functional-draft-test"
+    }, actor="test")
+    rid, vid = receipt["requirementId"], receipt["requirementVersionId"]
+    source = {"moduleId": MODULE_ID, "requirementId": rid, "requirementVersionId": vid}
+    product_docs.create_scoped_draft(ctx, {**source, "expectedRevision": "missing", "body": body().replace("DEMO-GATE-001", rid)})
+    for kind in ("module-readme", "module-index"):
+        product_docs.create_scoped_index_draft(ctx, {**source, "expectedRevision": "missing", "kind": kind})
+    ctx.manifest["assets"]["designs"] = "docs/functional.csv"
+    target = ctx.project_dir / "docs/functional.csv"
+    header = "case_id,title,module,priority,suite,preconditions,steps,expected,requirement_ids,automation_case_ids,review_status"
+    legacy = ["demo_todo_existing_01", "Existing case", MODULE_ID, "P1", "functional", "old pre", "old steps", "old expected", rid, "", "approved"]
+    with target.open("w",encoding="utf-8",newline="") as stream:
+        writer=csv.writer(stream,lineterminator="\r\n")
+        writer.writerow(header.split(","))
+        writer.writerow(legacy)
+    before = target.read_bytes()
+    version = get_version(ctx.project_dir,rid,vid)
+    ac = version["content"]["acceptanceCriteria"][0]["acId"]
+    read = overview.scoped_functional_case_draft(ctx, {**source, "action":"read"})
+    assert read["revision"] == __import__("hashlib").sha256(before).hexdigest()
+    case = {"caseId":"demo_todo_submit_01","title":"Submit valid data","priority":"P1","suite":"functional",
+            "preconditions":"Valid data","steps":"1. Submit data","expected":"Result returned",
+            "acceptanceCriteriaIds":[ac]}
+    request = {**source,"action":"write","expectedRevision":read["revision"],"cases":[case]}
+    from dev_workbench import automation
+    with monkeypatch.context() as patch:
+        patch.setattr(automation, "automation_view", lambda _: {"apiCases":[{"caseId":case["caseId"]}],"scenarios":[],"errors":[]})
+        with pytest.raises(ValueError,match="duplicate"):
+            overview.scoped_functional_case_draft(ctx,request)
+    assert target.read_bytes()==before
+    draft = overview.scoped_functional_case_draft(ctx,request)
+    assert draft["caseIds"] == [case["caseId"]] and draft["acceptanceCriteriaIds"] == [ac]
+    rows = list(csv.DictReader(target.open(encoding="utf-8",newline="")))
+    assert [rows[0][key] for key in header.split(",")] == legacy
+    assert rows[1]["requirement_ids"] == rid and rows[1]["acceptance_criteria"] == ac
+    assert rows[1]["review_status"] not in ("approved","yes","true") and rows[1]["automation_case_ids"] == ""
+    after = target.read_bytes()
+    for bad in ({**request}, {**request,"expectedRevision":draft["revision"],"cases":[case]},
+                {**request,"expectedRevision":draft["revision"],"cases":[{**case,"caseId":"demo_todo_wrong_02","acceptanceCriteriaIds":["FOREIGN-AC-001"]}]},
+                {**request,"expectedRevision":draft["revision"],"cases":[{**case,"caseId":"demo_todo_wrong_02","reviewed":True}]}):
+        with pytest.raises(ValueError):
+            overview.scoped_functional_case_draft(ctx,bad)
+        assert target.read_bytes()==after
+    view = asset_view(ctx)
+    actual = next(row for row in view["functionalCases"] if row["caseId"]==case["caseId"])
+    assert actual["acceptanceCriteriaIds"] == [ac] and actual["reviewed"] is False
+    assert actual["requirementVersionId"] == vid and actual["requirementContentHash"] == version["contentHash"]
+    req_row = next(row for row in view["requirements"] if row["id"] == rid)
+    criterion=next(item for item in req_row["acceptanceCriteria"] if item["id"]==ac)
+    assert case["caseId"] in criterion["functionalCaseIds"]
+    assert case["caseId"] not in criterion["caseIds"]

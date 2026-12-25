@@ -440,6 +440,15 @@ describe('test engineer module content', () => {
     expect(html).toContain('功能用例 · 自动化用例')
     expect(html).toContain('未映射功能用例')
   })
+  it('shows draft functional AC links without claiming automation coverage', async()=>{
+    const { props }=await fixture()
+    const assets=props.state.assets!
+    const requirements=assets.requirements.map(row=>({...row,acceptanceCriteria:row.acceptanceCriteria.map(ac=>
+      ac.id==='AC-2'?{...ac,caseIds:[],functionalCaseIds:['demo_login_draft_01']}:ac)}))
+    const html=renderToStaticMarkup(React.createElement(Requirements,{...props,state:{...props.state,assets:{...assets,requirements}}}))
+    expect(html).toContain('\u8349\u7a3f\uff1ademo_login_draft_01')
+    expect(html).not.toContain('\u6d4b\u8bd5\u901a\u8fc7')
+  })
   it('offers external delivery intake from the test cases page', async () => {
     const { props } = await fixture()
     const html = renderToStaticMarkup(React.createElement(Cases, { ...props, state: { ...props.state, caseTab: 'functional' } }))

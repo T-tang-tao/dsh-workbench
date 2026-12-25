@@ -225,6 +225,26 @@ describe('review policy wiring', () => {
     expect(repo.assignments('SA-POLICY')[0]).toMatchObject({ stage: 'requirements', agentId: 'agent-product', stepId: 'module' })
   })
 
+  it.each([true,false])('binds an exact-version functional design source before dispatch (%s)', async matches=>{
+    const repo=store(); await seedAgents(repo)
+    const origin={kind:'requirement' as const,id:'REQ-1',title:'Todo',moduleId:'todo',revision:'RV-REQ-1-0001'}
+    await repo.putTicket(baseTicket({projectRoot,kind:'test-design',status:'READY',stage:'testing',
+      stages:[{name:'analysis',status:'PASSED'},{name:'testing',status:'READY'}],
+      plan:[{id:'case-design',stage:'testing',title:'Cases',agentId:'agent-tester',role:'execute',status:'PENDING',instruction:'Design cases'}],
+      origin,links:[]}))
+    const service=makeService(repo,undefined,undefined,undefined,false,{
+      assets:async()=>({requirements:[{requirementId:'REQ-1',title:'Todo',moduleId:matches?'todo':'other'}]}),
+      registeredRequirement:async()=>origin.revision})
+    if(!matches){
+      await expect(service.startTicket('SA-POLICY')).rejects.toThrow()
+      expect(repo.assignments('SA-POLICY')).toHaveLength(0)
+      return
+    }
+    await service.startTicket('SA-POLICY')
+    expect(repo.ticket('SA-POLICY')).toMatchObject({stage:'testing',activeStepId:'case-design',links:[{kind:'requirement',id:'REQ-1',title:'Todo'}]})
+    expect(repo.assignments('SA-POLICY')[0]).toMatchObject({stage:'testing',agentId:'agent-tester',stepId:'case-design'})
+  })
+
   it('scopes create request keys to the project and serializes concurrent duplicate requests', async () => {
     const repo = store(); await seedAgents(repo)
     const service = makeService(repo, undefined, undefined, undefined, true)

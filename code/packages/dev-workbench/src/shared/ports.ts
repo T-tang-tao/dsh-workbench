@@ -295,7 +295,15 @@ export interface ProductDocDraftResult {
   requirementVersionId: string
 }
 
+export type FunctionalCaseDraftRequest = Omit<ProductDocDraftRequest,'body'|'expectedRevision'> & (
+  { action:'read' } | { action:'write'; expectedRevision:string; cases:{caseId:string;title:string;priority:string;
+    suite:string;preconditions:string;steps:string;expected:string;acceptanceCriteriaIds:string[]}[] })
+export interface FunctionalCaseDraftResult {
+  docPath:string; revision:string; requirementVersionId:string; acceptanceCriteriaIds:string[]; existingCaseIds:string[]; reservedCaseIds:string[];
+  caseIds?:string[]; reviewStatus?:'pending'
+}
 export interface WorkControlPort {
+  functionalCaseDraft?(projectId:string, expectedProjectRoot:string, request:FunctionalCaseDraftRequest):Promise<FunctionalCaseDraftResult>
   productDocDraft?(projectId: string, expectedProjectRoot: string, request: ProductDocDraftRequest): Promise<ProductDocDraftResult>
   requirementIndexDraft?(projectId: string, expectedProjectRoot: string, request: RequirementIndexDraftRequest): Promise<ProductDocDraftResult>
   scenarioSources?(projectId: string, kind: import('../superagent/shared/api.ts').ScenarioSourceKind): Promise<import('../superagent/shared/api.ts').ScenarioSourceOption[]>

@@ -4,9 +4,13 @@ import type { AssignmentRecord, EvalRecord, TicketRecord } from './schema.ts'
 /** Only an explicit, acyclic dependency chain with one terminal verification can
  * separate test preparation from formal execution. Unstructured legacy plans
  * retain the stricter stage gate for every report. */
-export function testingStepPurpose(ticket: Pick<TicketRecord, 'stage' | 'plan'>, stepId?: string): 'prepare' | 'verify' | undefined {
+export function testingStepPurpose(ticket: Pick<TicketRecord, 'stage' | 'plan'> & Partial<Pick<TicketRecord,'kind'>>, stepId?: string): 'prepare' | 'verify' | undefined {
   if (ticket.stage !== 'testing' || !stepId) return undefined
   const steps = ticket.plan.filter(step => step.stage === 'testing' && step.role !== 'review')
+  // A dedicated, single-step case-design task has no execution gate. Explicit
+  // run evidence claims are still evaluated by the formal test verifier.
+  if(ticket.kind==='test-design' && steps.length===1 && steps[0].id===stepId
+    && steps[0].agentId==='agent-tester' && (steps[0].role??'execute')==='execute') return 'prepare'
   const byId = new Map(steps.map(step => [step.id, step]))
   if (steps.length < 2 || byId.size !== steps.length || !byId.has(stepId)) return undefined
   const predecessors = new Set(steps.flatMap(step => step.dependsOn ?? []).filter(id => byId.has(id)))

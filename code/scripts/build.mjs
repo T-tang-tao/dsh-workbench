@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { mkdir, writeFile, readdir, readFile, rm, unlink } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { cssTextPlugin } from './css-text.mjs'
+import { remoteZodPlugin } from './remote-zod.mjs'
 import { WorkspaceAnalyzer, FaceModelEmitter, writeWorkspaceArtifacts } from '@deepseek-ai/dsh-typert-generator'
 import { resolveTaskTemp } from '../tools/task-temp.mjs'
 import { selectedPackages } from '../tools/packages.mjs'
@@ -104,7 +105,7 @@ for (const target of targets) {
     if (!process.argv.includes('--typecheck')) {
       await writeFile(join(pkg, 'lib/client-loader.js'), '// Browser delivery is declared by dsh.client; no Host-side UI behavior.\nexport function apply() {}\n')
       console.log('Browser bundle')
-      const result = await build({ entryPoints: [join(pkg, 'src/client/index.ts')], bundle: true, platform: 'browser', format: 'cjs', external: ['react', 'react-dom', 'react/jsx-runtime', '@deepseek-ai/cordis'], write: false, sourcemap: false, minify: true, charset: 'utf8', legalComments: 'none', plugins: [cssTextPlugin()], outfile: 'client.js' })
+      const result = await build({ entryPoints: [join(pkg, 'src/client/index.ts')], bundle: true, platform: 'browser', format: 'cjs', external: ['react', 'react-dom', 'react/jsx-runtime', '@deepseek-ai/cordis'], write: false, sourcemap: false, minify: true, charset: 'utf8', legalComments: 'none', plugins: [cssTextPlugin(), remoteZodPlugin(pkg)], outfile: 'client.js' })
       const js = result.outputFiles.find(file => file.path.endsWith('.js')).text
       const css = await readFile(join(pkg, 'src/client/styles.css'), 'utf8')
       await mkdir(join(pkg, 'lib'), { recursive: true })

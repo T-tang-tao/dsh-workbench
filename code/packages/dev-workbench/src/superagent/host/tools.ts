@@ -3,7 +3,7 @@ import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import { AUDIT_READ } from './technical-audit.ts'
 import type { CreateTicketInput, ReportInput, ReviewInput } from '../shared/api.ts'
 import { callerSessionId, withCallerSession } from './call-session.ts'
-import type { ProductDocDraftRequest, RequirementIndexDraftRequest } from '../../shared/ports.ts'
+import type { FunctionalCaseDraftRequest, ProductDocDraftRequest, RequirementIndexDraftRequest } from '../../shared/ports.ts'
 import type { SuperagentService, TicketControlOp } from './service.ts'
 import { resolveWorkflowRoute } from './workflow-route.ts'
 import { TEST_ASSET_TOOL, type TestAssetToolRequest } from './test-development.ts'
@@ -17,6 +17,29 @@ const textOutput = {
 
 export function registerTools(ctx: Context, service: SuperagentService): () => void {
   const disposers: (() => void)[] = []
+  disposers.push(ctx.tools.register({
+    name:'dsh_dev_functional_case_draft',
+    description:'Design pending functional cases for the exact linked Draft requirement. Read the declared CSV revision with action=read, then action=write with that expectedRevision and one bounded batch of cases. Cover all source acceptanceCriteriaIds. No path, overwrite, execution, review, automation binding or activation. Each case uses caseId, title, priority, suite (functional/manual/evidence), preconditions, steps, expected and acceptanceCriteriaIds.',
+    parameters:{
+      type:'object',additionalProperties:false,
+      required:['projectId','moduleId','requirementId','requirementVersionId','action'],
+      properties:{
+        projectId:{type:'string'},moduleId:{type:'string'},requirementId:{type:'string'},requirementVersionId:{type:'string'},
+        action:{type:'string',enum:['read','write']},expectedRevision:{type:'string'},
+        cases:{type:'array',items:{type:'object',additionalProperties:false,
+          required:['caseId','title','priority','suite','preconditions','steps','expected','acceptanceCriteriaIds'],
+          properties:{caseId:{type:'string'},title:{type:'string'},priority:{type:'string',enum:['P0','P1','P2']},
+            suite:{type:'string',enum:['functional','manual','evidence']},preconditions:{type:'string'},steps:{type:'string'},
+            expected:{type:'string'},acceptanceCriteriaIds:{type:'array',items:{type:'string'}}}}}
+      },
+    },
+    output:textOutput,
+    async execute(args,exec){
+      const sessionId=exec.agent?.id
+      if(!sessionId)throw new Error('Functional case draft requires a live scoped Worker session')
+      return safe(await service.scopedFunctionalCaseDraft(args as unknown as FunctionalCaseDraftRequest & {projectId:string},sessionId))
+    },
+  }))
   disposers.push(ctx.tools.register({
     name: 'dsh_dev_create_requirement_index_draft',
     description: 'Create one missing canonical module README or root module index from the exact linked Draft requirement and matching product document. Create module-readme first; module-index requires that README. No body, arbitrary path, overwrite, approval or activation. Host generates exact source projection.',

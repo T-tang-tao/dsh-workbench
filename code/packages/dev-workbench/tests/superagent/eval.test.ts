@@ -403,6 +403,18 @@ describe('multi-step testing evidence', () => {
     expect(result.gate).toBe('PASS')
     expect(result.formalQuality.status).toBe('not-run')
   })
+  it('accepts standalone functional case design without a formal run, but never a fake run claim',()=>{
+    const design=ticket({kind:'test-design',stage:'testing',plan:[makeStep('design')]})
+    const a={...assignment,stage:'testing' as const,stepId:'design'}
+    const result=evaluate(input({ticket:design,assignment:a,report:testedReport}))
+    expect(result.gate).toBe('PASS')
+    expect(result.formalQuality.status).toBe('not-run')
+    const claimed=evaluate(input({ticket:design,assignment:a,
+      report:{...testedReport,evidence:[...testedReport.evidence,{acId:'AC-1',kind:'test',locator:'run:missing',note:''}]}}))
+    expect(claimed.checks.find(c=>c.name==='formal-test')?.ok).toBe(false)
+    const formal=evaluate(input({ticket:{...design,kind:'test-run'},assignment:a,report:testedReport}))
+    expect(formal.checks.find(c=>c.name==='formal-test')?.ok).toBe(false)
+  })
   it('still requires evidence from the terminal step, a detached step, or an explicit run claim', () => {
     const archive = evaluate(input({ ticket: planned, assignment: { ...assignment, stage: 'testing', stepId: 'archive' }, report: testedReport }))
     expect(archive.checks.find(check => check.name === 'formal-test')?.ok).toBe(false)

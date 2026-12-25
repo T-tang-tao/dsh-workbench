@@ -17,6 +17,7 @@ for (const target of selectedPackages()) {
   let contribution
   const styles = []
   const disposers = []
+  const mounted = []
   runInNewContext(source, {
     window: { __ModuleLoader__: { load: entry => { contribution = entry } } },
     document: {
@@ -36,8 +37,18 @@ for (const target of selectedPackages()) {
   plugin.apply({
     effect: effect => { const dispose = effect(); if (typeof dispose === 'function') disposers.push(dispose) },
     inject: () => {},
-    remote: { $mount: () => () => {} },
+    remote: { $mount: info => { mounted.push(info); return () => {} } },
   })
+  // Exercise the actual optimized Remote mounted by the delivered browser code.
+  const board = mounted.map(info => info.methods?.['superagent/board']).find(Boolean)
+  assert.ok(board, 'missing delivered named-input Remote')
+  for (const strict of [false, true]) {
+    const input = board.input({ strict }).create()
+    assert.ok(input.safeParse({ projectId: 'synthetic' }).success)
+    assert.ok(input.safeParse({ projectId: 'synthetic', summary: true }).success)
+    assert.equal(input.safeParse({ projectId: 42 }).success, false)
+    assert.equal(input.safeParse({ projectId: 'synthetic', unknown: true }).success, false)
+  }
   const markers = target.markers ?? [target.marker]
   assert.equal(styles.length, markers.length, `${target.name} activation must attach one stylesheet per internal module`)
   for (const marker of markers) {

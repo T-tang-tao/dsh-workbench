@@ -97,3 +97,164 @@ def overview(workspace: Path, project_ids):
         total.setdefault(metric, 0)
     return {"projectIds": selected, "ignoredProjectIds": ignored, "projects": rows, "summary": total,
             "generatedAt": datetime.now().astimezone().isoformat(timespec="seconds"), "errors": errors}
+
+
+def scoped_functional_case_draft(context, request):
+    """Read a revision or append unreviewed functional cases for one exact draft version."""
+    import csv
+    import hashlib
+    import io
+    import os
+    import tempfile
+
+    from core.utils.case_schema import canonical_case_id
+    from dev_workbench.assets import FUNCTIONAL_CASE_ALIASES
+    from dev_workbench.automation import automation_view
+    from dev_workbench.product_docs import (
+        DEFAULT_DOCS_DIRECTORY, DOC_FILENAME, MAX_DOC_BYTES, README_FILENAME, _frontmatter,
+        _scoped_document_path, _scoped_draft_source,
+    )
+    from workbench.case_reviews import _detect_eol, _render
+    from workbench.catalog import _validate_id_format, load_catalog
+    from workbench.lock import write_lock
+
+    base_fields = {"moduleId", "requirementId", "requirementVersionId", "action"}
+    if not isinstance(request, dict) or request.get("action") not in ("read", "write"):
+        raise ValueError("Expected functional case draft read or write")
+    action = request["action"]
+    if set(request) != (base_fields if action == "read" else base_fields | {"expectedRevision", "cases"}):
+        raise ValueError("Invalid scoped functional case fields")
+    module, requirement_id, version_id = (request[key] for key in ("moduleId", "requirementId", "requirementVersionId"))
+    if not all(isinstance(value, str) and value.strip() for value in (module, requirement_id, version_id)):
+        raise ValueError("Missing exact functional case source")
+    if module != module.replace("\\", "/"):
+        raise ValueError("Invalid module path")
+    project = Path(context.project_dir).resolve(strict=True)
+    with write_lock(project):
+        _, version = _scoped_draft_source(context, project, module, requirement_id, version_id)
+        module_dir = f"{DEFAULT_DOCS_DIRECTORY}/{module}"
+        for relative in (f"{module_dir}/{DOC_FILENAME}", f"{module_dir}/{README_FILENAME}",
+                         f"{DEFAULT_DOCS_DIRECTORY}/{README_FILENAME}"):
+            doc = _scoped_document_path(project, relative, existing=True)
+            meta, _, error, _ = _frontmatter(doc.read_text(encoding="utf-8-sig"))
+            if (error or not meta or meta.get("status") != "draft" or meta.get("requirement_version_id") != version_id
+                    or meta.get("requirement_content_hash") != version["contentHash"]):
+                raise ValueError("Functional cases require matching exact draft documentation")
+        assets = context.manifest.get("assets") or {}
+        source = assets.get("designs", assets.get("functional_cases"))
+        if isinstance(source, list) and len(source) == 1:
+            source = source[0]
+        if (not isinstance(source, str) or not source.lower().endswith(".csv")
+                or source != source.replace("\\", "/")):
+            raise ValueError("Functional cases require one explicitly declared project CSV")
+        target = _scoped_document_path(project, source, existing=True)
+        original = target.read_bytes()
+        rev = hashlib.sha256(original).hexdigest()
+        bom = original.startswith(b"\xef\xbb\xbf")
+        text = original.decode("utf-8-sig")
+        rows = list(csv.reader(io.StringIO(text, newline=""), strict=True))
+        if not rows or not rows[0]:
+            raise ValueError("Functional case CSV lacks a header")
+        header = list(rows[0])
+        normalized = [name.strip().lower() for name in header]
+        if any(not x for x in normalized) or len(set(normalized)) != len(normalized):
+            raise ValueError("Functional case CSV header is ambiguous")
+        if any(len(row) > len(header) for row in rows[1:]):
+            raise ValueError("Functional case CSV has malformed rows")
+        def find(field):
+            return next((normalized.index(alias) for alias in FUNCTIONAL_CASE_ALIASES[field] if alias in normalized), None)
+        case_column = find("caseId")
+        if case_column is None:
+            raise ValueError("Functional case CSV lacks case IDs")
+        old_ids = [row[case_column] for row in rows[1:] if len(row)>case_column and row[case_column].strip()]
+        known = {canonical_case_id(key).lower() for key in old_ids}
+        if len(known) != len(old_ids):
+            raise ValueError("Functional case CSV already has duplicate case IDs")
+        # A draft writer must not accidentally bind a case to existing automation by matching its ID.
+        automatic = automation_view(context)
+        if automatic.get("errors"):
+            raise ValueError("Cannot check existing automation case identities")
+        reserved_ids = {case["case_id"] for case in load_catalog(project).cases if case.get("case_id")}
+        for case in [*automatic.get("apiCases", []), *automatic.get("scenarios", [])]:
+            if case.get("caseId"):
+                reserved_ids.add(case["caseId"])
+            reserved_ids.update(case.get("functionalCaseIds") or [])
+        known.update(canonical_case_id(key).lower() for key in reserved_ids)
+        ac_ids = {item["acId"] for item in version["content"]["acceptanceCriteria"]}
+        receipt = {"docPath": target.relative_to(project).as_posix(), "revision": rev,
+                   "requirementVersionId": version_id, "acceptanceCriteriaIds": sorted(ac_ids),
+                   "existingCaseIds": old_ids, "reservedCaseIds": sorted(reserved_ids)}
+        if action == "read":
+            return receipt
+        if request["expectedRevision"] != rev:
+            raise ValueError("Functional case CSV revision changed; refresh before saving")
+        cases = request["cases"]
+        if not isinstance(cases, list) or not 1 <= len(cases) <= 50:
+            raise ValueError("Expected a bounded nonempty functional case batch")
+        prefix = str((context.manifest.get("project") or {}).get("prefix") or "").strip()
+        if not prefix:
+            raise ValueError("Project case ID prefix is missing")
+        fields = {"caseId", "title", "priority", "suite", "preconditions", "steps", "expected", "acceptanceCriteriaIds"}
+        covered = set()
+        new_ids = []
+        for case in cases:
+            if not isinstance(case, dict) or set(case) != fields:
+                raise ValueError("Unexpected functional case fields; review and execution status are not writable")
+            for field in fields - {"acceptanceCriteriaIds"}:
+                val = case[field]
+                if not isinstance(val, str) or not val.strip() or len(val) > 4000 or "\x00" in val or val.lstrip().startswith(("=", "+", "-", "@")):
+                    raise ValueError("Invalid functional case text")
+            if case["priority"] not in ("P0", "P1", "P2") or case["suite"] not in ("functional", "manual", "evidence"):
+                raise ValueError("Invalid functional case priority or suite")
+            case_id = case["caseId"]
+            if _validate_id_format(case_id, "case", prefix) or canonical_case_id(case_id).lower() in known:
+                raise ValueError("Invalid or duplicate functional case ID")
+            known.add(canonical_case_id(case_id).lower())
+            new_ids.append(case_id)
+            refs = case["acceptanceCriteriaIds"]
+            if not isinstance(refs, list) or not refs or any(not isinstance(ref, str) or ref not in ac_ids for ref in refs) or len(set(refs)) != len(refs):
+                raise ValueError("Functional case must reference exact source acceptance criteria")
+            covered.update(refs)
+        if covered != ac_ids:
+            raise ValueError("Functional case batch must cover all source acceptance criteria")
+
+        canonical = {"caseId":"case_id","title":"title","module":"module","priority":"priority","suite":"suite",
+                     "preconditions":"preconditions","steps":"steps","expected":"expected","requirementsRaw":"requirement_ids",
+                     "automationRaw":"automation_case_ids","reviewStatus":"review_status","acceptanceRaw":"acceptance_criteria",
+                     "requirementVersionRaw":"requirement_version_id","requirementHashRaw":"requirement_content_hash"}
+        indices = {}
+        for key, name in canonical.items():
+            index = find(key)
+            if index is None:
+                index = len(header)
+                header.append(name)
+                normalized.append(name)
+            indices[key] = index
+        old_rows = [row + [""] * (len(header) - len(row)) for row in rows[1:]]
+        new_rows = []
+        for case in cases:
+            row = [""] * len(header)
+            values = {key:case[key] for key in ("caseId","title","priority","suite","preconditions","steps","expected")}
+            values.update(module=module, requirementsRaw=requirement_id, acceptanceRaw=";".join(case["acceptanceCriteriaIds"]),
+                          automationRaw="", reviewStatus="pending", requirementVersionRaw=version_id,
+                          requirementHashRaw=version["contentHash"])
+            for key, value in values.items():
+                row[indices[key]] = value
+            new_rows.append(row)
+        data = (("\ufeff" if bom else "") + _render([header, *old_rows, *new_rows], _detect_eol(text))).encode("utf-8")
+        if len(data)>MAX_DOC_BYTES:
+            raise ValueError("Functional case CSV exceeds bounded size")
+        fd, temporary = tempfile.mkstemp(prefix=".functional-draft-", dir=target.parent)
+        try:
+            with os.fdopen(fd,"wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            current = _scoped_document_path(project, source, existing=True)
+            if hashlib.sha256(current.read_bytes()).hexdigest()!=rev:
+                raise ValueError("Functional case CSV revision changed before publication")
+            os.replace(temporary, target)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+        return {**receipt, "revision":hashlib.sha256(data).hexdigest(), "caseIds":new_ids,
+                "acceptanceCriteriaIds":sorted(covered), "reviewStatus":"pending"}
