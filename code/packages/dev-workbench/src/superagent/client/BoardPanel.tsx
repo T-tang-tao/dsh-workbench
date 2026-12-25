@@ -4,7 +4,7 @@ import type {
   TicketStatus, WorkflowNode, WorkbenchContextItem, WorkspaceCapabilities, WorkScenarioDraft,
 } from '../shared/api.ts'
 import type { PolicySaveResult, SuperagentStore } from './store.ts'
-import { switchProject, type SuperagentServices } from './session.ts'
+import { reopenOrchestrator, switchProject, type SuperagentServices } from './session.ts'
 import { TechnicalAuditDialog } from './TechnicalAuditDialog.tsx'
 import { ScenarioTicketDialog } from './ScenarioTicketDialog.tsx'
 import { RequirementComposer } from './RequirementComposer.tsx'
@@ -189,7 +189,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
    */
   const orchestratorSession = workflow?.orchestratorSessionId
   const openOrchestrator = (): void => {
-    if (orchestratorSession) services.openConversation(orchestratorSession)
+    if (orchestratorSession) void reopenOrchestrator(store, services, project.id, orchestratorSession)
   }
   const openExecution = (item?: TaskWorkflow): void => {
     const targetTask = item ?? task ?? tasks[0]

@@ -31,6 +31,12 @@ export interface SuperagentServices {
  * The client creates the session so the workspace catalogue lists it before the
  * host binds permissions and the system prompt.
  */
+/** Restore the host policy registration before reopening the existing project session. */
+export async function reopenOrchestrator(store: SuperagentStore, services: SuperagentServices, projectId: string, sessionId: string): Promise<void> {
+  const current = () => store.snapshot().projectId === projectId
+  if (current() && await store.orchestratorId() === sessionId && current() && await store.ensureOrchestrator(sessionId) === sessionId && current()) services.openConversation(sessionId)
+}
+
 export interface EnterProjectOptions {
   /** 页面交接是否同时打开主栏看板与右栏对话；默认 true。 */
   openBoard?: boolean

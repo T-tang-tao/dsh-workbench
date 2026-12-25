@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SuperagentStore } from '../../src/superagent/client/store.ts'
-import { enterProject, sendToOrchestrator, switchProject, type SuperagentServices } from '../../src/superagent/client/session.ts'
+import { enterProject, reopenOrchestrator, sendToOrchestrator, switchProject, type SuperagentServices } from '../../src/superagent/client/session.ts'
 
 const ORCHESTRATOR = 'sa-orchestrator-abc1234567'
 
@@ -166,5 +166,32 @@ describe('DSH 0.3 主控入口只打开已经绑定的会话', () => {
     expect(h.calls.filter(x => x.startsWith('workspace:'))).toEqual([])
     expect(h.calls.filter(x => x.startsWith('open:'))).toEqual([`open:${ORCHESTRATOR}`])
     expect(h.calls.indexOf('refresh')).toBeLessThan(h.calls.indexOf(`open:${ORCHESTRATOR}`))
+  })
+})
+
+
+describe('reopening the existing project orchestrator after host restart', () => {
+  it('re-registers the canonical session before opening without new workspace or conversation', async () => {
+    const h = harness({ projectId: 'demo' })
+    await reopenOrchestrator(h.store, h.services, 'demo', ORCHESTRATOR)
+    expect(h.calls).toEqual(['ensure', `conversation:${ORCHESTRATOR}`])
+  })
+  it('fails closed for stale project, non-canonical session or failed registration', async () => {
+    const h = harness({ projectId: 'demo' })
+    await reopenOrchestrator(h.store, h.services, 'other', ORCHESTRATOR)
+    await reopenOrchestrator(h.store, h.services, 'demo', 'foreign')
+    expect(h.calls).toEqual([])
+    h.store.ensureOrchestrator = async () => undefined
+    await reopenOrchestrator(h.store, h.services, 'demo', ORCHESTRATOR)
+    expect(h.calls).toEqual([])
+  })
+  it('does not open a stale conversation when project selection changes while registration is pending', async () => {
+    const h = harness({ projectId: 'demo' })
+    const snapshot = h.store.snapshot.bind(h.store)
+    let projectId = 'demo'
+    h.store.snapshot = () => ({ ...snapshot(), projectId })
+    h.store.ensureOrchestrator = async id => { projectId = 'other'; return id }
+    await reopenOrchestrator(h.store, h.services, 'demo', ORCHESTRATOR)
+    expect(h.calls).toEqual([])
   })
 })
