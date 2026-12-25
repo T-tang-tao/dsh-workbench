@@ -721,6 +721,9 @@ export interface ApprovalView {
 }
 
 export interface DeliverableView {
+  /** Provenance from a verified applied report receipt, not inferred from shared Assignment. */
+  sourceReportId?: string
+  sourceSessionId?: string
   deliverableId: string
   ticketId: string
   assignmentId: string
@@ -729,7 +732,7 @@ export interface DeliverableView {
   path?: string
   version: number
   createdAt: string
-  assetKind?: OriginKind
+  assetKind?: OriginKind | 'run'
   assetId?: string
   assetModule?: string
   assetTitle?: string

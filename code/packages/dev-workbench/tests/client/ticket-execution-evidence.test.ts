@@ -58,4 +58,22 @@ describe('Ticket execution evidence', () => {
     expect(html).toContain('Skill 实际加载未上报')
     expect(html).not.toMatch(/secret-session|unrelated-report|foreign-deliverable/)
   })
+  it('places each receipt-bound artifact only in its reported session and leaves legacy evidence unbound', () => {
+    const detail = {
+      ticket: { ticketId:'t',projectId:'p' },
+      sessions:[{ticketId:'t',assignmentId:'a',sessionId:'old',agentId:'agent',preset:'p',startedAt:'2026-12-24'}, {ticketId:'t',assignmentId:'a',sessionId:'new',agentId:'agent',preset:'p',startedAt:'2026-12-25'}],
+      assignments:[{ticketId:'t',assignmentId:'a'}],
+      reports:[{ticketId:'t',assignmentId:'a',sessionId:'old',reportId:'r1',receiptState:'applied'},{ticketId:'t',assignmentId:'a',sessionId:'new',reportId:'r2',receiptState:'applied'}],
+      reviews:[],
+      deliverables:[{ticketId:'t',assignmentId:'a',deliverableId:'old-artifact',version:1,sourceReportId:'r1',sourceSessionId:'old'},{ticketId:'t',assignmentId:'a',deliverableId:'new-artifact',version:1,sourceReportId:'r2',sourceSessionId:'new'},{ticketId:'t',assignmentId:'a',deliverableId:'legacy-artifact',version:1},{ticketId:'t',assignmentId:'a',deliverableId:'bad-binding',version:1,sourceReportId:'r2',sourceSessionId:'old'}],
+    } as unknown as TicketDetailView
+    const html=renderToStaticMarkup(React.createElement(TicketExecutionEvidence,{detail}))
+    for(const id of ['old-artifact','new-artifact','legacy-artifact','bad-binding']) expect(html.match(new RegExp(id,'g'))).toHaveLength(1)
+    const old=html.slice(html.indexOf('data-session-id="old"'),html.indexOf('data-unbound-deliverables'))
+    expect(old).toContain('old-artifact')
+    expect(old).not.toContain('new-artifact')
+    const unbound=html.slice(html.indexOf('data-unbound-deliverables'))
+    expect(unbound).toContain('legacy-artifact')
+    expect(unbound).toContain('bad-binding')
+  })
 })

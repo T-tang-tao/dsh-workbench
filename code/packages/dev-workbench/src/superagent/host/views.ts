@@ -9,7 +9,7 @@ import { stepReviewTarget } from './agents.ts'
 import { contextOf, nextActionFor } from './context.ts'
 import { nextPendingStep, stepAttemptCount } from './plan.ts'
 import { formalTestingBlocker } from './testing-step.ts'
-import type { TicketRecord } from './schema.ts'
+import type { DeliverableRecord, ReportRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
 
 /** Derives what the ticket is waiting on; the stored status is never duplicated. */
@@ -138,6 +138,30 @@ export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | 
   }
 }
 
+/** Project only confirmed receipt provenance; legacy/direct or conflicting evidence stays unbound. */
+export function projectDeliverables(deliverables: readonly DeliverableRecord[], reports: readonly ReportRecord[], sessions: readonly SessionRecord[]): DeliverableView[] {
+  const sessionById = new Map(sessions.map(item => [item.sessionId, item]))
+  const claims = new Map<string, { report: ReportRecord; artifact: DeliverableRecord }[]>()
+  for (const report of reports) {
+    if (!report.receipt?.complete || report.receipt.conflict) continue
+    const session = sessionById.get(report.sessionId)
+    if (!session || session.ticketId !== report.ticketId || session.assignmentId !== report.assignmentId) continue
+    for (const artifact of report.receipt.artifacts) {
+      if (artifact.ticketId !== report.ticketId || artifact.assignmentId !== report.assignmentId) continue
+      const list = claims.get(artifact.deliverableId) ?? []
+      list.push({ report, artifact })
+      claims.set(artifact.deliverableId, list)
+    }
+  }
+  return deliverables.map(item => {
+    const matching = claims.get(item.deliverableId)
+    if (matching?.length !== 1) return { ...item }
+    const { report, artifact } = matching[0]
+    if (artifact.ticketId !== item.ticketId || artifact.assignmentId !== item.assignmentId || artifact.version !== item.version) return { ...item }
+    return { ...item, sourceReportId: report.reportId, sourceSessionId: report.sessionId }
+  })
+}
+
 export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketView): TicketDetailView {
   const assignments = store.assignments(ticket.ticketId).map(item => ({ ...item }))
   // In-session read inventory is internal; only cited evidence belongs in the report view.
@@ -145,7 +169,8 @@ export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketVie
   const firstEvidenceIndex = Math.max(0, storedSessions.length - 64)
   const sessions = storedSessions.map(({ auditReads: _auditReads, testAssetReviewFiles: _testAssetReviewFiles, toolEvidence, testAssetWrites, ...item }, index) =>
     index < firstEvidenceIndex ? item : { ...item, toolEvidence, testAssetWrites })
-  const reports = store.reports(ticket.ticketId).map(({ receipt, ...item }) => ({
+  const storedReports = store.reports(ticket.ticketId)
+  const reports = storedReports.map(({ receipt, ...item }) => ({
     ...item,
     ...(receipt ? { receiptState: receipt.complete ? 'applied' as const : receipt.conflict ? 'conflict' as const : 'pending' as const, receiptError: receipt.conflict } : {}),
   }))
@@ -163,7 +188,7 @@ export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketVie
     policy: policy ? { ...policy } : undefined,
     mandates: store.mandates(ticket.ticketId).map(item => ({ ...item })),
     approvals: store.approvals(ticket.ticketId).map(item => ({ ...item })),
-    deliverables: store.deliverables(ticket.ticketId).map(item => ({ ...item })) as DeliverableView[],
+    deliverables: projectDeliverables(store.deliverables(ticket.ticketId), storedReports, storedSessions),
     reviews: store.reviews(ticket.ticketId).map(item => ({ ...item })) as ReviewView[],
     events: store.events(ticket.ticketId).map(item => ({ ...item })),
     messages: store.messages(ticket.ticketId).map(item => ({ ...item })),

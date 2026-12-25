@@ -10,6 +10,17 @@ export function TicketExecutionEvidence({ detail, onOpenWork, onToolAudit }: { d
     .slice().sort((a, b) => b.startedAt.localeCompare(a.startedAt) || a.sessionId.localeCompare(b.sessionId))
   const assignments = new Map(detail.assignments.filter(item => item.ticketId === detail.ticket.ticketId)
     .map(item => [item.assignmentId, item]))
+  const sessionById = new Map(sessions.map(session => [session.sessionId, session]))
+  const appliedReports = new Map(detail.reports.filter(report => report.ticketId === detail.ticket.ticketId
+    && report.receiptState === 'applied').map(report => [report.reportId, report]))
+  const deliverables = detail.deliverables.filter(item => item.ticketId === detail.ticket.ticketId)
+  const confirmedSession = (item: typeof deliverables[number]) => {
+    const session = item.sourceSessionId && sessionById.get(item.sourceSessionId)
+    const report = item.sourceReportId && appliedReports.get(item.sourceReportId)
+    return session && report && assignments.has(item.assignmentId) && session.assignmentId === item.assignmentId
+      && report.assignmentId === item.assignmentId && report.sessionId === session.sessionId ? session.sessionId : undefined
+  }
+  const unboundDeliverables = deliverables.filter(item => !confirmedSession(item))
   const pageCount = Math.max(1, Math.ceil(sessions.length / PAGE_SIZE))
   const currentPage = Math.min(page, pageCount - 1)
   const workId = detail.ticket.scenarioComposition?.workId
@@ -32,9 +43,8 @@ export function TicketExecutionEvidence({ detail, onOpenWork, onToolAudit }: { d
         && report.assignmentId === assignment?.assignmentId && report.sessionId === session.sessionId)
       const reviews = detail.reviews.filter(review => review.ticketId === session.ticketId
         && review.assignmentId === assignment?.assignmentId && review.sessionId === session.sessionId)
-      const artifacts = assignment ? detail.deliverables.filter(item => item.ticketId === session.ticketId
-        && item.assignmentId === assignment.assignmentId) : []
-      return <li key={session.sessionId}><div>
+      const artifacts = deliverables.filter(item => confirmedSession(item) === session.sessionId)
+      return <li key={session.sessionId} data-session-id={session.sessionId}><div>
         <strong>{session.agentId} · {session.preset}</strong>
         <p><code>{session.sessionId}</code>{assignment && <> · Assignment <code>{assignment.assignmentId}</code></>}</p>
         <div className="twb-ac-muted">
@@ -64,10 +74,16 @@ export function TicketExecutionEvidence({ detail, onOpenWork, onToolAudit }: { d
           </p>)}
           {reports.map(item => <p key={item.reportId}>会话汇报 <code>{item.reportId}</code></p>)}
           {reviews.map(item => <p key={item.reviewId}>会话审核 <code>{item.reviewId}</code></p>)}
-          {artifacts.map(item => <p key={item.deliverableId}>分派交付物 <code>{item.deliverableId}</code> · v{item.version}</p>)}
+          {artifacts.map(item => <p key={item.deliverableId}>会话交付物 <code>{item.deliverableId}</code> · v{item.version}</p>)}
         </div>
       </div></li>
     })}</ul>
+    {!!unboundDeliverables.length && <div data-unbound-deliverables="true">
+      <p className="twb-ac-muted">历史或分派交付物：来源会话未核实，不归入任一具体会话。</p>
+      <ul className="twb-plain-list">{unboundDeliverables.map(item => <li key={item.deliverableId}>
+        <code>{item.deliverableId}</code><span>v{item.version}</span><span>Assignment {item.assignmentId}</span>
+      </li>)}</ul>
+    </div>}
     {pageCount > 1 && <div className="twb-inline-actions" aria-label="会话证据分页">
       <button type="button" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>上一页</button>
       <span>{currentPage + 1} / {pageCount}</span>
