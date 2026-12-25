@@ -259,6 +259,8 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
       }
     }
   }, [api, filterKey, showArchived, statusFilter, priorityFilter, query])
+  const latestLoadWorks = useRef(loadWorks)
+  latestLoadWorks.current = loadWorks
 
   useEffect(() => {
     // 输入筛选时延迟 250ms 再请求，避免每个按键都打一次服务端。
@@ -280,7 +282,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
     void value(api.getWork(selected)).then(result => {
       if (request !== detailRequest.current) return
       if (result && result.workId !== selected) throw new Error('返回的工作任务与当前选择不一致')
-      setDetail(result)
+      setDetail(current => current?.workId === selected && result && current.revision > result.revision ? current : result)
     }).catch(error => {
       if (request === detailRequest.current) setDetailError(errorText(error))
     }).finally(() => {
@@ -363,11 +365,11 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
         expectedRevision: archiveTarget.revision,
         ...(archiveReason.trim() ? { reason: archiveReason.trim() } : {}),
       }))
+      if (updated.workId !== archiveTarget.workId) throw new Error('返回工作任务与提交对象不一致')
       setArchiveTarget(undefined)
       setNotice(`已归档「${updated.title}」。可在「显示已归档」中恢复。`)
-      if (showArchived) replaceWork(updated)
-      else removeWork(updated.workId)
-      if (selected === updated.workId) setDetail(updated)
+      if (selectedRef.current === updated.workId) setDetail(current => current?.workId === updated.workId && current.revision > updated.revision ? current : updated)
+      void latestLoadWorks.current(true)
     } catch (error) {
       setArchiveError(errorText(error))
     } finally {
@@ -381,10 +383,10 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
     setBusyWorkId(work.workId)
     try {
       const updated = await value(api.restoreWork({ workId: work.workId, expectedRevision: work.revision }))
+      if (updated.workId !== work.workId) throw new Error('返回工作任务与提交对象不一致')
       setNotice(`已恢复「${updated.title}」。`)
-      if (selected === updated.workId) setDetail(updated)
-      if (showArchived) replaceWork(updated)
-      else void loadWorks(true)
+      if (selectedRef.current === updated.workId) setDetail(current => current?.workId === updated.workId && current.revision > updated.revision ? current : updated)
+      void latestLoadWorks.current(true)
     } catch (error) {
       setActionError(errorText(error))
     } finally {
@@ -408,7 +410,8 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
       const title = deleteTarget.title
       setDeleteTarget(undefined)
       removeWork(deleteTarget.workId)
-      if (selected === deleteTarget.workId) setSelectedId('')
+      if (selectedRef.current === deleteTarget.workId) setSelectedId('')
+      void latestLoadWorks.current(true)
       setNotice(result.deleted ? `已删除工作任务「${title}」。` : '该工作任务已不存在，已从列表移除。')
     } catch (error) {
       setDeleteError(errorText(error))

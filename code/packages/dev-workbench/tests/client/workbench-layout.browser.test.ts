@@ -707,3 +707,20 @@ it.skipIf(!browser)('keeps dedicated technical audit scope out of ordinary scene
     expect(JSON.parse(raw!)).toEqual({embedded:{label:'只读技术审计',guide:true,rpc:false,error:false},standalone:{hiddenOrDisabled:true,guide:true,rpc:false}})
   } finally { await rm(home,{recursive:true,force:true,maxRetries:12,retryDelay:200}) }
 }, 30000)
+it.skipIf(!browser)('keeps the currently selected Work visible when an older restore resolves', async () => {
+  const work=join(root,'packages/dev-workbench'),scratch=join(root,'..','tmp','workbench-mutation-selection-race','scratch')
+  await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'restore-race-'));const target=join(home,'fixture.html')
+  try {
+    const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
+      "import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {WorkCenter} from './src/client/WorkCenter.tsx';",
+      "const at='2026-12-24T00:00:00Z';const a={workId:'a',title:'Archived fixture A',goal:'A',description:'',status:'completed',priority:'normal',origin:{kind:'manual'},projectLinks:[],projectLinkHistory:[],plans:[],steps:[],planDecisions:[],runs:[],artifacts:[],artifactDecisions:[],artifactPromotions:[],createdBy:'user',createdAt:at,updatedAt:at,revision:5,statusHistory:[],labels:[],archivedAt:at};const b={...a,workId:'b',title:'Selected fixture B',archivedAt:undefined};let finish,calls=[];const ok=value=>({ok:true,value}),api=new Proxy({getWork:async id=>ok(id==='a'?a:b),listWorkPage:async()=>ok({items:[a,b],total:2,hasMore:false,executionLinks:[]}),workspace:async()=>ok({projects:[]}),listWorkRunsPage:async()=>ok({items:[],total:0,hasMore:false}),getUiDesignCapabilities:async()=>ok(undefined),restoreWork:req=>{calls.push(req);return new Promise(resolve=>finish=()=>resolve(ok({...a,archivedAt:undefined,revision:6}))) }},{get:(o,k)=>o[k]??(async()=>ok([]))});",
+      "function App(){const [id,setId]=useState('a');window.selectB=()=>setId('b');return <WorkCenter api={api} initialWorkId={id} workspaceRoot='restore-race-fixture'/>};createRoot(document.querySelector('main')).render(<App/>);",
+      "const sleep=ms=>new Promise(r=>setTimeout(r,ms)),restore=()=>[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='恢复工作任务'),detail=()=>document.querySelector('.twb-work-detail')?.textContent||'';const run=async()=>{for(let i=0;i<30&&!restore();i++)await sleep(40);if(!restore())throw Error('restore control missing');restore().click();await sleep(80);window.selectB();await sleep(200);const before=detail().includes('Selected fixture B');finish();await sleep(200);document.querySelector('#result').textContent=JSON.stringify({before,after:detail().includes('Selected fixture B'),oldVisible:detail().includes('Archived fixture A'),calls})};setTimeout(()=>void run().catch(e=>document.querySelector('#result').textContent=JSON.stringify({error:String(e)})),50);",
+    ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
+    const css=await readFile(join(root,'packages/dev-workbench/src/client/styles.css'),'utf8')
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><main class="twb twb-page"></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>','utf8')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--window-size=1200,800','--virtual-time-budget=3500','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+    const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy()
+    expect(JSON.parse(raw!)).toEqual({before:true,after:true,oldVisible:false,calls:[{workId:'a',expectedRevision:5}]})
+  }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
+},25000)

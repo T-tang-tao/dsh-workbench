@@ -50,6 +50,7 @@ Work 计划、步骤状态操作使用桌面内确认表单，必须填写原因
 - 归档期间 Work 只读：状态流转、元数据修改、项目关联、Plan/Step、Run 与 Artifact/Decision/Promotion 的写入一律拒绝（`WORK_ARCHIVED`），只允许恢复或删除。
 - 永久删除是物理移除 Work 聚合，不可恢复。仅当 Work 没有 Plan、Step、Plan Decision、Run、Artifact、Artifact Decision 或 Promotion，且状态不处于 `in_progress`、`waiting_human`、`blocked` 时允许；否则返回 `WORK_DELETE_BLOCKED` 并提示改用归档。删除使用 `expectedRevision`；目标已不存在时幂等返回 `deleted: false`。
 - 删除前页面必须二次确认并说明证据范围与不可恢复后果；删除成功后列表、详情、项目关联和首页工作列表立即不再显示该 Work。
+- 工作中心归档、恢复和删除回执只更新其实际目标；请求过程中切换 Work 不会覆盖或关闭当前详情。成功后按当前筛选刷新列表，较旧的同一 Work 读取回执不得覆盖较新的修订。Host 的 revision、归档和删除门禁不变。
 
 ### 2.2 主控绑定与任务单关联
 
