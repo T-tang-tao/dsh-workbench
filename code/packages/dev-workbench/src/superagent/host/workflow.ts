@@ -66,10 +66,19 @@ function artifactsFor(
     seen.add(key)
     result.push({ kind, id, title })
   }
+  // Retry and review may report the same stable asset with newer content.
+  // Keep the latest card while preserving all immutable deliverable records.
+  const latest = new Map<string, DeliverableRecord>()
   for (const deliverable of deliverables) {
-    if (deliverable.assetKind && deliverable.assetId) {
-      add(deliverable.assetKind, deliverable.assetId, deliverable.assetTitle ?? deliverable.name)
-    }
+    if (!deliverable.assetKind || !deliverable.assetId) continue
+    const key = `${deliverable.assetKind}:${deliverable.assetId}`
+    const previous = latest.get(key)
+    if (!previous || deliverable.createdAt >= previous.createdAt) latest.set(key, deliverable)
+  }
+  for (const deliverable of latest.values()) {
+    const title = deliverable.assetTitle ?? deliverable.name
+    const version = deliverable.assetKind === 'requirement' ? deliverable.assetVersionId : undefined
+    add(deliverable.assetKind!, deliverable.assetId!, version && !title.includes(version) ? `${title} (${version})` : title)
   }
   for (const link of ticket.links ?? []) {
     if (stage === 'requirements' && link.kind === 'requirement') add(link.kind, link.id, link.title)
@@ -122,7 +131,10 @@ export function buildTaskWorkflow(input: WorkflowInput): TaskWorkflow {
     const latestReport = assignment
       ? reports.filter(item => item.assignmentId === assignment.assignmentId).at(-1)
       : undefined
-    const snapshot = imported.get(stage.name)
+    // Imported snapshots remain available in context, but are stage results only
+    // when the stage was satisfied entirely by import, never when scheduled or run.
+    const snapshot = stage.status === 'PASSED' && !stageAssignments.some(item => item.status !== 'PENDING')
+      ? imported.get(stage.name) : undefined
     const agent = assignment ? agents.get(assignment.agentId) : undefined
     const role = STAGE_ROLES[stage.name]
     // 阶段节点只回答「推进到哪一阶段」；谁执行、谁审核、第几次尝试由 attempts 承载，

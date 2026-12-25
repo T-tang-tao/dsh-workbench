@@ -77,6 +77,32 @@ describe('workflow projection', () => {  it('shows a quarantined stage as blocke
     expect(flow.nextAction.kind).toBe('start')
   })
 
+  it('does not let an imported requirement baseline hide a current revision execution', () => {
+    const source = ticket({ status: 'REVIEW', stage: 'requirements', stages: [
+      { name: 'analysis', status: 'PASSED' }, { name: 'requirements', status: 'REVIEW' },
+    ] })
+    const execution = { ...assignment, stage: 'requirements' as const, status: 'PASSED' as const }
+    const flow = buildTaskWorkflow(input(source, { assignments: [execution], sessions: [{ ...session, status: 'SUCCEEDED' }], reports: [{
+      reportId: 'r1', ticketId: source.ticketId, assignmentId: execution.assignmentId, sessionId: session.sessionId, state: 'ready',
+      summary: 'new immutable requirement revision', evidence: [], deliverables: [], unresolved: [], requestId: 'r1', createdAt: 'x',
+    }] }))
+    expect(flow.nodes.find(node => node.stage === 'analysis')).toMatchObject({ imported: true, status: 'IMPORTED' })
+    expect(flow.nodes.find(node => node.stage === 'requirements')).toMatchObject({
+      kind: 'stage', imported: false, status: 'REVIEW', summary: 'new immutable requirement revision', sessionId: 's1',
+    })
+    expect(flow.context.importedStages.some(stage => stage.stage === 'requirements')).toBe(true)
+    expect(flow.edges.some(edge => edge.to === 'stage-requirements' && edge.kind === 'dispatch')).toBe(true)
+  })
+
+  it('renders an explicitly scheduled revision as ready, not imported, before the first assignment', () => {
+    const source = ticket({ status: 'READY', stage: 'requirements', stages: [
+      { name: 'analysis', status: 'PASSED' }, { name: 'requirements', status: 'READY' },
+    ] })
+    const flow = buildTaskWorkflow(input(source))
+    expect(flow.nodes.find(node => node.stage === 'requirements')).toMatchObject({ imported: false, kind: 'stage', status: 'READY' })
+    expect(flow.context.importedStages.some(stage => stage.stage === 'requirements')).toBe(true)
+  })
+
   it('accumulates session metrics into the stage node', () => {
     const flow = buildTaskWorkflow(input(ticket(), { assignments: [assignment], sessions: [session] }))
     const design = flow.nodes.find(node => node.stage === 'design')
@@ -103,6 +129,21 @@ describe('workflow projection', () => {  it('shows a quarantined stage as blocke
     }))
     expect(flow.nodes.find(node => node.stage === 'design')?.artifacts.map(item => item.id)).toEqual(['P-1'])
     expect(flow.nodes.find(node => node.stage === 'analysis')?.artifacts).toEqual([])
+  })
+
+  it('shows the newest version of a repeated requirement artifact after a retry, not the failed baseline', () => {
+    const source = ticket({ status: 'COMPLETED', stage: 'requirements', stages: [
+      { name: 'analysis', status: 'PASSED' }, { name: 'requirements', status: 'PASSED' },
+    ], links: [{ kind: 'requirement', id: 'REQ-1', title: 'requirement' }] })
+    const execution = { ...assignment, stage: 'requirements' as const, status: 'PASSED' as const }
+    const first = { deliverableId: 'old-baseline', ticketId: 'SA-1', assignmentId: 'asg-1', name: 'base', kind: 'asset' as const,
+      version: 1, createdAt: '2026-11-03T00:00:00.000Z', assetKind: 'requirement' as const, assetId: 'REQ-1', assetTitle: 'baseline only', assetVersionId: 'RV-REQ-1-0001' }
+    const latest = { ...first, deliverableId: 'new-delivery', assetTitle: 'new requirement', assetVersionId: 'RV-REQ-1-0002', createdAt: '2026-11-03T00:01:00.000Z' }
+    const flow = buildTaskWorkflow(input(source, { assignments: [execution], deliverables: [first, latest] }))
+    expect(flow.nodes.find(node => node.stage === 'requirements')?.artifacts).toEqual([
+      { kind: 'requirement', id: 'REQ-1', title: 'new requirement (RV-REQ-1-0002)' },
+    ])
+    expect(flow.context.importedStages.some(stage => stage.stage === 'requirements')).toBe(true)
   })
 
   it('keeps missing context visible on the board task', () => {

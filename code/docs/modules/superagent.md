@@ -135,7 +135,7 @@ links[]             {kind:'requirement'|'proposal'|'run'|'document'|'feedback'|'
 
 ### 3.2 上下文续接与工作流投影
 
-**ImportedStage**：需求来源导入 `analysis/requirements`，方案来源再导入 `design`；导入项标记阶段 `PASSED`，图上渲染为灰色「历史导入」节点，不伪造 Session。
+**ImportedStage**：需求来源导入 `analysis/requirements`，方案来源再导入 `design`；导入项标记阶段 `PASSED`，图上渲染为灰色「历史导入」节点，不伪造 Session。仅阶段完全由历史导入满足（PASSED 且无真实执行分派）时显示历史导入。明确重新排程修订或实际启动执行后，阶段卡以真实阶段状态及最新执行汇报为准，历史快照仍在上下文中保留。重试或审核多次汇报同一稳定资产 ID 时，卡片只显示新的产物记录，需求显示记录所绑定的确切版本 ID；原失败与历史产物留在完整记录，不以导入基线冒充当前交付。
 
 **TaskContextView**：按当前阶段计算前置依赖（方案要需求、开发要方案、测试要开发交付、交付要测试证据），返回 `status/missing/stale/canContinue`。缺少任一前置上下文时 Ticket 进入 `BLOCKED`，事件 `context.missing`；UI 显示红色「缺少上下文，无法继续」和「补充上下文」入口，补充成功后回到 `READY`。开发交付可由页面「粘贴文本」勾选「作为开发交付上下文挂入」显式导入（当前缺失含「开发交付」时默认勾选，避免挂了文本却因未勾选而 missing 不变）：`AttachContextInput.stage=development`，`importedStagesFor` 追加 development 阶段，用于没有专业开发会话产物的依赖实现 Ticket；导入内容仍是人提供的变更/验证说明，不伪造代码实现。挂载结果随 Ticket 持久化，重启/重载后 `importedStages` 不丢；若缺失已补齐但来源快照过期，挂载动作自动刷新来源快照并重算 `contextOf`，不留在「事件已记录、Ticket 仍 BLOCKED」的中间态。抽屉在「上下文完整但 Ticket 仍 BLOCKED」或存在 stale 时显示「重新导入并继续」，调用 `refreshContext` 并回写 Ticket 的 `contextStatus`、`blockedReason` 与 `READY` 状态；看板与详情必须读回写后的 Ticket，不用构建时旧字符串。
 
