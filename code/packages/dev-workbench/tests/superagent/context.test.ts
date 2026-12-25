@@ -140,6 +140,13 @@ describe('context', () => {
     })
   })
 
+  it.each([['analysis', 'requirement', 'agent-requirement-reviewer'], ['delivery', 'integration', 'agent-code-reviewer']] as const)('uses the explicit %s review target %s for ready and queued actions', (stage, reviewTarget, agentId) => {
+    const pending = ticket({ status: 'READY', stage, plan: [{ id: 'review', title: 'Review', stage, role: 'review', agentId, instruction: 'Review', status: 'PENDING', reviewTarget }] })
+    const complete = contextOf(ticket({ origin: { kind: 'requirement', id: 'REQ-1', title: 'requirement' } }), assets())
+    expect(nextActionFor(pending, complete, { reviewMode: 'manual' })).toMatchObject({ kind: 'start-review', targetKind: reviewTarget })
+    expect(nextActionFor({ ...pending, status: 'REVIEW', queuedAt: '2026-11-03T00:05:00.000Z' }, complete, { gate: 'PASS', reviewMode: 'manual' })).toMatchObject({ kind: 'wait', targetKind: reviewTarget })
+  })
+
   it('maps a paused ticket to the resume action, not the continue action', () => {
     const complete = contextOf(ticket({ origin: { kind: 'requirement', id: 'REQ-1', title: '需求' } }), assets())
     const action = nextActionFor(ticket({ status: 'PAUSED' }), complete)

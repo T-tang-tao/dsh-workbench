@@ -5,7 +5,7 @@
  * the service only has to decide *which* record to project.
  */
 import type { DeliverableView, EvalGate, EvalView, ProjectPolicy, ReviewDispatchMode, ReviewView, TicketDetailView, TicketView, WaitingOn } from '../shared/api.ts'
-import { reviewTargetFor } from './agents.ts'
+import { stepReviewTarget } from './agents.ts'
 import { contextOf, nextActionFor } from './context.ts'
 import { nextPendingStep, stepAttemptCount } from './plan.ts'
 import { formalTestingBlocker } from './testing-step.ts'
@@ -57,6 +57,15 @@ export function projectExecutionState(ticket: TicketRecord): TicketRecord {
   }
 }
 
+/** Terminal tickets have no current step; display only the last explicit persisted step's attempts. */
+function projectedStepAttempt(ticket: TicketRecord, store: Store): number | undefined {
+  const assignments = store.assignments(ticket.ticketId)
+  if (!['COMPLETED', 'FAILED', 'CANCELLED'].includes(ticket.status)) return stepAttemptCount(ticket, assignments)
+  const latest = assignments.filter(row => row.stage === ticket.stage).sort((a, b) => b.attempt - a.attempt)[0]
+  if (!latest?.stepId || !ticket.plan.some(step => step.id === latest.stepId && step.stage === ticket.stage)) return undefined
+  return stepAttemptCount({ ...ticket, activeStepId: latest.stepId }, assignments.filter(row => row.stepId === latest.stepId && row.stage === ticket.stage))
+}
+
 export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | undefined, policy?: ProjectPolicy): TicketView {
   const projected = projectExecutionState(ticket)
   const context = contextOf(projected)
@@ -64,7 +73,7 @@ export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | 
   const nextStep = nextPendingStep(projected)
   const reviewMode: ReviewDispatchMode | undefined = !policy || nextStep?.role !== 'review'
     ? undefined
-    : reviewTargetFor(nextStep.stage) === 'requirement'
+    : stepReviewTarget(nextStep) === 'requirement'
       ? policy.requirementReviewMode
       : policy.codeReviewMode
   const proposedAction = nextActionFor(projected, context, { pendingApprovals: pending, gate, reviewMode })
@@ -102,7 +111,7 @@ export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | 
     priority: projected.priority,
     mode: 'async',
     attempt: projected.attempt,
-    stepAttempt: stepAttemptCount(projected, store.assignments(projected.ticketId)),
+    stepAttempt: projectedStepAttempt(projected, store),
     maxAttempts: projected.maxAttempts,
     parentTicketId: projected.parentTicketId,
     dependsOn: projected.dependsOn,

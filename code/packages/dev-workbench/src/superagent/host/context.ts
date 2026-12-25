@@ -3,7 +3,7 @@ import type {
   ContextRequirement, ContextStatus, EvalGate, ImportedStage, NextAction, ReviewDispatchMode, StageName,
   TaskContextView, TaskOrigin, TicketLink,
 } from '../shared/api.ts'
-import { reviewTargetFor } from './agents.ts'
+import { stepReviewTarget } from './agents.ts'
 import { testingStepPurpose } from './testing-step.ts'
 import { nextPendingStep } from './plan.ts'
 import type { TicketRecord } from './schema.ts'
@@ -199,8 +199,8 @@ export function nextActionFor(
     if (pending > 0) return { kind: 'approve', label: `等待审批（${pending}）`, detail: flow }
     const nextStep = nextPendingStep(ticket)
     if (nextStep?.role === 'review' && (ticket.queuedAt || ticket.reviewDispatchRequestedAt)) {
-      const targetKind = reviewTargetFor(nextStep.stage)
-      const subject = targetKind === 'code' ? '代码' : '需求'
+      const targetKind = stepReviewTarget(nextStep)
+      const subject = targetKind === 'code' ? '代码' : targetKind === 'integration' ? '交付' : '需求'
       return {
         kind: 'wait',
         label: `${subject}独立审核已排队`,
@@ -210,7 +210,7 @@ export function nextActionFor(
     }
     if (options.gate === 'PASS') {
       if (nextStep?.role === 'review' && nextStep.stage === ticket.stage) {
-        const targetKind = nextStep.reviewTarget ?? reviewTargetFor(nextStep.stage)
+        const targetKind = stepReviewTarget(nextStep)
         const subject = targetKind === 'code' ? '代码' : targetKind === 'integration' ? '交付' : '需求'
         const resumed = targetKind === 'code' && ticket.latestEvalId?.startsWith('eval-recheck-')
         return options.reviewMode === 'manual' || resumed
@@ -230,8 +230,8 @@ export function nextActionFor(
   if (ticket.status === 'READY') {
     const nextStep = nextPendingStep(ticket)
     if (nextStep?.role === 'review' && options.reviewMode === 'manual') {
-      const targetKind = reviewTargetFor(nextStep.stage)
-      const subject = targetKind === 'code' ? '代码' : '需求'
+      const targetKind = stepReviewTarget(nextStep)
+      const subject = targetKind === 'code' ? '代码' : targetKind === 'integration' ? '交付' : '需求'
       if (ticket.queuedAt || ticket.reviewDispatchRequestedAt) {
         return {
           kind: 'wait',

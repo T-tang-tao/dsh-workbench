@@ -89,7 +89,7 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
           <p className="sa-meta">
             <em className={`sa-status ${statusClass(ticket.status)}`}>{STATUS_LABEL[ticket.status]}</em>
             <span>阶段 {STAGE_LABEL[ticket.stage]}</span>
-            <span>当前步骤尝试 {ticket.stepAttempt ?? ticket.attempt}/{ticket.maxAttempts}</span>
+            {ticket.stepAttempt !== undefined && <span>步骤尝试 {ticket.stepAttempt}/{ticket.maxAttempts}</span>}
             <span>更新 {time(ticket.updatedAt)}</span>
           </p>
         </div>

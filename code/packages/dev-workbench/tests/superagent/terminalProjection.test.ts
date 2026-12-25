@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { contextOf, nextActionFor } from '../../src/superagent/host/context.ts'
 import type { AssignmentRecord, StageName, TicketRecord } from '../../src/superagent/host/schema.ts'
-import { projectExecutionState } from '../../src/superagent/host/views.ts'
+import { projectExecutionState, ticketView } from '../../src/superagent/host/views.ts'
 import { buildTaskWorkflow, workflowStageSummary } from '../../src/superagent/host/workflow.ts'
+import type { Store } from '../../src/superagent/host/store.ts'
 import type { TicketView } from '../../src/superagent/shared/api.ts'
 import { buildFleetForest, currentActorLabel } from '../../src/superagent/client/fleet/fleetForest.ts'
 
@@ -70,6 +71,30 @@ function assignmentOf(): AssignmentRecord {
     createdAt: NOW,
   }
 }
+
+describe('terminal attempt projection', () => {
+  it('projects the explicit requirement review mode even in an analysis stage', () => {
+    const ready = ticketOf({ status: 'READY', stage: 'analysis', plan: [{ id: 'review', title: 'Review', stage: 'analysis', agentId: 'agent-requirement-reviewer', instruction: 'Review', role: 'review', reviewTarget: 'requirement', status: 'PENDING' }], activeStepId: 'review', queuedAt: undefined, reviewDispatchRequestedAt: undefined })
+    const store = { assignments: () => [], approvals: () => [], reports: () => [], isolations: () => [] } as unknown as Store
+    const policy = { requirementReviewMode: 'manual', codeReviewMode: 'automatic' } as import('../../src/superagent/shared/api.ts').ProjectPolicy
+    expect(ticketView(store, ready, undefined, policy).nextAction).toMatchObject({ kind: 'start-review', targetKind: 'requirement' })
+  })
+
+  it('reports only the last explicit plan step, not the entire completed stage', () => {
+    const terminal = ticketOf({ status: 'COMPLETED', attempt: 0, activeAssignmentId: undefined, activeStepId: undefined, plan: [
+      { id: 'draft', title: 'Draft', stage: 'requirements', agentId: 'agent-product', instruction: 'Draft', role: 'execute', status: 'PASSED' },
+      { id: 'review', title: 'Review', stage: 'requirements', agentId: 'agent-requirement-reviewer', instruction: 'Review', role: 'review', status: 'PASSED' },
+    ] })
+    const rows: AssignmentRecord[] = [
+      { ...assignmentOf(), assignmentId: 'draft', stepId: 'draft', attempt: 1, status: 'ENDED', sessionIds: ['d1'], currentSessionId: 'd1' },
+      { ...assignmentOf(), assignmentId: 'review', stepId: 'review', attempt: 2, status: 'ENDED', sessionIds: ['r1', 'r2'], currentSessionId: 'r2' },
+      { ...assignmentOf(), assignmentId: 'review2', stepId: 'review', attempt: 4, status: 'ENDED', sessionIds: ['r3'], currentSessionId: 'r3' },
+    ]
+    const store = { assignments: () => rows, approvals: () => [], reports: () => [], isolations: () => [] } as unknown as Store
+    expect(ticketView(store, terminal, 'PASS').stepAttempt).toBe(3)
+    expect(ticketView(store, { ...terminal, plan: [] }, 'PASS').stepAttempt).toBeUndefined()
+  })
+})
 
 describe('终态 Ticket 只读投影', () => {
   it('取消态清空活动指针，并把遗留运行阶段和计划步骤投影为已取消', () => {
