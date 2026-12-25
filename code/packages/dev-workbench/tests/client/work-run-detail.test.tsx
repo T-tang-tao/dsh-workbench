@@ -101,6 +101,17 @@ describe('Work Run detail UI', () => {
     expect(html).not.toContain('测试有效通过')
   })
 
+
+  it('shares execution status tones and labels in the run summary and timeline, without treating process success as acceptance', () => {
+    const passed = run({ status:'succeeded', exitCode:0, effectivePass:false,
+      statusHistory:[{eventId:'evt-succeeded',from:'running',to:'succeeded',changedBy:'fixture',changedAt:'2026-12-25T00:00:00Z',revision:4}] })
+    const html = render(work([passed]))
+    expect(html.match(/twb-tone-blue">执行成功<\/span>/g)?.length).toBe(2)
+    expect(html).not.toContain('twb-tone-green">执行成功</span>')
+    expect(html).toContain('有效测试未通过')
+    expect(render(work([run({status:'queued'})]))).toContain('twb-tone-amber">排队中</span>')
+    expect(render(work([run({status:'future' as Run['status']})]))).toContain('twb-tone-gray">未知状态</span>')
+  })
   it('searches loaded log lines without changing source order and filters common error markers', () => {
     const text = 'suite started\r\n订单已创建\r\nERROR payment assertion failed\r\nTraceback: timeout\r\nall done'
     expect(filterLogLines(text, '订单')).toEqual([{ line: '订单已创建', index: 1 }])

@@ -2,16 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, ChevronDown, ChevronRight, ExternalLink, RefreshCw, XCircle } from 'lucide-react'
 import type { LogView, ProjectView, Run, RunStatus, Step, StepAcceptRequest, Work } from '../shared/api.js'
 import { errorText, listWorkRunRows, value, type WorkbenchRemote } from './api.js'
-import { Badge, Empty, Field, Loading, WorkReasonDialog, formatTime, type Tone } from './ui.js'
+import { Badge, Empty, Field, Loading, WorkReasonDialog, formatTime, presentStatus, Status } from './ui.js'
 
-const statusLabels: Record<RunStatus, string> = {
-  queued: '排队中', starting: '准备启动', running: '执行中', succeeded: '执行成功',
-  failed: '执行失败', timed_out: '执行超时', canceled: '已取消', interrupted: '已中断', rejected: '已拒绝',
-}
-const statusTones: Record<RunStatus, Tone> = {
-  queued: 'gray', starting: 'blue', running: 'blue', succeeded: 'green',
-  failed: 'red', timed_out: 'red', canceled: 'gray', interrupted: 'amber', rejected: 'red',
-}
 const executorLabels: Record<Run['executorType'], string> = {
   agent: 'Agent', tool: 'Tool', test_engine: '自动化测试', workbench_task: 'Workbench Task',
   python_runtime: 'Python Runtime', command_executor: '命令执行器', external: '外部执行器',
@@ -25,7 +17,7 @@ const sourceLabels: Record<Run['evidenceRefs'][number]['sourceSystem'], string> 
 }
 const activeStatuses: RunStatus[] = ['queued', 'starting', 'running']
 
-export function runStatusLabel(status: RunStatus): string { return statusLabels[status] }
+export function runStatusLabel(status: RunStatus): string { return presentStatus(status, 'execution').label }
 export function runExecutorLabel(executor: Run['executorType']): string { return executorLabels[executor] }
 export function isRunActive(status: RunStatus): boolean { return activeStatuses.includes(status) }
 
@@ -252,7 +244,7 @@ export function WorkRunSection({ api, work, readOnly = false, onWorkUpdated }: {
                 <strong>{step ? step.title : '任务级执行'} · 第 {run.attempt} 次尝试</strong>
                 <small>{executorLabels[run.executorType]} · {formatTime(run.startedAt || run.createdAt)}{run.endedAt ? ` — ${formatTime(run.endedAt)}` : ''}</small>
               </span>
-              <Badge tone={statusTones[run.status]}>{statusLabels[run.status]}</Badge>
+              <Status value={run.status} namespace="execution" />
               {run.executorType === 'test_engine' && run.status === 'succeeded' && <Badge tone={run.archiveComplete && run.effectivePass === true ? 'green' : 'amber'}>{run.archiveComplete && run.effectivePass === true ? '测试有效通过' : '测试未确认通过'}</Badge>}
             </button>
             {expanded && <div className="twb-work-run-detail">
@@ -340,7 +332,7 @@ export function WorkRunSection({ api, work, readOnly = false, onWorkUpdated }: {
               <section className="twb-work-run-timeline">
                 <h4>状态时间线 <span>{run.statusHistory.length}</span></h4>
                 {run.statusHistory.length ? <ol>{[...run.statusHistory].reverse().map(event => <li key={event.eventId}>
-                  <div><Badge tone={statusTones[event.to]}>{statusLabels[event.to]}</Badge><small>{formatTime(event.changedAt)} · {event.changedBy}</small></div>
+                  <div><Status value={event.to} namespace="execution" /><small>{formatTime(event.changedAt)} · {event.changedBy}</small></div>
                   <p>{event.reason}</p>
                 </li>)}</ol> : <p className="twb-muted">尚无状态变更事件。</p>}
               </section>
