@@ -86,11 +86,14 @@ export function stageIndex(stage: StageName): number {
 /** REQ-003 三时态；覆盖与结论均标注 Ticket 级。 */
 export interface NarrativeView {
   upcoming: PlanStep[]
+  terminal?: 'COMPLETED' | 'FAILED' | 'CANCELLED'
   doing: { actor?: string; lastEvent?: string; elapsedMs?: number }
   done?: { stage: string; coverage: string; decision?: string }
 }
 
 export function narrativeOf(task: TaskWorkflow, now = Date.now()): NarrativeView {
+  const terminal = task.ticket.status === 'COMPLETED' || task.ticket.status === 'FAILED' || task.ticket.status === 'CANCELLED'
+    ? task.ticket.status : undefined
   const current = task.nodes.find(node => node.kind === 'stage' && node.stage === task.currentStage && node.metrics?.durationMs)
   const elapsed = current?.metrics?.durationMs !== undefined
     ? Math.max(0, now - (Date.parse(task.updatedAt) || now)) + current.metrics.durationMs
@@ -98,8 +101,9 @@ export function narrativeOf(task: TaskWorkflow, now = Date.now()): NarrativeView
   const passed = [...task.ticket.stages].reverse().find(stage => stage.status === 'PASSED')
   const count = acceptanceCount(task.ticket.acceptance)
   return {
-    upcoming: topologicalPending(task.ticket.plan),
-    doing: { actor: task.nodes.find(node => node.activeRoleLabel)?.activeRoleLabel ?? task.nodes.find(node => node.kind === 'stage')?.roleLabel, lastEvent: task.lastEvent?.message, elapsedMs: elapsed },
+    upcoming: terminal ? [] : topologicalPending(task.ticket.plan),
+    terminal,
+    doing: terminal ? {} : { actor: task.nodes.find(node => node.activeRoleLabel)?.activeRoleLabel ?? task.nodes.find(node => node.kind === 'stage')?.roleLabel, lastEvent: task.lastEvent?.message, elapsedMs: elapsed },
     ...(passed ? { done: { stage: String(passed.name), coverage: coverageText(count), decision: task.ticket.latestDecision } } : {}),
   }
 }
@@ -125,11 +129,12 @@ export function deliveryCardsOf(task: TaskWorkflow, detail?: TicketDetailView): 
   return task.ticket.stages.filter(stage => stage.status === 'PASSED').map(stage => {
     const node = task.nodes.find(item => item.kind === 'stage' && item.stage === stage.name)
     const review = reviews.find(item => item.stage === stage.name)
-    const integration = reviews.find(item => item.targetKind === 'integration' && item.coverage?.length)
+    const integration = reviews.find(item => item.stage === stage.name && item.targetKind === 'integration' && item.coverage?.length)
+    const reviewer = review && node?.attempts?.find(a => a.assignmentId === review.assignmentId && a.agentId === review.reviewerAgentId)
     return {
       stage: stage.name,
       executor: node?.agentName ?? node?.attempts?.find(a => a.role !== 'review')?.agentName,
-      reviewer: node?.attempts?.find(a => a.status === 'SUCCEEDED')?.agentName,
+      reviewer: review ? reviewer?.agentName ?? review.reviewerAgentId : undefined,
       duration: node?.metrics?.durationMs,
       attempt: node?.attempt,
       messages: node?.metrics?.messages,

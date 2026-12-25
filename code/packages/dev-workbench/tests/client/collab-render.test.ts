@@ -40,6 +40,21 @@ describe('REQ-003 渲染级节流', () => {
   })
 })
 
+describe('terminal narrative', () => {
+  it('completed ticket does not advertise historical activity or unfinished plan', () => {
+    const task = workflow({ t: { status: 'COMPLETED', stages: [{ name: 'requirements', status: 'PASSED' }], plan: [
+      { id: 'old', title: '旧待执行', stage: 'requirements', agentId: 'a1', instruction: 'x', status: 'PENDING' },
+    ] } })
+    const html = renderToStaticMarkup(React.createElement(NarrativeBar, {
+      task, onOpenPlan: noop, onOpenSession: noop, onOpenDelivery: noop,
+      now: 800, throttleState: { text: '正在改代码', changedAt: 0 },
+    }))
+    expect(html).toContain('任务已完成')
+    expect(html).toContain('没有待办步骤')
+    expect(html).not.toContain('正在改代码')
+    expect(html).not.toContain('旧待执行')
+  })
+})
 describe('REQ-004 渲染级计划轨道', () => {
   const steps: PlanStep[] = [
     { id: 'a', title: '需求步骤', stage: 'requirements', agentId: 'a1', instruction: 'x', status: 'PASSED' },

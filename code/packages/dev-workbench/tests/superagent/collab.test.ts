@@ -36,6 +36,15 @@ describe('REQ-003 叙事条投影', () => {
     expect(topologicalPending(plan, 3).map(item => item.id)).toEqual(['c', 'a', 'd'])
   })
   it('AC-002 空计划返回空数组', () => expect(topologicalPending([])).toEqual([]))
+  it.each(['FAILED', 'CANCELLED'] as const)('terminal %s hides stale activity without deleting its plan', status => {
+    const t = ticket({ status, plan: [step('old')] })
+    const task = workflow({ t })
+    const view = narrativeOf(task)
+    expect(view.terminal).toBe(status)
+    expect(view.upcoming).toEqual([])
+    expect(view.doing).toEqual({})
+    expect(task.ticket.plan).toEqual(t.plan)
+  })
   it('AC-003 无 PASSED 阶段时 done 为空', () => {
     expect(narrativeOf(workflow()).done).toBeUndefined()
   })
@@ -108,6 +117,34 @@ describe('REQ-005 交付卡投影', () => {
     const t = ticket({ stages: [{ name: 'requirements', status: 'PASSED' }], latestDecision: 'PASS' })
     const detail = { reviews: [review('requirements', 'NEEDS_FIX')] } as TicketDetailView
     expect(deliveryCardsOf(workflow({ t }), detail)[0].review?.result).toBe('NEEDS_FIX')
+  })
+  it('identifies reviewer from its exact review assignment, not Session status or executor', () => {
+    const t = ticket({ stages: [{ name: 'requirements', status: 'PASSED' }] })
+    const task = workflow({ t, nodes: [{
+      nodeId: 'requirements', kind: 'stage', stage: 'requirements', role: 'product', roleLabel: '需求',
+      status: 'PASSED', title: '需求', summary: '', agentName: '需求执行员', artifacts: [], canOpenSession: false,
+      attempts: [
+        { assignmentId: 'a0', role: 'execute', roleLabel: '执行', agentId: 'worker', agentName: '需求执行员', status: 'SUCCEEDED', attempt: 1 },
+        { assignmentId: 'a1', role: 'review', roleLabel: '审核', agentId: 'agent-review', agentName: '独立需求审核员', status: 'ENDED', attempt: 1 },
+      ],
+    }] })
+    const detail = { reviews: [review('requirements', 'PASS')] } as TicketDetailView
+    expect(deliveryCardsOf(task, detail)[0]).toMatchObject({ executor: '需求执行员', reviewer: '独立需求审核员' })
+    expect(deliveryCardsOf(task)[0].reviewer).toBeUndefined()
+  })
+  it('falls back to the recorded reviewer id, never a different assignment', () => {
+    const t = ticket({ stages: [{ name: 'requirements', status: 'PASSED' }] })
+    const detail = { reviews: [review('requirements', 'PASS')] } as TicketDetailView
+    expect(deliveryCardsOf(workflow({ t }), detail)[0].reviewer).toBe('agent-review')
+  })
+  it('does not attribute a different stage integration review to a requirement card', () => {
+    const t = ticket({ stages: [{ name: 'requirements', status: 'PASSED' }, { name: 'delivery', status: 'PASSED' }] })
+    const detail = { reviews: [{
+      ...review('delivery', 'PASS'), targetKind: 'integration', coverage: [{ acId: 'AC1', status: 'covered' }],
+    }] } as TicketDetailView
+    const cards = deliveryCardsOf(workflow({ t }), detail)
+    expect(cards[0].integrationCoverage).toBeUndefined()
+    expect(cards[1].integrationCoverage).toBe('1/1')
   })
   it('AC-005 空 acceptance 为 0/0', () => {
     const t = ticket({ stages: [{ name: 'requirements', status: 'PASSED' }] })
