@@ -103,6 +103,17 @@ function canDeclareRequirementModule(store:Store,identity:SessionIdentity,ticket
     &&(req.name===undefined||req.name===origin.moduleId)&&(req.docs===undefined||req.docs===`docs/功能模块/${origin.moduleId}`)
     &&(req.status===undefined||req.status==='draft')&&typeof req.idempotencyKey==='string'&&!!req.idempotencyKey.trim()
 }
+/** Canonical create-only product document for the exact requirement follow-up. */
+function canCreateProductDocDraft(store:Store,identity:SessionIdentity,ticket:TicketRecord,input:unknown):boolean {
+  if(identity.agentId!=='agent-product'||!canAuthorRequirementStep(store,identity,ticket))return false
+  const origin=ticket.origin
+  if(origin?.kind!=='requirement'||!origin.moduleId||!origin.revision?.startsWith('RV-')||!ticket.links.some(link=>link.kind==='requirement'&&link.id===origin.id))return false
+  if(!input||typeof input!=='object'||Array.isArray(input))return false
+  const req=input as Record<string,unknown>
+  if(Object.keys(req).some(key=>!['projectId','moduleId','requirementId','requirementVersionId','expectedRevision','body'].includes(key)))return false
+  return req.projectId===ticket.projectId&&req.moduleId===origin.moduleId&&req.requirementId===origin.id
+    &&req.requirementVersionId===origin.revision&&req.expectedRevision==='missing'&&typeof req.body==='string'&&!!req.body.trim()
+}
 const GIT_TOOL = 'dsh_superagent_git'
 const WORKER_EXTRA_DENY = new Set(['dsh_superagent_submit', 'dsh_superagent_decide', 'dsh_superagent_agents', 'dsh_superagent_ticket'])
 const ORCHESTRATOR_EXTRA_DENY = new Set(['dsh_superagent_report', 'dsh_superagent_deliverable', GIT_TOOL, TEST_ASSET_TOOL])
@@ -207,7 +218,7 @@ export class PolicyEngine {
     if (identity.role === 'orchestrator' && ORCHESTRATOR_EXTRA_DENY.has(tool)) return { reason: `主控 Agent 不允许调用 ${tool}`, hard: true, operation: tool }
     if (tool === 'dsh_dev_start_run' || tool === 'dsh_dev_stop_run') return { reason: '正式测试只能由工程师在工作台手动启动', hard: true, operation: tool }
     const requirementDraft = tool === REQUIREMENT_DRAFT_TOOL && canAuthorRequirementDraft(this.store, identity, ticket, args)
-    const stageWrite = requirementDraft || (tool === REQUIREMENT_MODULE_TOOL && canDeclareRequirementModule(this.store, identity, ticket, args)) || (identity.role === 'worker' && ticket.stage === 'design' && STAGE_WRITES.has(tool))
+    const stageWrite = requirementDraft || (tool === 'dsh_dev_create_product_doc_draft' && canCreateProductDocDraft(this.store, identity, ticket, args)) || (tool === REQUIREMENT_MODULE_TOOL && canDeclareRequirementModule(this.store, identity, ticket, args)) || (identity.role === 'worker' && ticket.stage === 'design' && STAGE_WRITES.has(tool))
     if (tool.startsWith('dsh_dev_') && !WORKBENCH_READ.test(tool) && !stageWrite) return { reason: `SuperAgent 会话不允许工作台写操作 ${tool}`, hard: true, operation: tool }
     const command = commandOf(args)
     if (command) {

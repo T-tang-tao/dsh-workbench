@@ -985,3 +985,73 @@ def test_pd8_placeholder_matches_whole_words_not_stable_ids(workspace):
     write_doc(workspace, document(sections=with_section("核心概念与术语", "网关：TODO 校验入口服务。")))
     row = report(workspace)["modules"][0]
     assert any(issue["code"] == "PD8" and "TODO" in issue["message"] for issue in row["issues"])
+
+
+def test_scoped_product_document_creates_only_linked_draft(workspace):
+    from workbench.requirement_versions import create_draft
+    from dev_workbench import product_docs
+    configure(workspace, [module(status="draft")], [])
+    ctx = context(workspace)
+    receipt = create_draft(ctx.project_dir, {
+        "moduleId": MODULE_ID, "title": "Draft product",
+        "priority": "P1", "risk": "low", "source": "test",
+        "description": "Product behavior", "acceptanceCriteria": ["给定有效数据，当用户提交，则返回结果"],
+        "expectedRevision": 0, "idempotencyKey": "product-doc-test",
+    }, actor="test")
+    rid, vid = receipt["requirementId"], receipt["requirementVersionId"]
+    ledger = ctx.project_dir / "docs/requirements.yaml"
+    original = ledger.read_bytes()
+    text = body().replace("DEMO-GATE-001", rid)
+    request = {"moduleId": MODULE_ID, "requirementId": rid, "requirementVersionId": vid,
+               "expectedRevision": "missing", "body": text}
+    result = product_docs.create_scoped_draft(ctx, request)
+    target = ctx.project_dir / MODULE_DIR / product_docs.DOC_FILENAME
+    assert result["docPath"] == target.relative_to(ctx.project_dir).as_posix()
+    assert result["revision"] == __import__("hashlib").sha256(target.read_bytes()).hexdigest()
+    metadata = yaml.safe_load(target.read_text(encoding="utf-8").split("---")[1])
+    assert metadata["status"] == "draft"
+    assert metadata["requirements"] == [rid]
+    assert metadata["requirement_version_id"] == vid
+    assert "reviewed_by" not in metadata
+    assert ledger.read_bytes() == original
+    row = product_doc_report(ctx)["modules"][0]
+    assert row["state"] == "draft" and not errors(row)
+    data = target.read_bytes()
+    with pytest.raises(ValueError):
+        product_docs.create_scoped_draft(ctx, {**request, "body": text + "\nchanged"})
+    assert target.read_bytes() == data
+
+
+def test_scoped_product_document_rejects_invalid_source_and_path(workspace):
+    from workbench.requirement_versions import create_draft
+    from dev_workbench import product_docs
+    configure(workspace, [module(status="draft")], [])
+    ctx = context(workspace)
+    receipt = create_draft(ctx.project_dir, {
+        "moduleId": MODULE_ID, "title": "Draft product",
+        "priority": "P1", "risk": "low", "source": "test",
+        "description": "Product behavior", "acceptanceCriteria": ["给定有效数据，当用户提交，则返回结果"],
+        "expectedRevision": 0, "idempotencyKey": "product-doc-test",
+    }, actor="test")
+    rid, vid = receipt["requirementId"], receipt["requirementVersionId"]
+    request = {"moduleId": MODULE_ID, "requirementId": rid, "requirementVersionId": vid,
+               "expectedRevision": "missing", "body": body().replace("DEMO-GATE-001", rid)}
+    for changes in ({"moduleId": "../outside"}, {"moduleId": "other"}, {"requirementVersionId": "RV-wrong"},
+                    {"expectedRevision": "untrusted"}, {"body": "---\nstatus: active\n---\nBody"},
+                    {"path": "../unrelated.md"}, {"status": "active"}, {"body": "Incomplete document"}):
+        with pytest.raises(ValueError):
+            product_docs.create_scoped_draft(ctx, {**request, **changes})
+    assert not (ctx.project_dir / MODULE_DIR / product_docs.DOC_FILENAME).exists()
+    wrong_scope = subprocess.run([sys.executable, str(CLI), "scoped-product-doc-draft",
+                                  "--workspace", str(workspace), "--project", "demo", "--input", "--json"],
+                                 input=json.dumps({**request, "expectedProjectRoot": str(workspace / "other")}),
+                                 text=True, encoding="utf-8", capture_output=True)
+    assert wrong_scope.returncode != 0
+    assert not (ctx.project_dir / MODULE_DIR / product_docs.DOC_FILENAME).exists()
+    later = create_draft(ctx.project_dir, {"requirementId": rid, "baseVersionId": vid,
+                         "expectedRevision": 1, "idempotencyKey": "product-doc-new-version",
+                         "changes": {"description": "Changed behavior"}}, actor="test")
+    assert later["requirementVersionId"] != vid
+    with pytest.raises(ValueError, match="not current"):
+        product_docs.create_scoped_draft(ctx, request)
+    assert not (ctx.project_dir / MODULE_DIR / product_docs.DOC_FILENAME).exists()

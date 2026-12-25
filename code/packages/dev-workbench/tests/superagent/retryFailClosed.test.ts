@@ -317,6 +317,15 @@ describe('retry fail-closed', () => {
     expect(policy.check(sessionId, 'dsh_dev_module_create', { request: moduleRequest })?.hard).toBe(true)
     await store.updateTicket(id, item => ({ ...item, origin: { kind: 'requirement', id: 'REQ-1', title: 'Todo', moduleId: 'todo', revision: 'RV-REQ-1-0001' }, links: [{ kind: 'requirement', id: 'REQ-1', title: 'Todo' }] }))
     expect(policy.check(sessionId, 'dsh_dev_module_create', { request: moduleRequest })).toBeUndefined()
+    const productDocRequest = { projectId: 'demo', moduleId: 'todo', requirementId: 'REQ-1',
+      requirementVersionId: 'RV-REQ-1-0001', expectedRevision: 'missing', body: '## Product behavior' }
+    expect(policy.check(sessionId, 'dsh_dev_create_product_doc_draft', productDocRequest)).toBeUndefined()
+    for (const invalid of [{ ...productDocRequest, projectId: 'other' }, { ...productDocRequest, moduleId: 'foreign' },
+      { ...productDocRequest, requirementId: 'REQ-2' }, { ...productDocRequest, requirementVersionId: 'RV-REQ-1-0002' },
+      { ...productDocRequest, expectedRevision: 'old' }, { ...productDocRequest, path: 'foreign/path' },
+      { ...productDocRequest, status: 'active' }]) {
+      expect(policy.check(sessionId, 'dsh_dev_create_product_doc_draft', invalid)?.hard).toBe(true)
+    }
     for (const invalid of [{ ...moduleRequest, projectId: 'other' }, { ...moduleRequest, moduleId: 'foreign' }, { ...moduleRequest, status: 'active' }, { ...moduleRequest, docs: 'foreign/path' }, { ...moduleRequest, name: 'renamed' }, { ...moduleRequest, idempotencyKey: '' }]) {
       expect(policy.check(sessionId, 'dsh_dev_module_create', { request: invalid })?.hard).toBe(true)
     }

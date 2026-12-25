@@ -3,6 +3,7 @@ import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import { AUDIT_READ } from './technical-audit.ts'
 import type { CreateTicketInput, ReportInput, ReviewInput } from '../shared/api.ts'
 import { callerSessionId, withCallerSession } from './call-session.ts'
+import type { ProductDocDraftRequest } from '../../shared/ports.ts'
 import type { SuperagentService, TicketControlOp } from './service.ts'
 import { resolveWorkflowRoute } from './workflow-route.ts'
 import { TEST_ASSET_TOOL, type TestAssetToolRequest } from './test-development.ts'
@@ -16,6 +17,25 @@ const textOutput = {
 
 export function registerTools(ctx: Context, service: SuperagentService): () => void {
   const disposers: (() => void)[] = []
+  disposers.push(ctx.tools.register({
+    name: 'dsh_dev_create_product_doc_draft',
+    description: 'Create one missing canonical product document for the current exact linked draft requirement. Supply Markdown body (12 product-document chapters, no frontmatter), exact module/requirement/version IDs, expectedRevision=missing. Product metadata and target path are derived by Host. No overwrite, approval, activation or arbitrary paths.',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      required: ['projectId','moduleId','requirementId','requirementVersionId','expectedRevision','body'],
+      properties: {
+        projectId: { type: 'string' }, moduleId: { type: 'string' }, requirementId: { type: 'string' },
+        requirementVersionId: { type: 'string' }, expectedRevision: { type: 'string', enum: ['missing'] },
+        body: { type: 'string' },
+      },
+    },
+    output: textOutput,
+    async execute(args, exec) {
+      const sessionId = exec.agent?.id
+      if (!sessionId) throw new Error('Product document writer needs a live scoped Worker session')
+      return safe(await service.scopedProductDocDraft(args as unknown as ProductDocDraftRequest & { projectId: string }, sessionId))
+    },
+  }))
 
   disposers.push(ctx.tools.register({
     name: TEST_ASSET_TOOL,

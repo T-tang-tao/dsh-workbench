@@ -280,7 +280,22 @@ export interface TestAssetResult {
   text?: string | null
 }
 
+export interface ProductDocDraftRequest {
+  moduleId: string
+  requirementId: string
+  requirementVersionId: string
+  expectedRevision: 'missing'
+  body: string
+}
+export interface ProductDocDraftResult {
+  docPath: string
+  revision: string
+  status: 'draft'
+  requirementVersionId: string
+}
+
 export interface WorkControlPort {
+  productDocDraft?(projectId: string, expectedProjectRoot: string, request: ProductDocDraftRequest): Promise<ProductDocDraftResult>
   scenarioSources?(projectId: string, kind: import('../superagent/shared/api.ts').ScenarioSourceKind): Promise<import('../superagent/shared/api.ts').ScenarioSourceOption[]>
   sourceVersion?(workspaceIdentity: string, source: NonNullable<WorkControlContext['scenarioSource']>): Promise<{ revision?: string; fingerprint: string } | undefined>
   testAsset?(projectId: string, expectedWorkspaceIdentity: string, request: TestAssetRequest): Promise<TestAssetResult>

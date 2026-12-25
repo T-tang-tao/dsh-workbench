@@ -69,7 +69,7 @@ export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionEr
       <Facts items={[
         { label: '需求编号', value: <code>{ticket.ticketId}</code> },
         { label: '最近更新', value: time(ticket.updatedAt) },
-        { label: '步骤尝试次数', value: ticket.stepAttempt === undefined ? '—' : `${ticket.stepAttempt} / ${ticket.maxAttempts}` },
+        { label: '步骤尝试', value: ticket.stepAttempt === undefined ? '—' : `${ticket.stepAttempt} / ${ticket.maxAttempts}` },
       ]} />
     </Block>
 

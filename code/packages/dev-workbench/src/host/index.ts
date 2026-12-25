@@ -257,6 +257,10 @@ export class TestWorkbench extends TypertRemoteService {
           fingerprint: createHash('sha256').update(JSON.stringify(row)).digest('hex'),
         }
       },
+      productDocDraft: async (projectId, expectedProjectRoot, request) => {
+        const config = this.snapshot()
+        return this.payload('scoped-product-doc-draft',projectId,{...request,expectedProjectRoot},undefined,'mutation',config)
+      },
       testAsset: async (projectId, expectedWorkspaceIdentity, request) => {
         const config = this.snapshot()
         if (workspaceIdentity(config.workspaceRoot) !== expectedWorkspaceIdentity) throw new Error('测试资产所属工作区已变化')

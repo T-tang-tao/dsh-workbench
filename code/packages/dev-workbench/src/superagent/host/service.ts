@@ -56,7 +56,7 @@ import { PolicyEngine, type SessionIdentity } from './policy.ts'
 import { Runtime } from './runtime.ts'
 import { StopCoordinator } from './stop.ts'
 import { callerSessionId } from './call-session.ts'
-import type { WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
+import type { ProductDocDraftRequest, WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
 import { buildRunCenter } from './run-center.ts'
 import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject } from './migration.ts'
 import { ExecutionIsolationManager, findProjectWriteLease, versionWriteScope } from './isolation.ts'
@@ -2735,6 +2735,20 @@ export class SuperagentService {
       // 停止本轮 drain，等待槽位释放后的下一次触发。
       if (this.store.ticket(next.ticketId)?.queuedAt) return
     }
+  }
+
+  async scopedProductDocDraft(input: ProductDocDraftRequest & { projectId: string }, sessionId: string) {
+    const identity = this.assertLiveAuthority(sessionId)
+    const ticket = this.mustTicket(identity.ticketId)
+    const denied = this.policy.check(sessionId, 'dsh_dev_create_product_doc_draft', input)
+    if (denied) throw new Error(denied.reason)
+    const port = this.deps.workControl
+    if (!port?.productDocDraft || !ticket.projectRoot) throw new Error('Product document scope unavailable')
+    const { projectId, ...request } = input
+    this.assertLiveAuthority(sessionId, ticket.ticketId)
+    const result = await port.productDocDraft(projectId, ticket.projectRoot, request)
+    await this.store.appendEvent(ticket.ticketId, 'product-doc.draft-created', `Draft product document: ${result.docPath} · ${result.revision}`)
+    return result
   }
 
   async scopedTestAsset(request: TestAssetToolRequest, sessionId: string) {
