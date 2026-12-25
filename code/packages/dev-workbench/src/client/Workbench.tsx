@@ -194,6 +194,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     if (target) store.setSection(target)
     else if (id === activePrimary) pageScroll.current?.scrollTo({ top: 0 })
   }
+  const pendingTabFocus = useRef<{ label: string | null | undefined; id: string } | undefined>(undefined)
   const onNavigationTabKey = <T extends { readonly id: string },>(
     event: React.KeyboardEvent<HTMLButtonElement>,
     tabs: readonly T[],
@@ -203,16 +204,16 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     const target = navigationTabTarget(tabs, focusedId, event.key)
     if (!target) return
     event.preventDefault()
-    const label = event.currentTarget.closest('[role="tablist"]')?.getAttribute('aria-label')
+    pendingTabFocus.current = { label: event.currentTarget.closest('[role="tablist"]')?.getAttribute('aria-label'), id: target.id }
     select(target.id)
-    window.requestAnimationFrame(() => {
-      // Inline overview and regular headings mount different navigation elements.
-      // Locate the newly rendered list instead of trying to focus a detached tab.
-      const nextList = Array.from(pageScroll.current?.querySelectorAll('[role="tablist"]') ?? []).find(list => list.getAttribute('aria-label') === label)
-      Array.from(nextList?.querySelectorAll<HTMLButtonElement>('button[role="tab"]') ?? [])
-        .find(button => button.dataset.twbTab === target.id)?.focus()
-    })
   }
+  useLayoutEffect(() => {
+    const pending = pendingTabFocus.current
+    if (!pending) return
+    pendingTabFocus.current = undefined
+    const list = Array.from(pageScroll.current?.querySelectorAll('[role="tablist"]') ?? []).find(node => node.getAttribute('aria-label') === pending.label)
+    Array.from(list?.querySelectorAll<HTMLButtonElement>('button[role="tab"][aria-selected="true"]') ?? []).find(button => button.dataset.twbTab === pending.id)?.focus()
+  }, [activeSection, activePrimary])
   const sectionTabStop = sectionTabs.find(item => item.id === activeSection)?.id ?? sectionTabs[0]?.id
   const showTestEnvironment = !blockedScenario && !!state.project && needsEnvironment(activeSection)
   const workspacePageHeading = immersive && domain === 'workspace'
