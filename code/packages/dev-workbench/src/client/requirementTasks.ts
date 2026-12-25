@@ -104,6 +104,18 @@ export function requirementTask(input: RequirementTaskInput): Pick<AgentContext,
     releaseName: input.releaseName,
     sources: [...(input.source ? [input.source] : []), ...(input.feedbackId ? [`反馈 ${input.feedbackId}`] : [])],
   }
+  // Task handoff uses the read-only orchestrator, not the legacy specialist's bound workflow.
+  if (input.mode === 'create' && input.feedbackId && input.handoffMode === 'task') return {
+    ...base,
+    objective: requirementTaskRule('feedbackTaskGoal'),
+    expected: [
+      requirementTaskRule('feedbackTaskRead'),
+      `来源反馈：${input.feedbackId}；${moduleHint}`,
+      requirementTaskRule('feedbackTaskDraft'),
+      requirementTaskRule('createOpenQuestions'),
+      ...(input.releaseId ? [`仅记录目标版本 ${input.releaseId}，不得直接写入版本计划。`] : []),
+    ],
+  }
   if (input.mode === 'review') return {
     ...base,
     objective: `为需求 ${scope} 准备评审材料与变更建议`,

@@ -6,7 +6,7 @@ import type { Store } from './store.ts'
 /** Bounded native tool mode is deliberately not an OS sandbox. Unrestricted subprocess reads cannot be fenced by argv regexes. */
 const skills = new Set(['assertion-check','env-check','error-retry','log-analysis','product-doc-writing','report-template','requirement-writing','role-definition','test-design','test-workflow','traceability'])
 const metadataTools = new Set([
-  'dsh_dev_get_project','dsh_dev_get_assets','dsh_dev_list_documents','dsh_dev_read_document','dsh_dev_get_proposals',
+  'dsh_dev_get_project','dsh_dev_get_assets','dsh_dev_get_feedback','dsh_dev_list_documents','dsh_dev_read_document','dsh_dev_get_proposals',
   'dsh_dev_list_requirement_versions','dsh_dev_requirement_version_get','dsh_dev_compare_requirement_versions',
   'dsh_dev_list_environments','dsh_dev_get_overview','dsh_dev_list_runs','dsh_dev_list_tasks','dsh_dev_audit_project',
   'dsh_dev_get_product_docs_baseline','dsh_dev_module_create','dsh_dev_create_product_doc_draft','dsh_dev_create_requirement_index_draft','dsh_dev_functional_case_draft','dsh_dev_create_requirement_draft','dsh_dev_create_proposal','dsh_dev_revise_proposal',

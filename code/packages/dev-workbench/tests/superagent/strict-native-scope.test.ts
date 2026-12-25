@@ -39,6 +39,18 @@ describe('strict native tool scope (not an OS read sandbox)',()=>{
     const temp=mkdtempSync(join(tmpdir(),'strict-workbench-'));const f=join(temp,'todo.py');writeFileSync(f,'x')
     try{const {engine}=fixture(temp,'analysis');reject(engine,'write',{file_path:f,content:'x'});expect(engine.check(worker.sessionId,'read',{file_path:f})).toBeUndefined();expect(fixture(temp,'analysis',false).engine.check(worker.sessionId,'pwsh',{command:'Get-Location'})).toBeUndefined()}finally{rmSync(temp,{recursive:true,force:true})}
   })
+  it('allows only explicit project feedback reads without opening workflow or mutation access',()=>{
+    const temp=mkdtempSync(join(tmpdir(),'strict-feedback-'))
+    try{
+      const {engine}=fixture(temp,'requirements')
+      engine.register({sessionId:'sa-control-feedback',ticketId:'',assignmentId:'',agentId:'agent-orchestrator',role:'orchestrator',preset:'workbench-orchestrator',projectIds:['P']})
+      for(const session of [worker.sessionId,'sa-control-feedback']){
+        expect(engine.check(session,'dsh_dev_get_feedback',{projectId:'P'})).toBeUndefined()
+        for(const args of [{},{projectId:'Q'},{projectId:'P',workspaceRoot:temp},{projectId:'P',request:{projectId:'Q'}}])expect(engine.check(session,'dsh_dev_get_feedback',args)?.hard).toBe(true)
+        for(const tool of ['dsh_dev_get_feedback_workflow','dsh_dev_update_feedback_workflow','dsh_dev_create_feedback','dsh_dev_update_feedback'])expect(engine.check(session,tool,{projectId:'P'})?.hard).toBe(true)
+      }
+    }finally{rmSync(temp,{recursive:true,force:true})}
+  })
   it('does not confer broad project or native filesystem access on a strict orchestrator',()=>{
     const store={ticket:(id:string)=>({ticketId:id,projectId:id==='A'?'P':'Q'})} as unknown as Store
     const engine=new PolicyEngine(store,{...DEFAULT_CONFIG,strictNativeToolScope:true});engine.register({sessionId:'sa-control',ticketId:'',assignmentId:'',agentId:'agent-orchestrator',role:'orchestrator',preset:'workbench-orchestrator',projectIds:['P']})
