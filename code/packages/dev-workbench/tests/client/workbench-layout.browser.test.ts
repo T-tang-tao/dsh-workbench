@@ -637,3 +637,27 @@ it.skipIf(!browser)('keeps floating status notices nonblocking while their close
     }
   }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
 },25000)
+
+// #233: existing browser success/stale-result regression does not exercise failure, retry or an empty result.
+it.skipIf(!browser)('keeps scoped work search failure, permission denial, retry and empty results distinct at narrow width', async () => {
+  const work=join(root,'packages/dev-workbench'),scratch=join(root,'..','tmp','ui-quickwins','scratch')
+  await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'search-error-'));const target=join(home,'fixture.html')
+  try {
+    const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
+      "import React from 'react';import {createRoot} from 'react-dom/client';import {TopWorkSearch} from './src/client/TopWorkSearch.tsx';",
+      "const sleep=ms=>new Promise(r=>setTimeout(r,ms));let calls=[],opened=[],attempt=0;const row={workId:'exact-001',title:'Fixture old task',status:'draft',projectLinks:[{projectId:'A'}]};",
+      "const api={listWorkPage:async req=>{calls.push(req);await sleep(30);if(req.query==='retry'&&++attempt===1)return {ok:false,error:{message:'fixture offline'}};if(req.query==='denied')return {ok:false,error:{message:'fixture permission denied'}};const items=req.query==='empty'?[]:[row];return {ok:true,value:{items,total:items.length,hasMore:false}}}};",
+      "createRoot(document.querySelector('#host')).render(<header className='twb-header'><TopWorkSearch api={api} projectId='A' projectName='Fixture A' onOpenWork={id=>opened.push(id)}/></header>);",
+      "const root=()=>document.querySelector('.twb-top-work-search');const trigger=()=>root().querySelector('button');const input=()=>root().querySelector('input');const popup=()=>root().querySelector('[role=dialog]');const status=()=>root().querySelector('[role=status]')?.textContent;const alert=()=>root().querySelector('[role=alert]');const rows=()=>[...root().querySelectorAll('[role=option]')];const set=q=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input(),q);input().dispatchEvent(new Event('input',{bubbles:true}))};",
+      "const until=async predicate=>{for(let i=0;i<80;i++){if(predicate())return;await sleep(25)}throw Error('fixture timeout: '+root()?.innerText)};",
+      "const run=async()=>{await until(()=>!!root());trigger().click();await until(()=>!!input());const out={focused:document.activeElement===input()};set('retry');await until(()=>status()?.includes('正在'));out.loading=rows().length===0;await until(()=>!!alert());out.failed=alert().textContent.includes('fixture offline')&&rows().length===0&&!status()?.includes('没有匹配');alert().querySelector('button').click();await until(()=>rows().length===1);out.retried=rows()[0].textContent.includes('exact-001')&&!alert();set('denied');await until(()=>alert()?.textContent.includes('fixture permission denied'));out.denied=rows().length===0&&!status()?.includes('没有匹配');set('empty');await until(()=>status()?.includes('没有匹配'));out.empty=!alert()&&rows().length===0;for(const w of [420,1100]){const h=document.querySelector('#host');h.style.width=w+'px';const p=popup().getBoundingClientRect(),b=h.getBoundingClientRect();out['fits'+w]=p.left>=b.left-1&&p.right<=b.right+1}set('retry');await until(()=>rows().length===1);input().dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));await until(()=>!popup());out.opened=opened;trigger().click();await until(()=>!!input());input().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await until(()=>!popup());out.restored=document.activeElement===trigger();out.calls=calls;document.querySelector('#result').textContent=JSON.stringify(out)};setTimeout(()=>void run().catch(e=>document.querySelector('#result').textContent=JSON.stringify({error:String(e)})),50);",
+    ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
+    const css=await readFile(join(work,'src/client/styles.css'),'utf8')
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><main id="host" class="twb twb-page" style="width:420px;max-width:none"></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>','utf8')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--window-size=1200,800','--virtual-time-budget=8500','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+    const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy();const out=JSON.parse(raw!)
+    expect(out).toMatchObject({focused:true,loading:true,failed:true,retried:true,denied:true,empty:true,fits420:true,fits1100:true,opened:['exact-001'],restored:true})
+    expect(out.calls.map((r:{query:string})=>r.query)).toEqual(['retry','retry','denied','empty','retry'])
+    expect(out.calls.every((r:{projectId:string,queryMode:string})=>r.projectId==='A'&&r.queryMode==='title-id')).toBe(true)
+  }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
+},25000)

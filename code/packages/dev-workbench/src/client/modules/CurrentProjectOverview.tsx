@@ -18,7 +18,7 @@ export function CurrentProjectOverview({ projectId, name, board, checkedAt, load
   onOpen: (ticketId: string) => void
 }) {
   const [bucket, setBucket] = useState<Bucket>('blocked')
-  const metrics = !readError ? projectAcceptanceMetrics(board, projectId) : null
+  const metrics = !loading && !readError ? projectAcceptanceMetrics(board, projectId) : null
   const current = metrics?.[bucket]
   const next = metrics?.next
   const open = (row: BoardTicketView) => { if (row.ticket.projectId === projectId) onOpen(row.ticket.ticketId) }

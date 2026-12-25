@@ -26,4 +26,11 @@ describe('current project overview rendering',()=>{
     expect(render(false,true)).not.toContain('纳入验收</span>')
     expect(render(true,false)).not.toContain('Project A')
   })
+  it('hides an otherwise valid same-project snapshot while a refresh is in flight',()=>{
+    const html=renderToStaticMarkup(<CurrentProjectOverview projectId="A" name="Project A" board={empty} loading={true} readError={false} onOpen={action}/>)
+    expect(html).toContain('正在读取项目任务…')
+    expect(html).not.toContain('twb-project-metrics')
+    expect(html).not.toContain('任务更新')
+  })
+
 })
