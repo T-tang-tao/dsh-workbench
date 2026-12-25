@@ -21,9 +21,9 @@ import { createRoot } from 'react-dom/client'
 import { useScenarioPreferences } from ${JSON.stringify(join(root, 'packages/dev-workbench/src/scenarios/client/useScenarioPreferences.ts'))}
 import { ScenarioVisibilityPreferences } from ${JSON.stringify(join(root, 'packages/dev-workbench/src/scenarios/client/controls.tsx'))}
 const results = []
-function View({ name }) {
+function View({ name, revealScenario, onRevealHandled }) {
   const p = useScenarioPreferences('legacy', 'A')
-  return <section id={name}><output>{p.preferences.enabled.join(',')}</output><ScenarioVisibilityPreferences {...p} /></section>
+  return <section id={name}><output>{p.preferences.enabled.join(',')}</output><ScenarioVisibilityPreferences {...p} revealScenario={revealScenario} onRevealHandled={onRevealHandled} /></section>
 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 40))
 async function run() {
@@ -44,7 +44,28 @@ async function run() {
   ;[...node.querySelectorAll('#home button')].find(e => e.textContent === '恢复全部场景').click(); await tick()
   root.unmount(); node.remove()
  }
- document.querySelector('#results').textContent = JSON.stringify(results)
+ // A hidden-page recovery target should open and focus exactly the hidden scene without changing preferences.
+ localStorage.clear()
+ localStorage.setItem('dsh.workbench.scenarios.project.v1:' + JSON.stringify(['legacy','A']), JSON.stringify({schemaVersion:1,enabled:['requirements','ui-design','development','review','release']}))
+ const container = document.createElement('div'); container.style.cssText='height:180px;overflow:auto'; document.body.append(container)
+ const style=document.createElement('style');style.textContent='#recovery .twb-scenario-option {display:flex;height:54px;align-items:center}';document.head.append(style)
+ const rendered = createRoot(container)
+ let handled = 0
+ const onRevealHandled = () => { handled++; rendered.render(<View name="recovery" onRevealHandled={onRevealHandled}/>) }
+ rendered.render(<View name="recovery" revealScenario="testing" onRevealHandled={onRevealHandled}/>)
+ await tick()
+ const details = container.querySelector('details')
+ const testing = [...details.querySelectorAll('input')].find(x=>x.parentElement.textContent.startsWith('测试'))
+ const labelRect=testing.closest('label').getBoundingClientRect();const viewport=container.getBoundingClientRect()
+ const recovery = {open:details.open,focused:document.activeElement===testing,checked:testing.checked,handled,scope:details.querySelector('select').value,before:container.querySelector('output').textContent,labelVisible:labelRect.top>=viewport.top-1&&labelRect.bottom<=viewport.bottom+1}
+ details.querySelector('summary').click(); await tick()
+ recovery.closedByUser = !details.open
+ rendered.unmount(); container.remove();style.remove()
+ const ordinary = document.createElement('div'); document.body.append(ordinary)
+ const ordinaryRoot=createRoot(ordinary); ordinaryRoot.render(<View name="regular"/>); await tick()
+ recovery.ordinaryClosed=!ordinary.querySelector('details').open
+ ordinaryRoot.unmount(); ordinary.remove()
+ document.querySelector('#results').textContent = JSON.stringify({rows:results,recovery})
 }
 run().catch(error => { document.querySelector('#results').textContent = error.stack })
 `)
@@ -52,8 +73,10 @@ run().catch(error => { document.querySelector('#results').textContent = error.st
     const html = join(home, 'fixture.html')
     await writeFile(html, '<meta charset="utf-8"><pre id="results"></pre><script src="fixture.js"></script>')
     const { stdout } = await promisify(execFile)(browser, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-logging', '--virtual-time-budget=5000', '--user-data-dir=' + join(home, 'profile'), '--dump-dom', pathToFileURL(html).href], { timeout: 20000, maxBuffer: 4_000_000, windowsHide: true })
-    const rows = JSON.parse(stdout.match(/<pre id="results">(.*?)<\/pre>/)?.[1] ?? 'null')
+    const result = JSON.parse(stdout.match(/<pre id="results">(.*?)<\/pre>/)?.[1] ?? 'null')
+    const { rows, recovery } = result
     expect(rows).toHaveLength(4)
+    expect(recovery).toMatchObject({ open: true, focused: true, checked: false, handled: 1, scope: 'project', before: 'requirements,ui-design,development,review,release', closedByUser: true, ordinaryClosed: true, labelVisible: true })
     for (const row of rows) {
       expect(row.before).toEqual(['', ''])
       expect(row.after[0].split(',')).toHaveLength(6)
