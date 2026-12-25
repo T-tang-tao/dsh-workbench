@@ -113,3 +113,33 @@ def test_frontmatter_title_wins_over_heading_and_body_title_lines(tmp_path):
     by_path = {item["path"]: item for item in list_documents(resolve(workspace, tmp_path))["documents"]}
     assert by_path["docs/功能模块/01-示例模块/产品文档.md"]["title"] == "示例模块产品文档"
     assert by_path["docs/正文标题.md"]["title"] == "真正标题"
+
+
+def test_functional_csv_configuration_does_not_hide_product_documents(tmp_path):
+    from dev_workbench.documents import list_documents
+    workspace = fixtures(tmp_path)
+    project = tmp_path / "外部 project"
+    manifest_path = project / "TEST_PROJECT.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["assets"]["designs"] = "docs/functional.csv"
+    manifest_path.write_text(yaml.safe_dump(manifest, allow_unicode=True), encoding="utf-8")
+    (project / "docs/functional.csv").write_text("case_id,title\n", encoding="utf-8")
+    view = list_documents(resolve(workspace, tmp_path))
+    assert [item["path"] for item in view["documents"]] == ["docs/PROJECT.md", "docs/功能模块/01-示例模块/README.md"]
+    assert view["errors"] == []
+    assert view["roots"] == ["docs", "docs/功能模块/01-示例模块"]
+
+
+def test_explicit_design_directory_is_additional_and_missing_design_does_not_hide_docs(tmp_path):
+    from dev_workbench.documents import list_documents
+    workspace = fixtures(tmp_path)
+    project = tmp_path / "外部 project"
+    manifest_path = project / "TEST_PROJECT.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["assets"]["designs"] = ["spec", "missing.csv"]
+    manifest_path.write_text(yaml.safe_dump(manifest, allow_unicode=True), encoding="utf-8")
+    (project / "spec").mkdir()
+    (project / "spec/design.md").write_text("# design\n", encoding="utf-8")
+    view = list_documents(resolve(workspace, tmp_path))
+    assert {item["path"] for item in view["documents"]} == {"docs/PROJECT.md", "docs/功能模块/01-示例模块/README.md", "spec/design.md"}
+    assert any("missing.csv" in error for error in view["errors"])

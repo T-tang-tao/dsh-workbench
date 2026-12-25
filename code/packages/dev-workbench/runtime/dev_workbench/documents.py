@@ -1,8 +1,8 @@
 """Read-only projection of project Markdown documents (product docs and module READMEs).
 
-Roots deliberately match the functional-design scan in :mod:`dev_workbench.assets`
-so the page never shows a document the case scan would refuse to read, and never
-escapes the project directory through a module declaration.
+Product document discovery is independent of functional-case CSV selection.
+Conventional project/module roots and explicitly declared design directories
+remain confined to the project boundary.
 """
 from __future__ import annotations
 
@@ -56,16 +56,18 @@ def document_roots(context, errors: list[str]) -> list[Path]:
         roots.add(path if path.is_dir() else path.parent)
     assets = context.manifest.get("assets") or {}
     declared = assets.get("designs", assets.get("functional_cases"))
+    configured_roots: set[Path] = set()
     if declared is not None:
         values = declared if isinstance(declared, list) else [declared]
         if any(not isinstance(item, str) or not item.strip() for item in values):
             raise ValueError("assets.designs 必须是项目内路径或路径数组")
-        roots = {ensure_within(project / item, project, label="assets.designs") for item in values}
+        configured_roots = {ensure_within(project / item, project, label="assets.designs") for item in values}
+        roots.update(configured_roots)
     archive_root = context.output_dir.resolve()
     separate_archive = archive_root != project.resolve()
     resolved: list[Path] = []
     for root in sorted(roots):
-        if declared is not None and not root.exists():
+        if root in configured_roots and not root.exists():
             errors.append(f"assets.designs 指定的功能设计来源不存在: {root.relative_to(project).as_posix()}")
             continue
         if not root.is_dir():
