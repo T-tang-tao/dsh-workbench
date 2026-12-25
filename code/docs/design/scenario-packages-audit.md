@@ -175,3 +175,8 @@ prompt-packs/skill-catalog.json（schemaVersion 1）列出 15 个 Skill：
 ## 客户端全文件归属补充
 
 见 [场景客户端归属与扩展契约](scenario-client-inventory.md)。普通客户端、Agent Center、SuperAgent 客户端及场景组合根纳入 AST 直接调用清单；新增未分类的普通客户端源码导致 check:scenarios 失败。不等价于逐方法语义、权限与真实运行审计。
+
+
+## 2026-12-25 最新 dev 增量审计
+
+参见 [逐方法与跨层证据增量审计](../archive/design/scenario-method-audit-2026-12-25.md) 与 [229 个 Remote 源码矩阵](../archive/design/scenario-method-inventory.md)。冻结产品源码 35553309，分开记录静态、工程与 TT 隔离实机证据；独立审计及未验证业务边界仍开放，不将本增量视为 #170/#171 关闭证明。

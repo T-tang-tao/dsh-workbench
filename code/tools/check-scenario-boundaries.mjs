@@ -146,3 +146,8 @@ if (shared.errors.length) {
 } else console.log('SuperAgent shared Remote inventory:', JSON.stringify(shared.counts))
 
 await import('./check-scenario-client.mjs')
+
+if (process.argv.includes('--methods') && !process.exitCode) {
+  const { printMethodAudit } = await import('./scenario-method-audit.mjs')
+  printMethodAudit(result.rows, shared.rows)
+}
