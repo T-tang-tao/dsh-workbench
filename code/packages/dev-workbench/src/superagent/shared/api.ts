@@ -874,7 +874,10 @@ export interface SavePromptsInput {
   source?: 'panel' | 'tool'
 }
 
+export type VersionDelivery = { state: 'integrated' } | { state: 'pending' | 'final'; candidate: string }
+
 export interface TicketDetailView {
+  versionDelivery?: VersionDelivery
   ticket: TicketView
   assignments: AssignmentView[]
   sessions: SessionView[]

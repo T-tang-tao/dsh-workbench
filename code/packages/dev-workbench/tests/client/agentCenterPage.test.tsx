@@ -238,6 +238,26 @@ describe('Agent Center detail drawer', () => {
     expect(activeHtml).not.toContain('当前无活动执行')
   })
 
+  it('separates candidate acceptance from task and final integration', () => {
+    const versionTarget = { releaseId: 'V1', ledgerRevision: 1, repository: 'acme/demo', integrationBranch: 'release/example',
+      finalTarget: 'dev', owner: 'owner', requirementIds: ['REQ-1'], initialBaseCommit: 'a'.repeat(40) }
+    const item = task({ ticket: ticket({ ticketId: 'T-1', title: 'version', versionTarget }) })
+    const render = (versionDelivery?: TicketDetailView['versionDelivery']) => renderToStaticMarkup(React.createElement(TicketDetailDrawer, {
+      detail: detailOf(item, { versionDelivery }), task: item, pod: buildPod(item),
+      tab: 'overview', onTab: vi.fn(), onClose: vi.fn(),
+      isHistory: false, onOpenSession: vi.fn(), onAction: vi.fn(), onRetry: vi.fn(), onStartReview: vi.fn(),
+      onDecide: vi.fn(), onApprove: vi.fn(), onRefresh: vi.fn(), onReadOnlyHistory: vi.fn(),
+    }))
+    const candidate = 'b'.repeat(40)
+    expect(render()).toContain('尚无可核实的合入记录')
+    expect(render({ state: 'integrated' })).toContain('验收证据待核实')
+    const pending = render({ state: 'pending', candidate })
+    expect(pending).toContain('已合入版本 · 候选待版本验收')
+    expect(pending).toContain(candidate)
+    expect(pending).not.toMatch(/已合入最终目标|已发布/)
+    expect(render({ state: 'final', candidate })).toContain('已合入最终目标')
+  })
+
   it('renders five tabs and the real executor/next-step/risk summary', () => {
     const html = renderToStaticMarkup(React.createElement(TicketDetailDrawer, {
       detail: detailOf(review), task: review, pod,

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ReleasesView, ReleasePlanView } from '../../src/shared/api.ts'
-import { resolveVersionTarget, verifyVersionTarget, versionGitInput } from '../../src/superagent/host/version-target.ts'
+import { versionDelivery, resolveVersionTarget, verifyVersionTarget, versionGitInput } from '../../src/superagent/host/version-target.ts'
 
 let root = ''
 function git(args: string[]): string { return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore','pipe','pipe'] }).trim() }
@@ -75,4 +75,32 @@ describe('maintainer registry and source checkout', () => {
     const forged={...view,git:{...view.git,repos:[{kind:['source'],root:projectRoot}]}}
     await expect(resolveVersionTarget(forged,'demo',projectRoot,['REQ-1'],projectRoot)).rejects.toThrow(/Git/)
   })
+})
+
+it('keeps two merged tasks pending on the same candidate and binds final delivery to verified ancestry', async () => {
+  const target = (await resolveVersionTarget(ledger(release()), 'demo', root, ['REQ-1'], root))!
+  git(['switch','release/example'])
+  const tasks = ['T-1','T-2'].map(ticketId => {
+    git(['commit','--allow-empty','-m',ticketId])
+    const mergeCommit = git(['rev-parse','HEAD'])
+    return { ticketId, projectId: 'demo', versionTarget: target,
+      pullRequest: { number: 1, url: 'https://github.com/acme/demo/pull/1', createdAt: 'now', branch: 'sa/'+ticketId.toLowerCase(),
+        base: target.integrationBranch, state: 'MERGED', mergeCommit } }
+  })
+  const candidate = tasks[1].pullRequest.mergeCommit
+  expect(await versionDelivery(tasks[0], ledger(release()), root)).toEqual({ state: 'integrated' })
+  git(['update-ref','refs/remotes/origin/release/example',candidate])
+  for (const task of tasks) expect(await versionDelivery(task, ledger(release()), root)).toEqual({ state: 'pending', candidate })
+  const evidence = { repository: target.repository, baselineBranch: 'dev', baselineCommit: candidate, commit: candidate,
+    recordedAt: 'now', artifactRef: 'package', verificationRef: 'acceptance', artifactSha256: 'b'.repeat(64) }
+  const final = (commit = candidate) => ledger(release({ status:'released', evidence: { ...evidence, commit } }))
+  expect(await versionDelivery(tasks[0], final(), root)).toEqual({ state: 'integrated' })
+  git(['branch','-f','dev',candidate])
+  git(['update-ref','refs/remotes/origin/dev',candidate])
+  expect(await versionDelivery(tasks[1], final(tasks[0].pullRequest.mergeCommit), root)).toEqual({ state: 'integrated' })
+  expect(await versionDelivery(tasks[0], final(), root)).toEqual({ state: 'final', candidate })
+  expect(await versionDelivery(tasks[0], { ...final(), projectId:'other' }, root)).toBeUndefined()
+  expect(await versionDelivery(tasks[0], ledger(release({ repository:'other/repo' })), root)).toBeUndefined()
+  tasks[0].pullRequest.base = 'dev'
+  expect(await versionDelivery(tasks[0], final(), root)).toBeUndefined()
 })

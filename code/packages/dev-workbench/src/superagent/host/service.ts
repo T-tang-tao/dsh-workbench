@@ -21,7 +21,7 @@ import { evaluate, formalRunStatus, type ReviewTarget } from './eval.ts'
 import { collectDevSideTestEvidence } from './devEvidence.ts'
 import { formalTestingBlocker, formalTestingEvaluation, formalTestingEvaluationForReport, requiredFormalTestingStep, testingStepPurpose } from './testing-step.ts'
 import { IntegrationFailure, assertExactGitRoot, acceptVersionTaskHandoff, verifyReceivedVersionCheckpoint, assertLinkedGitWorktree, exactBranchCommit, versionSeedCommit, effectivePushUrls, commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
-import { resolveVersionTarget, verifyVersionTarget, versionGitInput } from './version-target.ts'
+import { versionDelivery, resolveVersionTarget, verifyVersionTarget, versionGitInput } from './version-target.ts'
 import { RepositoryIntegrationGate } from './repository-integration-gate.ts'
 import { releasedVersionRunSource } from './version-formal-source.ts'
 import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, sameIntegrationTarget, type GitHubRemote, type GhPort } from './gh.ts'
@@ -995,6 +995,19 @@ export class SuperagentService {
     if (scope?.ticketId && scope.ticketId !== ticket.ticketId) throw new Error('Worker 只能读取所属任务单')
     if (scope?.projectIds && !scope.projectIds.includes(ticket.projectId)) throw new Error('Ticket 不属于授权 Project 范围，拒绝读取')
     return this.detail(ticket)
+  }
+
+  async ticketWithDelivery(ticketId: string): Promise<TicketDetailView> {
+    const detail = this.ticket(ticketId)
+    if (!detail.ticket.versionTarget || detail.ticket.pullRequest?.state !== 'MERGED' || !this.workbench.releaseTargetSnapshot) return detail
+    try {
+      const root = await this.versionSourceRoot(this.mustTicket(ticketId))
+      const view = await this.workbench.releaseTargetSnapshot(detail.ticket.projectId)
+      detail.versionDelivery = await versionDelivery(detail.ticket, view, root)
+    } catch {
+      // An inaccessible checkout or ledger must not hide the historical ticket.
+    }
+    return detail
   }
 
   async ticketToolAudit(ticketId: string, sessionId: string): Promise<SessionToolAuditView> {
