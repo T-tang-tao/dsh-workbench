@@ -419,6 +419,7 @@ PROJECT_INIT_OPERATIONS = {
 
 # 数据治理 P0 写协议的 7 个 operation：与其他写操作共用项目租约，但需要排队重试。
 WRITE_PROTOCOL_OPERATIONS = frozenset({"requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "join-release-requirement"})
+LEGACY_PROJECT_MUTATIONS = frozenset({"product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-merge", "sync-baseline"})
 REQUIREMENT_VERSION_WRITE_ACTIONS = frozenset({"create-draft", "restore-as-draft", "approve", "activate", "recover-activation-deliveries", "ack-activation-delivery"})
 WRITE_LEASE_SECONDS = 5.0
 WRITE_LEASE_POLL_SECONDS = 0.05
@@ -750,6 +751,7 @@ def dispatch(args, argv):
                                             "analyze-changes", "impact-suggestions", "version-plan", "collect", "run", "confirm-product-document",
                                             "requirement-create", "requirement-update", "module-create", "entity-patch", "ledger-normalize", "ui-design-index",
                                             "save-release-plan", "set-release-status", "join-release-requirement"}
+    writes_or_executes = writes_or_executes or args.operation in LEGACY_PROJECT_MUTATIONS
     writes_or_executes = writes_or_executes or args.operation == "requirement-versions" and str(payload.get("action") or "") in REQUIREMENT_VERSION_WRITE_ACTIONS
     writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
@@ -1074,7 +1076,11 @@ def main(argv=None):
         # 不把可预期的冲突/冻结/校验失败当成进程崩溃。
         message = exc.message or exc.code
         print(message, file=sys.stderr)
-        payload, rc = {"ok": False, "error": {"code": exc.code, "message": exc.message, "detail": exc.detail}}, 0
+        if operation in LEGACY_PROJECT_MUTATIONS:
+            # Legacy human-operation Remote results use flat errorCode/errorMessage.
+            payload, rc = {"ok": False, "errorCode": exc.code, "errorMessage": message}, 0
+        else:
+            payload, rc = {"ok": False, "error": {"code": exc.code, "message": exc.message, "detail": exc.detail}}, 0
     except (ValueError, OSError, TypeError, KeyError, yaml.YAMLError) as exc:
         message = "YAML document is invalid" if isinstance(exc, yaml.YAMLError) else str(exc)
         print(message, file=sys.stderr)

@@ -487,3 +487,113 @@ def test_unavailable_report_dependency_fails_explicitly_before_archiving(assets,
     with pytest.raises(ValueError, match=package):
         configuration(args, context)
     assert not (assets[1] / "reports").exists()
+
+
+@pytest.mark.parametrize("operation", [
+    "product-doc-review", "product-doc-commit", "push-branch",
+    "create-pr", "pr-merge", "sync-baseline",
+])
+def test_legacy_project_mutation_requires_project_lease(assets, monkeypatch, operation):
+    from dev_workbench import cli
+    from dev_workbench.projects import project_lease
+    from workbench.io import WriteError
+
+    root, project = assets
+    calls = []
+
+    def effect(args, argv, workspace, payload, context):
+        # No Git or document mutation is executed: observe the real dispatch boundary.
+        calls.append((args.operation, context.project_dir))
+        with pytest.raises(ValueError, match="busy"):
+            with project_lease(root, "demo"):
+                pytest.fail("Project mutation reached its effect without a held lease")
+        return {"ok": True}, 0
+
+    monkeypatch.setattr(cli, "dispatch_project", effect)
+    monkeypatch.setattr(cli, "WRITE_LEASE_SECONDS", 0)
+    args = cli.parser().parse_args([operation, "--workspace", str(root), "--project", "demo"])
+    with project_lease(root, "demo"):
+        with pytest.raises(WriteError) as exc:
+            cli.dispatch(args, [])
+        assert exc.value.code == "LOCKED"
+        assert calls == []
+    assert cli.dispatch(args, []) == ({"ok": True}, 0)
+    assert calls == [(operation, project.resolve())]
+
+
+@pytest.mark.parametrize("operation", ["product-docs-baseline", "pr-status"])
+def test_legacy_project_read_remains_available_while_project_lease_held(assets, monkeypatch, operation):
+    from dev_workbench import cli
+    from dev_workbench.projects import project_lease
+
+    root, project = assets
+    calls = []
+    def read(args, argv, workspace, payload, context):
+        calls.append((args.operation, context.project_dir))
+        return {"ok": True}, 0
+
+    monkeypatch.setattr(cli, "dispatch_project", read)
+    monkeypatch.setattr(cli, "WRITE_LEASE_SECONDS", 0)
+    args = cli.parser().parse_args([operation, "--workspace", str(root), "--project", "demo"])
+    with project_lease(root, "demo"):
+        assert cli.dispatch(args, []) == ({"ok": True}, 0)
+    assert calls == [(operation, project.resolve())]
+
+
+@pytest.mark.parametrize("operation", [
+    "product-doc-review", "product-doc-commit", "push-branch",
+    "create-pr", "pr-merge", "sync-baseline",
+])
+def test_legacy_project_lock_failure_keeps_flat_remote_result(assets, monkeypatch, capsys, operation):
+    from dev_workbench import cli
+    from dev_workbench.projects import project_lease
+
+    root, _ = assets
+    def unexpected_effect(*args):
+        pytest.fail("Locked project must never reach an effect handler")
+
+    monkeypatch.setattr(cli, "dispatch_project", unexpected_effect)
+    monkeypatch.setattr(cli, "WRITE_LEASE_SECONDS", 0)
+    with project_lease(root, "demo"):
+        assert cli.main([operation, "--workspace", str(root), "--project", "demo", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert payload["errorCode"] == "LOCKED"
+    assert payload["errorMessage"]
+    assert "error" not in payload
+
+
+def test_legacy_project_document_review_respects_cross_process_lease(assets):
+    from dev_workbench.projects import project_lease
+
+    root, _ = assets
+    # Empty synthetic request cannot write a document, even if the lease gate regresses.
+    with project_lease(root, "demo"):
+        locked, payload = operation_input(assets, "product-doc-review", {})
+        assert locked.returncode == 0
+        assert payload["ok"] is False and payload["errorCode"] == "LOCKED"
+    available, payload = operation_input(assets, "product-doc-review", {})
+    assert available.returncode == 0
+    assert payload["ok"] is False and payload["errorCode"] == "MODULE_REQUIRED"
+
+
+@pytest.mark.parametrize("action", ["init", "set-remote"])
+def test_project_git_topology_mutations_respect_cross_process_lease(assets, action):
+    from dev_workbench.projects import project_lease
+    from runner.project import resolve_project
+
+    root, _ = assets
+    project_root = resolve_project(workspace=root, project="demo").project_root
+    request = {"action": action, "target": "root", "remoteUrl": "https://example.test/org/repo.git"}
+    with project_lease(root, "demo"):
+        rc, status = operation_input(assets, "project-git", {"action": "status"})
+        assert rc.returncode == 0 and status["root"]["isRepository"] is False
+        locked, error = operation_input(assets, "project-git", request)
+        assert locked.returncode != 0
+        assert "busy" in str(error["errors"])
+        assert not (project_root / ".git").exists()
+    result, state = operation_input(assets, "project-git", request)
+    assert result.returncode == 0 and state["root"]["isRepository"] is True
+    assert (project_root / ".git").exists()
+    if action == "set-remote":
+        assert state["root"]["remote"] == request["remoteUrl"]

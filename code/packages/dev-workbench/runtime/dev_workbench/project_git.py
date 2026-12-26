@@ -142,6 +142,12 @@ def _must(cwd: Path, *args: str) -> None:
 def project_git(workspace, project_id: str, payload: dict) -> dict:
     """CLI entry: resolve the registered project root, then read or change Git topology."""
     context = resolve_project(project=project_id, workspace=workspace)
+    if payload.get("action") in {"init", "set-remote"}:
+        from dev_workbench.projects import project_lease
+        with project_lease(workspace, context.project_id):
+            # Re-read the registration after acquiring the same lease as removal.
+            context = resolve_project(project=project_id, workspace=workspace)
+            return git_topology(context.project_root, payload)
     return git_topology(context.project_root, payload)
 
 
