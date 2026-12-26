@@ -1,3 +1,4 @@
+import { redactEvidenceText } from '../../../shared/evidence-redaction.js'
 /**
  * Fleet 编队视图的数据整形层。
  *
@@ -382,21 +383,27 @@ function compactRefs(refs: FleetEventRefs): FleetEventRefs | undefined {
   return entries.length > 0 ? Object.fromEntries(entries) : undefined
 }
 
+/** Apply the common evidence redaction before clipping so neither view can leak a partial value. */
+function eventBody(raw: string): Pick<FleetEventItem, 'text' | 'full'> {
+  const full = redactEvidenceText(raw)
+  return { text: clip(full, 160), full }
+}
+
 /** 把会话家族里产生的消息 / 汇报 / 委派汇到同一条可筛选流，按时间倒序。 */
 export function buildFleetEvents(task: TaskWorkflow, detail?: TicketDetailView): FleetEventItem[] {
   const rows: Omit<FleetEventItem, 'seq'>[] = []
   for (const event of detail?.events ?? []) rows.push({
     id: `e-${event.eventId}`, at: event.at, kind: 'message', typeLabel: event.type,
-    text: clip(event.message, 160), full: event.message,
+    ...eventBody(event.message),
   })
   for (const message of detail?.messages ?? []) rows.push({
     id: `m-${message.messageId}`, at: message.createdAt, kind: 'message', typeLabel: message.form,
-    text: clip(message.summary, 160), full: message.summary,
+    ...eventBody(message.summary),
     refs: compactRefs({ assignmentIds: message.assignmentId ? [message.assignmentId] : undefined }),
   })
   for (const report of detail?.reports ?? []) rows.push({
     id: `r-${report.reportId}`, at: report.createdAt, kind: 'report', typeLabel: `汇报 · ${report.state}`,
-    text: clip(report.summary, 160), full: report.summary, sessionId: report.sessionId,
+    ...eventBody(report.summary), sessionId: report.sessionId,
     refs: compactRefs({
       assignmentIds: report.assignmentId ? [report.assignmentId] : undefined,
       sessionIds: report.sessionId ? [report.sessionId] : undefined,
@@ -404,7 +411,7 @@ export function buildFleetEvents(task: TaskWorkflow, detail?: TicketDetailView):
   })
   for (const review of detail?.reviews ?? []) rows.push({
     id: `v-${review.reviewId}`, at: review.createdAt, kind: 'report', typeLabel: `审核 · ${review.result}`,
-    text: clip(review.summary, 160), full: review.summary, actor: review.reviewerAgentId,
+    ...eventBody(review.summary), actor: review.reviewerAgentId,
     refs: compactRefs({
       assignmentIds: review.assignmentId ? [review.assignmentId] : undefined,
       sessionIds: review.sessionId ? [review.sessionId] : undefined,
@@ -414,7 +421,7 @@ export function buildFleetEvents(task: TaskWorkflow, detail?: TicketDetailView):
   })
   for (const approval of detail?.approvals ?? []) rows.push({
     id: `a-${approval.approvalId}`, at: approval.createdAt, kind: 'approval', typeLabel: `审批 · ${approval.status}`,
-    text: clip(`${approval.tool} · ${approval.reason}`, 160), full: `${approval.tool} · ${approval.reason}`,
+    ...eventBody(`${approval.tool} · ${approval.reason}`),
     sessionId: approval.sessionId,
     refs: compactRefs({
       assignmentIds: approval.assignmentId ? [approval.assignmentId] : undefined,
@@ -429,7 +436,7 @@ export function buildFleetEvents(task: TaskWorkflow, detail?: TicketDetailView):
       rows.push({
         id: `d-${edge.from}-${edge.to}-${edge.kind}`, at: task.updatedAt, kind: 'delegation',
         typeLabel: edge.label ?? edge.kind, text: clip(`${edge.from} → ${edge.to}`, 160),
-        full: `${edge.from} → ${edge.to} · ${edge.label ?? edge.kind}`,
+        full: redactEvidenceText(`${edge.from} → ${edge.to} · ${edge.label ?? edge.kind}`),
         refs: compactRefs({ stage: target?.stage }),
       })
     }

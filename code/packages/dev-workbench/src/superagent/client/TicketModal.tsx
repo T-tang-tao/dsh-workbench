@@ -1,3 +1,4 @@
+import { redactEvidenceText } from '../../shared/evidence-redaction.js'
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import type {
   ApprovalView, AssignmentView, DeliverableView, EvalView, EventView, MandateView, PolicyView, ReportView, ReviewView,
@@ -613,7 +614,7 @@ function Events({ events }: { events: EventView[] }) {
   return (
     <div className="sa-pane">
       <ul className="sa-events">
-        {[...events].reverse().map(event => <li key={event.eventId}><span>{time(event.at)}</span> <code>{event.type}</code> {event.message}</li>)}
+        {[...events].reverse().map(event => <li key={event.eventId}><span>{time(event.at)}</span> <code>{event.type}</code> {redactEvidenceText(event.message)}</li>)}
       </ul>
     </div>
   )

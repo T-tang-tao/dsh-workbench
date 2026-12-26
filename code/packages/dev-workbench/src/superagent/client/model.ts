@@ -1,3 +1,4 @@
+import { redactEvidenceText } from '../../shared/evidence-redaction.js'
 import type { StageName, TaskWorkflow, TicketStatus, WorkflowNode } from '../shared/api.ts'
 import { STAGE_LABEL, STAGE_ORDER, duration, failureText, relativeTime, statusClass, taskTypeLabel } from './labels.ts'
 import { RECENT_MAX, clip } from './fold.ts'
@@ -121,7 +122,7 @@ export function recentItems(task: TaskWorkflow): RecentItem[] {
   const items: RecentItem[] = []
   const seen = new Set<string>()
   const push = (tone: RailState, text: string, at?: string): void => {
-    const value = clip(text)
+    const value = clip(redactEvidenceText(text))
     if (!value || seen.has(value)) return
     seen.add(value)
     items.push({ tone, text: value, at })

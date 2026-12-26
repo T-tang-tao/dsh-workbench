@@ -1,3 +1,4 @@
+import { redactEvidenceText } from '../../../shared/evidence-redaction.js'
 import type {
   AssignmentView, BoardTicketView, BoardView, ProjectOption, SessionView, StageName, TaskWorkflow, TicketDetailView, TicketStatus, TicketView,
   WorkflowAttempt, WorkflowEdge, WorkflowNode,
@@ -521,9 +522,9 @@ export function conflictsOf(task: TaskWorkflow, executor?: PodExecutor): string[
 
 export function attentionItems(task: TaskWorkflow): AttentionItem[] {
   const items: AttentionItem[] = []
-  if (task.ticket.blockedReason) items.push({ tone: 'bad', text: `阻塞：${failureText(task.ticket.blockedReason)}` })
+  if (task.ticket.blockedReason) items.push({ tone: 'bad', text: `阻塞：${redactEvidenceText(failureText(task.ticket.blockedReason))}` })
   if (task.ticket.status === 'FAILED') {
-    const reason = failureText(task.ticket.blockedReason) || task.lastEvent?.message
+    const reason = redactEvidenceText(failureText(task.ticket.blockedReason)) || (task.lastEvent ? redactEvidenceText(task.lastEvent.message) : undefined)
     items.push({ tone: 'bad', text: reason ? `失败：${reason}` : '执行失败，等待重试或终止' })
   }
   if (task.pendingApprovals > 0) items.push({ tone: 'warn', text: `${task.pendingApprovals} 项审批等你处理` })
@@ -608,7 +609,7 @@ export function buildPod(task: TaskWorkflow, boardTicket?: BoardTicketView): Tic
     conflicts: conflictsOf(task, executor),
     dependencyIds: uniqueDependencies(task.ticket),
     updatedLabel: relativeTime(task.ticket.updatedAt),
-    ...(task.lastEvent ? { lastActivity: task.lastEvent } : {}),
+    ...(task.lastEvent ? { lastActivity: { ...task.lastEvent, message: redactEvidenceText(task.lastEvent.message) } } : {}),
   }
 }
 

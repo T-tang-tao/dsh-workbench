@@ -1,3 +1,4 @@
+import { redactEvidenceText } from '../../shared/evidence-redaction.js'
 /** REQ-003~007 客户端纯投影，不发起请求、不改状态。 */
 import type { AcceptanceItem, PlanRole, PlanStep, ReviewResult, StageName, TaskWorkflow, TicketDetailView, TicketView } from '../shared/api.ts'
 
@@ -103,7 +104,7 @@ export function narrativeOf(task: TaskWorkflow, now = Date.now()): NarrativeView
   return {
     upcoming: terminal ? [] : topologicalPending(task.ticket.plan),
     terminal,
-    doing: terminal ? {} : { actor: task.nodes.find(node => node.activeRoleLabel)?.activeRoleLabel ?? task.nodes.find(node => node.kind === 'stage')?.roleLabel, lastEvent: task.lastEvent?.message, elapsedMs: elapsed },
+    doing: terminal ? {} : { actor: task.nodes.find(node => node.activeRoleLabel)?.activeRoleLabel ?? task.nodes.find(node => node.kind === 'stage')?.roleLabel, lastEvent: task.lastEvent ? redactEvidenceText(task.lastEvent.message) : undefined, elapsedMs: elapsed },
     ...(passed ? { done: { stage: String(passed.name), coverage: coverageText(count), decision: task.ticket.latestDecision } } : {}),
   }
 }

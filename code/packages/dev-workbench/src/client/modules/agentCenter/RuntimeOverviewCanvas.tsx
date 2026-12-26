@@ -1,3 +1,4 @@
+import { redactEvidenceText } from '../../../shared/evidence-redaction.js'
 import React, { useEffect, useRef, useState } from 'react'
 import type { BoardView, TaskWorkflow } from '../../../superagent/shared/api.js'
 import { NODE_STATUS_LABEL, STATUS_LABEL } from '../../../superagent/client/labels.js'
@@ -110,7 +111,7 @@ export function RuntimeOverviewCanvas({ rows, stale, updatedAt, loadBoard, onTic
         const taskOpen = selection?.project === id && selection.ticket === ticket.ticketId
         const status = bucket === 'unknown' ? '状态待同步' : bucket === 'queued' && ticket.status === 'ASSIGNED' ? '已分派，等待执行' : STATUS_LABEL[ticket.status]
         add({ id: ticketKey, title: ticket.title, status: task?.flowLabel ? task.flowLabel + ' · ' + status : status,
-          tone: bucketTone(bucket), detail: active?.title || task?.nextAction.label || summary.lastEvent?.message, expanded: taskOpen }, groupKey,
+          tone: bucketTone(bucket), detail: active?.title || task?.nextAction.label || (summary.lastEvent ? redactEvidenceText(summary.lastEvent.message) : undefined), expanded: taskOpen }, groupKey,
         () => setSelection(taskOpen ? undefined : { project: id, ticket: ticket.ticketId }))
         if (!taskOpen) continue
         if (!task) {
@@ -152,7 +153,7 @@ export function RuntimeOverviewCanvas({ rows, stale, updatedAt, loadBoard, onTic
         {selectedNode?.agentName && <p>负责 Agent · {selectedNode.agentName}</p>}
         <p>下一步 · {selectedTask.nextAction.label}</p>
         {!!selectedTask.pendingApprovals && <p>待审批 {selectedTask.pendingApprovals} 项</p>}
-        {selectedTask.lastEvent && <p className="twb-muted">最近进展 · {selectedTask.lastEvent.message}</p>}
+        {selectedTask.lastEvent && <p className="twb-muted">最近进展 · {redactEvidenceText(selectedTask.lastEvent.message)}</p>}
         <div className="twb-inline-actions">
           {selectedNode?.sessionId && <button type="button" onClick={() => onSession(selectedNode.sessionId!)}>查看关联会话</button>}
           <button type="button" onClick={() => onTicket(selection.project, selection.ticket, selection.node)}>打开任务详情</button>

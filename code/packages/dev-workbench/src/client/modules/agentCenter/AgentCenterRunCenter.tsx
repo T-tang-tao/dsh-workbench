@@ -1,3 +1,4 @@
+import { redactEvidenceText } from '../../../shared/evidence-redaction.js'
 import React, { useEffect, useMemo, useState } from 'react'
 import { RefreshCw, RotateCcw, Square } from 'lucide-react'
 import type { ProjectOption, RunCenterRunView, RunCenterView } from '../../../superagent/shared/api.js'
@@ -111,7 +112,7 @@ export function AgentCenterRunCenter({ projects, projectId, projectName, hidePro
           <summary>项目事件（{view.events.length}）</summary>
           {view.events.length === 0
             ? <p className="twb-ac-muted">还没有项目事件。</p>
-            : <ul>{view.events.slice(0, 50).map(event => <li key={event.eventId}><span className="twb-ac-muted">{time(event.at)}</span><code>{event.type}</code><span>{event.message}</span></li>)}</ul>}
+            : <ul>{view.events.slice(0, 50).map(event => <li key={event.eventId}><span className="twb-ac-muted">{time(event.at)}</span><code>{event.type}</code><span>{redactEvidenceText(event.message)}</span></li>)}</ul>}
         </details>
       </>}
   </section>

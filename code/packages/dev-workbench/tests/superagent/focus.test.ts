@@ -11,6 +11,9 @@ import type {
 import type { SuperagentStore } from '../../src/superagent/client/store.ts'
 import type { FleetEventItem, FleetWorkItem } from '../../src/superagent/client/fleet/fleetForest.ts'
 import { buildFleetEvents, buildFleetForest, buildFleetWorkItems, fleetDetail } from '../../src/superagent/client/fleet/fleetForest.ts'
+import { recentItems } from '../../src/superagent/client/model.ts'
+import { narrativeOf } from '../../src/superagent/client/collab.ts'
+import { buildPod } from '../../src/client/modules/agentCenter/agentCenterView.ts'
 import {
   buildFleetFocus, focusMatchesEvent, focusMatchesWorkItem, focusSummary,
 } from '../../src/superagent/client/fleet/focus.ts'
@@ -95,6 +98,41 @@ const reviewOf = (over: Partial<ReviewView>): ReviewView => ({
 })
 
 describe('fleet focus mapping', () => {
+  it('redacts the last event in task summaries without changing the original event', () => {
+    const flow = workflowOf(ticket(), [devAssignment])
+    flow.lastEvent = { at:'2026-11-03T02:00:00Z', type:'report.failed', message:String.raw`D:\private\notes.txt token=secret123 docs/requirements.yaml:12` }
+    const projections = [recentItems(flow), narrativeOf(flow), buildPod(flow).lastActivity]
+    for (const result of projections) {
+      const displayed = JSON.stringify(result)
+      expect(displayed).toContain('[REDACTED_PATH]')
+      expect(displayed).not.toMatch(/private|secret123/)
+    }
+    expect(flow.lastEvent.message).toContain('secret123')
+    const failure = buildPod({ ...flow, ticket: { ...flow.ticket, status:'FAILED', blockedReason: flow.lastEvent.message } })
+    expect(JSON.stringify(failure.attention)).not.toMatch(/private|secret123/)
+
+  })
+  it('redacts event, message, report, review and approval bodies before clipping, without altering evidence or refs', () => {
+    const sensitive = 'docs/requirements.yaml:12 ' + 'x'.repeat(125) + ' token=secret123 ' + String.raw`D:\private\notes.txt`
+    const detail = detailOf({
+      events:[{eventId:'event',ticketId:'SA-1',at:'2026-11-03T02:00:00Z',type:'report.failed',message:sensitive}],
+      messages:[messageOf({ summary:sensitive, assignmentId:'asg-dev' })],
+      reports:[reportOf({ summary:sensitive })], reviews:[reviewOf({ summary:sensitive })],
+      approvals:[{approvalId:'approval',ticketId:'SA-1',tool:'git',operation:'push',reason:sensitive,status:'pending',scope:'once',createdAt:'2026-11-03T00:00:00Z'}],
+    })
+    const before = JSON.stringify(detail)
+    const rows = buildFleetEvents(workflowOf(ticket(), [devAssignment]), detail).filter(row => row.kind !== 'delegation')
+    expect(rows).toHaveLength(5)
+    for (const row of rows) {
+      expect(row.full).toContain('docs/requirements.yaml:12')
+      expect(row.full).toContain('[REDACTED_PATH]')
+      expect(row.full).toContain('[REDACTED]')
+      expect(row.text + row.full).not.toMatch(/secret123|private/)
+    }
+    expect(rows.find(row=>row.id==='r-r-1')?.refs).toMatchObject({assignmentIds:['asg-dev'],sessionIds:['s-dev']})
+    expect(JSON.stringify(detail)).toBe(before)
+  })
+
   it('不做聚焦时不筛任何任务与记录', () => {
     const flow = workflowOf(ticket(), [devAssignment])
     const detail = detailOf()

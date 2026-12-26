@@ -318,7 +318,7 @@ describe('Agent Center run center', () => {
       summary: { total: 1, queued: 0, active: 1, attention: 0, terminal: 0, leasedResources: 1 },
       revision: 1,
       updatedAt: '2026-11-24T10:00:00+08:00',
-      events: [],
+      events: [{eventId:'E-1',ticketId:'T-1',at:'2026-11-24T10:00:00+08:00',type:'report.failed',message:String.raw`report docs/cases.csv:2 at D:\private\file.txt token=secret123`}],
       runs: [{
         runId: 'R-1', ticketId: 'T-1', projectId: 'p1', title: '登录需求', stage: 'development' as StageName,
         ticketStatus: 'IN_PROGRESS' as TicketStatus,
@@ -336,6 +336,9 @@ describe('Agent Center run center', () => {
     expect(html).toContain('取消')
     expect(html).toContain('新会话重试')
     expect(html).toContain('隔离租约 1')
+    expect(html).toContain('docs/cases.csv:2')
+    expect(html).toContain('[REDACTED_PATH]')
+    expect(html).not.toMatch(/private|secret123/)
   })
 })
 

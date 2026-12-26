@@ -1,3 +1,4 @@
+import { redactEvidenceText } from '../../shared/evidence-redaction.js'
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { EventView, RunCenterRunView, RunCenterWorkflowKind, WorkflowDurationSample } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
@@ -153,7 +154,7 @@ function RunCenterProjectEvents({ events }: { events: EventView[] }) {
         </label>
         {visibleEvents.length ? <ul className="sa-events">
           {visibleEvents.map(event => <li key={event.eventId}>
-            <span>{time(event.at)}</span><code>{event.type}</code><div>{event.message}</div>
+            <span>{time(event.at)}</span><code>{event.type}</code><div>{redactEvidenceText(event.message)}</div>
           </li>)}
         </ul> : <p className="sa-muted" role="status">当前类型没有项目事件。</p>}
         {filteredEvents.length > 0 && <div className="sa-project-event-pages" role="group" aria-label="项目事件分页">
