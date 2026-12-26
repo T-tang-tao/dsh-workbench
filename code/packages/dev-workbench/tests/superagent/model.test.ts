@@ -39,6 +39,27 @@ function task(overrides: Partial<TaskWorkflow> = {}): TaskWorkflow {
 }
 
 describe('buildStageRail', () => {
+  it('distinguishes imported baselines, ready stages, and actual completed execution', () => {
+    const routed = task({
+      ticket: {...task().ticket, status:'READY', stage:'development', stages:[
+        {name:'analysis',status:'PASSED'}, {name:'design',status:'PASSED'}, {name:'development',status:'READY'}, {name:'testing',status:'PENDING'},
+      ]},
+      currentStage:'development',
+      nodes:[
+        node({nodeId:'import-analysis',kind:'imported',stage:'analysis',imported:true,status:'IMPORTED'}),
+        node({nodeId:'actual-design',stage:'design',status:'PASSED',attempt:1}),
+        node({nodeId:'ready-development',stage:'development',status:'READY'}),
+      ],
+    })
+    expect(buildStageRail(routed,true).map(x=>[x.stage,x.state,x.stateLabel])).toEqual([
+      ['analysis','muted','历史导入'],['design','ok','已完成'],['development','muted','待执行'],['testing','muted','未开始'],
+    ])
+    expect(buildStageRail(routed).find(x=>x.stage==='analysis')).toMatchObject({state:'muted',stateLabel:'历史导入'})
+    // The stored import receipt must not disguise a real subsequent execution.
+    const rerun = {...routed,nodes:[...routed.nodes,node({nodeId:'actual-analysis',stage:'analysis',status:'PASSED',attempt:1})]}
+    expect(buildStageRail(rerun,true)[0]).toMatchObject({state:'ok',stateLabel:'已完成'})
+  })
+
   it('shows only recorded stages and their saved status for the actual project workflow', () => {
     const ticket = { ...task().ticket, stages: [
       { name: 'analysis', status: 'PASSED' },
