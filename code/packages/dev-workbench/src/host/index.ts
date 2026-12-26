@@ -1920,6 +1920,9 @@ export class TestWorkbench extends TypertRemoteService {
     if(config.workspaceRoot.trim())mkdirSync(resolve(config.workspaceRoot),{recursive:true})
     return this.query('init-workspace',[],signal)
   }
+  /** Internal tools-only scopes need the same current workspace as the Host service. */
+  toolWorkspaceRoot(): string { return this.snapshot().workspaceRoot }
+
   @Remote('workspace')
   async workspace(signal:AbortSignal):Promise<WorkspaceView> {
     assertAgentRemoteCall('workspace',this.ctx)

@@ -5,6 +5,10 @@ import type { TypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import type { TestWorkbench } from './index.ts'
 import { withCallerSession } from './call-session.ts'
+import { workspaceIdentity } from './project-operations.ts'
+import { internalRegistry } from '../shared/registry.ts'
+import type { RawSuperagent } from '../shared/ports.ts'
+import { workbenchProjectDenial } from '../shared/workbench-tool-project-scope.ts'
 interface ToolDescriptor { name:string; description:string }
 const descriptors:Record<string,ToolDescriptor>={
   files:{name:'dsh_dev_list_project_files',description:'输入 projectId 和当前 workspaceRoot 列出项目 documents/uploads 中的文件、类型、大小、时间和版本。上传上限 20 MiB，每个分块最多 2 MiB。'},
@@ -94,7 +98,7 @@ export function toolDescriptor(key:string):ToolDescriptor {
 }
 import { renderToolResult } from './write-renderers.ts'
 import { renderAssetDigest } from './asset-digest.ts'
-import type { AssetView, ToolCapabilityDescriptor } from '../shared/api.ts'
+import type { AssetView, TaskView, WorkspaceView, ToolCapabilityDescriptor } from '../shared/api.ts'
 export { renderToolResult }
 
 /**
@@ -139,8 +143,26 @@ export async function workbenchToolCapabilities(packageRoot: string): Promise<To
 export async function registerPresetTools(ctx: Context, service: TestWorkbench, packageRoot: string): Promise<() => void> {
   return registerTools(ctx, service, packageRoot)
 }
+async function resolveWorkbenchScope(sessionId: string): Promise<readonly string[] | undefined> {
+  if (!internalRegistry.has('superagent-read')) return undefined
+  return internalRegistry.require<RawSuperagent>('superagent-read').workbenchProjectScope?.(sessionId)
+}
+
+type ScopeResolver = (sessionId: string) => Promise<readonly string[] | undefined>
+function ownsTask(task: TaskView | undefined, projects: readonly string[], root: string): boolean {
+  return !!task && !!root && !!task.workspaceRoot && projects.includes(task.projectId)
+    && workspaceIdentity(task.workspaceRoot) === workspaceIdentity(root)
+}
+function projectWorkspace(value: WorkspaceView, projects: readonly string[]): WorkspaceView {
+  return { configured: value.configured, workspaceRoot: value.workspaceRoot,
+    pythonExecutable: value.pythonExecutable, runtimeRoot: value.runtimeRoot,
+    projects: value.projects.filter(row => projects.includes(row.id)), message: '当前会话授权项目',
+    ...(value.defaultProjectId && projects.includes(value.defaultProjectId) ? { defaultProjectId: value.defaultProjectId } : {}),
+  }
+}
+
 /** Generated codecs are also the native Tools' argument and output contracts. */
-export async function registerTools(ctx:Context,service:TestWorkbench,packageRoot:string,workspaceRoot:()=>string=()=>''):Promise<()=>void> {
+export async function registerTools(ctx:Context,service:TestWorkbench,packageRoot:string,workspaceRoot:()=>string=()=>'',resolveScope:ScopeResolver=resolveWorkbenchScope):Promise<()=>void> {
   const generated=await import(pathToFileURL(join(packageRoot,'lib/typert.remote-client.js')).href) as {default:TypertRemoteInfo}
   const disposers:Array<()=>void>=[]
   /** get_assets 的模型侧只回摘要（超限落盘给 spill）；页面 Remote 仍拿完整 AssetView。 */
@@ -161,8 +183,28 @@ export async function registerTools(ctx:Context,service:TestWorkbench,packageRoo
       const parsed=input.create().parse(args) as Record<string,unknown>
       const values=method.parameters.map(p=>parsed[p.wire])
       if(method.cancellation)values.push(exec.signal)
-      // 调用方会话只用于记录归属，服务方法签名不因此变化。
-      return withCallerSession(exec.agent?.id,()=>(service[key as keyof TestWorkbench] as (...args:unknown[])=>unknown).apply(service,values))
+      const sessionId = exec.agent?.id
+      return withCallerSession(sessionId, async () => {
+        const invoke = () => (service[key as keyof TestWorkbench] as (...args:unknown[])=>unknown).apply(service,values)
+        if (!sessionId) return invoke()
+        const projects = await resolveScope(sessionId)
+        if (projects === undefined) {
+          if (sessionId.startsWith('sa-')) throw new Error('SuperAgent 会话授权范围未就绪')
+          return invoke()
+        }
+        const denied = workbenchProjectDenial(projects, descriptor.name, parsed)
+        if (denied) throw new Error(denied)
+        if (key === 'task' || key === 'logs') {
+          // Resolve the actual durable Task before reading its log; an argument is not proof of ownership.
+          const task = await service.task(parsed.taskId as string)
+          if (!ownsTask(task, projects, workspaceRoot() || service.toolWorkspaceRoot())) throw new Error('任务不在当前工作区授权项目范围内')
+          if (key === 'task') return task
+        }
+        const result = await invoke()
+        if (key === 'workspace') return projectWorkspace(result as WorkspaceView, projects)
+        if (key === 'tasks') return (result as TaskView[]).filter(task => ownsTask(task, projects, workspaceRoot() || service.toolWorkspaceRoot()))
+        return result
+      })
     }}))
   }}catch(error){for(const dispose of disposers.reverse())dispose();throw error}
   return ()=>{for(const dispose of disposers.reverse())dispose()}

@@ -218,6 +218,8 @@ export interface SuperagentExecutionPort {
 
 /** Read-only SuperAgent surface; consumers cannot mutate Ticket, Assignment or Session state. */
 export interface RawSuperagent {
+  /** undefined means unrelated caller; an empty list is a registered caller with no project access. */
+  workbenchProjectScope?(sessionId: string): Promise<readonly string[] | undefined>
   tickets(): LegacyTicketSnapshot[]
   requirementTrace?(projectId:string,projectRoot:string,requirementId:string,cursor?:string,limit?:number):RequirementDeliveryTrace
   formalRunSourceLocation?(sessionId:string,projectId:string,projectRoot:string):Promise<RunSourceLocation|undefined>

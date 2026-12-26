@@ -5,6 +5,7 @@ import type { Store } from './store.ts'
 import type { TicketRecord } from './schema.ts'
 import type { PlanStep } from '../shared/api.ts'
 import { isTestDevelopmentStep } from './test-development.ts'
+import { projectArguments } from '../../shared/workbench-tool-project-scope.ts'
 
 /** Bounded native tool mode is deliberately not an OS sandbox. Unrestricted subprocess reads cannot be fenced by argv regexes. */
 const skills = new Set(['assertion-check','env-check','error-retry','log-analysis','product-doc-writing','report-template','requirement-writing','role-definition','test-design','test-workflow','traceability'])
@@ -49,7 +50,7 @@ export function strictNativeDenial(store:Store,identity:SessionIdentity,tool:str
   const args=object(input),request=object(args.request)
   const ticket=identity.role==='worker'?store.ticket(identity.ticketId):undefined
   const projects=identity.role==='worker'?ticket?[ticket.projectId]:[]:identity.projectIds??[]
-  const explicitProjects=[args.projectId,request.projectId].filter(v=>v!==undefined)
+  const { ids: explicitProjects, invalid: invalidProjects } = projectArguments(input)
   const explicitTickets=[args.ticketId,request.ticketId].filter(v=>v!==undefined)
   if(identity.role==='worker'){
     const assignment=store.assignment(identity.assignmentId)
@@ -58,7 +59,7 @@ export function strictNativeDenial(store:Store,identity:SessionIdentity,tool:str
   }
   if(args.workspaceRoot!==undefined||request.workspaceRoot!==undefined)return deny('严格工具范围：不允许覆盖已绑定工作区')
   if(identity.role==='orchestrator'&&explicitTickets.some(value=>typeof value!=='string'||!projects.includes(store.ticket(value)?.projectId??'')))return deny('严格工具范围：任务不属于已绑定项目')
-  if(explicitProjects.some(value=>typeof value!=='string'||!projects.includes(value)))return deny('严格工具范围：项目不匹配')
+  if(invalidProjects||explicitProjects.some(value=>typeof value!=='string'||!projects.includes(value)))return deny('严格工具范围：项目不匹配')
   if(tool==='skill')return typeof args.name==='string'&&skills.has(args.name)?undefined:deny('严格工具范围：未登记的工作台 Skill')
   if(tool==='dsh_superagent_agents')return undefined
   if(metadataTools.has(tool))return explicitProjects.length?undefined:deny('严格工具范围：必须明确当前项目')

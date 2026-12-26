@@ -950,6 +950,21 @@ export class SuperagentService {
     }
   }
 
+  /** Resolve the scope at actual tool execution, never expand a stale Work binding. */
+  async workbenchProjectScope(sessionId: string): Promise<readonly string[] | undefined> {
+    const identity = this.policy.identity(sessionId)
+    if (!identity) return undefined
+    if (identity.role === 'worker') {
+      const ticket = this.store.ticket(identity.ticketId)
+      return ticket ? [ticket.projectId] : []
+    }
+    const projects = identity.projectIds ?? []
+    if (!identity.workId) return [...projects]
+    const current = await this.deps.workControl?.context(identity.workId)
+    if (!current || current.archived) return []
+    return projects.filter(projectId => current.projectIds.includes(projectId))
+  }
+
   private latestGate(ticket: TicketRecord): EvalGate | undefined {
     const evaluation = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
     return evaluation && evaluation.ticketId === ticket.ticketId && (!evaluation.stage || evaluation.stage === ticket.stage) ? evaluation.gate : undefined
@@ -1099,6 +1114,10 @@ export class SuperagentService {
     await this.ensureControlMembership(context.workspaceRoot, sessionId)
     this.runtime.section(agent, buildWorkControlPrompt(context), 'dsh-workbench-work-control')
     await this.bindWorkControl(context, sessionId, boundBy)
+    const boundIdentity = this.policy.identity(sessionId)
+    if (boundIdentity?.workId === context.workId) {
+      this.policy.register({ ...boundIdentity, projectIds: [...context.projectIds] })
+    }
     const workspaceId = await this.runtime.workspaceId(context.workspaceRoot)
     return { sessionId, workspaceId, title: context.title }
   }

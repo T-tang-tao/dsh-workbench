@@ -1,4 +1,5 @@
 import { strictNativeDenial } from './strict-native-scope.ts'
+import { workbenchProjectDenial } from '../../shared/workbench-tool-project-scope.ts'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { SuperagentConfig } from './config.ts'
 import type { Store } from './store.ts'
@@ -181,6 +182,9 @@ export class PolicyEngine {
       // A session whose name belongs to this plugin must never execute unregistered. Other plugins' sessions pass.
       return sessionId.startsWith('sa-') ? { reason: 'SuperAgent 会话未注册，拒绝执行', hard: true, operation: tool } : undefined
     }
+    const projectIds = identity.role === 'worker' ? [this.store.ticket(identity.ticketId)?.projectId].filter((id): id is string => !!id) : identity.projectIds ?? []
+    const projectDenial = workbenchProjectDenial(projectIds, tool, args)
+    if (projectDenial) return { reason: projectDenial, hard: true, operation: tool }
     if (this.config.strictNativeToolScope) {
       const denied = strictNativeDenial(this.store, identity, tool, args)
       if (denied) return denied

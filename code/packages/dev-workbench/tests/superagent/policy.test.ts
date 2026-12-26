@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ApprovalDesk } from '../../src/superagent/host/approvals.ts'
+import { SuperagentService } from '../../src/superagent/host/service.ts'
 import { hostRemoteDenial, PolicyEngine } from '../../src/superagent/host/policy.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
 import type { Store } from '../../src/superagent/host/store.ts'
@@ -28,7 +29,7 @@ describe('policy', () => {
   })
 
   it('keeps the orchestrator read-only', () => {
-    engine.register({ sessionId: 'sa-orch', ticketId: '', assignmentId: '', agentId: 'agent-orchestrator', role: 'orchestrator', preset: 'workbench-orchestrator' })
+    engine.register({ sessionId: 'sa-orch', ticketId: '', assignmentId: '', agentId: 'agent-orchestrator', role: 'orchestrator', preset: 'workbench-orchestrator', projectIds: ['p'] })
     expect(engine.check('sa-orch', 'dsh_dev_get_workspace', {})).toBeUndefined()
     expect(engine.check('sa-orch', 'dsh_dev_audit_project', {})).toBeUndefined()
     expect(engine.check('sa-orch', 'dsh_dev_create_defect', {})?.hard).toBe(true)
@@ -36,6 +37,20 @@ describe('policy', () => {
     expect(engine.check('sa-orch', 'dsh_superagent_ticket', { op: 'cancel' })).toBeUndefined()
   })
 
+  it('revalidates the Work project set before a tool call without expanding the registered binding', async () => {
+    const livePolicy = new PolicyEngine(store, DEFAULT_CONFIG)
+    livePolicy.register({ sessionId:'sa-work-scope', ticketId:'', assignmentId:'', agentId:'agent-orchestrator', role:'orchestrator', preset:'workbench-orchestrator', workId:'work-1', projectIds:['p','q'] })
+    livePolicy.register({ sessionId:'sa-worker-scope', ticketId:'SA-1', assignmentId:'A', agentId:'agent-product', role:'worker', preset:'requirement-engineer' })
+    let current: { projectIds:string[];archived:boolean } | undefined = {projectIds:['p','q'],archived:false}
+    const service = Object.assign(Object.create(SuperagentService.prototype), {deps:{policy:livePolicy,store,workControl:{context:async()=>current}}}) as SuperagentService
+    expect(await service.workbenchProjectScope('sa-work-scope')).toEqual(['p','q'])
+    current={projectIds:['p','new'],archived:false}
+    expect(await service.workbenchProjectScope('sa-work-scope')).toEqual(['p'])
+    current={projectIds:['p'],archived:true};expect(await service.workbenchProjectScope('sa-work-scope')).toEqual([])
+    current=undefined;expect(await service.workbenchProjectScope('sa-work-scope')).toEqual([])
+    expect(await service.workbenchProjectScope('sa-worker-scope')).toEqual(['p'])
+    expect(await service.workbenchProjectScope('professional')).toBeUndefined()
+  })
   it('denies interactive and workbench-writing tools to workers', () => {
     engine.register({ sessionId: 'sa-worker', ticketId: 'SA-1', assignmentId: 'asg-1', agentId: 'agent-product', role: 'worker', preset: 'requirement-engineer' })
     expect(engine.check('sa-worker', 'ask_user', {})?.hard).toBe(true)
