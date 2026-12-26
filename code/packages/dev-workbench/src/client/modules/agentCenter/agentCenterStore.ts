@@ -10,6 +10,12 @@ import { mergeWorkspaceHealth, summarizeProject, tasksOf, type ProjectFleetSumma
  * 失败时保留最后一次成功快照并标 stale，绝不把失败写成零数据。
  */
 
+function matchesBoardProject(board: BoardView, projectId: string): boolean {
+  return board.project.id === projectId
+    && board.tickets.every(row => row.ticket.projectId === projectId)
+    && (!board.tasks || board.tasks.every(task => task.ticket.projectId === projectId))
+}
+
 export interface AgentCenterWorkspace {
   projects: ProjectOption[]
   maxConcurrentWorkers: number
@@ -138,7 +144,7 @@ export class AgentCenterStore {
         // 单项目失败时保留它上一次成功快照；整页首屏不会因一个项目嗝屁清空。
         const previous = new Map(this.snapshotValue.summaries.map(row => [row.project.id, row] as const))
         const summaries = rows.map((row): ProjectFleetSummary => {
-          const wrongScope = row.board && (row.board.project.id !== row.project.id || row.board.project.projectRoot !== row.project.projectRoot)
+          const wrongScope = row.board && (!matchesBoardProject(row.board, row.project.id) || row.board.project.projectRoot !== row.project.projectRoot)
           if (row.board && !wrongScope) return row
           const error = wrongScope ? '返回的项目看板与当前项目不一致' : row.error
           const prior = previous.get(row.project.id)
@@ -241,7 +247,7 @@ export class AgentCenterStore {
       if (token !== this.projectEpoch || this.snapshotValue.projectId !== projectId) return
       const previousBoard = switching ? undefined : this.snapshotValue.board
       const returned = boardResult[0].status === 'fulfilled' ? boardResult[0].value : undefined
-      const wrongScope = returned && returned.project.id !== projectId
+      const wrongScope = returned && !matchesBoardProject(returned, projectId)
       const board = returned && !wrongScope ? returned : previousBoard
       const failed = boardResult[0].status === 'rejected' ? boardResult[0].reason : wrongScope ? new Error('返回的项目看板与当前项目不一致') : undefined
       this.update({
@@ -314,7 +320,9 @@ export class AgentCenterStore {
     try {
       const runCenter = await this.service.runCenter(projectId)
       if (token !== this.runEpoch || this.snapshotValue.projectId !== projectId) return
-      if (runCenter.project.id !== projectId) throw new Error('返回的运行中心与当前项目不一致')
+      if (runCenter.project.id !== projectId || runCenter.runs.some(run => run.projectId !== projectId)) {
+        throw new Error('返回的运行中心与当前项目不一致')
+      }
       this.update({ runCenter, runCenterLoading: false, runCenterError: undefined })
     } catch (error) {
       if (token !== this.runEpoch || this.snapshotValue.projectId !== projectId) return

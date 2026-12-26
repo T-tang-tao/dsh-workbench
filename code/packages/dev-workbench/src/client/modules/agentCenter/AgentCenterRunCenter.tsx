@@ -155,7 +155,7 @@ function RunRow({ run, busy, onAction, onRetry, onOpenTicket }: {
         {latestDiagnostic
           ? <p className={SEVERITY_TONE[latestDiagnostic.severity] ?? 'is-info'}>
             <span className="twb-ac-severity">{label(DIAGNOSTIC_LABEL, latestDiagnostic.severity)}</span>
-            <code>{latestDiagnostic.code}</code> {latestDiagnostic.message}
+            <code>{latestDiagnostic.code}</code> {redactEvidenceText(latestDiagnostic.message)}
             {run.diagnostics.length > 1 && <small className="twb-ac-muted"> 另有 {run.diagnostics.length - 1} 条</small>}
           </p>
           : <p className="twb-ac-muted">暂无诊断</p>}
@@ -165,21 +165,21 @@ function RunRow({ run, busy, onAction, onRetry, onOpenTicket }: {
         {run.resource
           ? <p className="twb-ac-muted">
             {label(RESOURCE_MODE_LABEL, run.resource.mode)} · {label(RESOURCE_STATUS_LABEL, run.resource.status)}<br />
-            执行根 <code>{run.resource.executionRoot || '未记录'}</code>{run.resource.port ? ` · 端口 ${run.resource.port}` : ''}
+            执行根 <code>{redactEvidenceText(run.resource.executionRoot || '未记录')}</code>{run.resource.port ? ` · 端口 ${run.resource.port}` : ''}
           </p>
           : <p className="twb-ac-muted">无隔离资源记录</p>}
       </div>
       <div>
         <strong>{run.current === false ? '分派事件' : '最近任务事件'}</strong>
         {latestEvent
-          ? <p className="twb-ac-muted"><code>{latestEvent.type}</code> · {latestEvent.message}<br />{time(latestEvent.at)}</p>
+          ? <p className="twb-ac-muted"><code>{latestEvent.type}</code> · {redactEvidenceText(latestEvent.message)}<br />{time(latestEvent.at)}</p>
           : <p className="twb-ac-muted">{run.current === false ? '未记录分派级事件' : '尚无事件'}</p>}
       </div>
       <div>
         <strong>最近汇报</strong>
         {run.latestReport
-          ? <p className="twb-ac-muted">{label(REPORT_STATE_LABEL, run.latestReport.state)} · {run.latestReport.summary}
-            {run.latestReport.unresolved.length > 0 && <><br />未解决：{run.latestReport.unresolved.join('；')}</>}
+          ? <p className="twb-ac-muted">{label(REPORT_STATE_LABEL, run.latestReport.state)} · {redactEvidenceText(run.latestReport.summary)}
+            {run.latestReport.unresolved.length > 0 && <><br />未解决：{run.latestReport.unresolved.map(redactEvidenceText).join('；')}</>}
           </p>
           : <p className="twb-ac-muted">尚无汇报</p>}
       </div>

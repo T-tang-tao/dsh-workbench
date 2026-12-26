@@ -59,7 +59,7 @@ export function TicketExecutionEvidence({ detail, onOpenWork, onToolAudit }: { d
           </details> : <p>Prompt 派发版本未上报。</p>}
           <p>Skill 实际加载未上报。</p>
         </div>
-        <p className="twb-ac-muted">工具调用总计 · {session.metrics?.toolCalls ?? '未上报'}；最近精选结果 · {session.toolEvidence?.length ?? 0} 条（非全部调用）。</p>
+        <p className="twb-ac-muted">工具调用总计 · {session.metrics?.toolCalls ?? '未上报'}；最近精选结果 · {session.toolEvidence ? `${session.toolEvidence.length} 条` : '未上报'}（非全部调用）。</p>
         {onToolAudit && assignment && ['FAILED', 'INTERRUPTED', 'SUCCEEDED'].includes(session.status) && <NativeToolAudit key={session.sessionId} sessionId={session.sessionId} read={() => onToolAudit(detail.ticket.ticketId, session.sessionId)} />}
         {session.toolEvidence?.length ? <details>
           <summary>最近精选工具结果 · {session.toolEvidence.length} 条</summary>

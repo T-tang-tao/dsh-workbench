@@ -137,6 +137,30 @@ describe('Agent Center store overview', () => {
 })
 
 describe('Agent Center store project races', () => {
+  it.each(['tickets', 'tasks'] as const)('rejects foreign %s inside a matching project envelope', async field => {
+    const mixed = { ...board('p1'), [field]: [{ ticket: detail('foreign', 'p2').ticket }] } as BoardView
+    const store = createAgentCenterStore(service({
+      boards: async () => [{ project: project('p1'), board: mixed }],
+      board: async () => mixed,
+    }))
+    await store.connect()
+    await store.openProject('p1')
+    expect(store.snapshot().summaries[0].board).toBeUndefined()
+    expect(store.snapshot().board).toBeUndefined()
+    expect(store.snapshot().projectError).toContain('不一致')
+  })
+
+  it('never replaces a valid run snapshot with mixed-project rows', async () => {
+    const good = runCenter('p1')
+    const mixed = { ...good, runs: [{ projectId: 'p2', ticketId: 'foreign' }] } as RunCenterView
+    const store = createAgentCenterStore(service({ runCenter: vi.fn().mockResolvedValueOnce(good).mockResolvedValue(mixed) }))
+    await store.openProject('p1')
+    await store.loadRunCenter()
+    await store.loadRunCenter()
+    expect(store.snapshot().runCenter).toBe(good)
+    expect(store.snapshot().runCenterError).toContain('不一致')
+  })
+
   it('discards a slower previous project response after switching projects', async () => {
     const slowBoard = deferred<BoardView>()
     const store = createAgentCenterStore(service({

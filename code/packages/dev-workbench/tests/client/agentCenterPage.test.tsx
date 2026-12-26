@@ -339,6 +339,15 @@ describe('Agent Center run center', () => {
     expect(html).toContain('docs/cases.csv:2')
     expect(html).toContain('[REDACTED_PATH]')
     expect(html).not.toMatch(/private|secret123/)
+    const run = view.runs[0]
+    run.events = view.events
+    run.diagnostics[0].message = 'error password=privateDiag'
+    run.latestReport = { state: 'failed', summary: 'docs/result.csv:7 token=privateReport', unresolved: ['/home/private/problem'], createdAt: view.updatedAt }
+    run.resource = { isolationId: 'i', intent: 'test', mode: 'directory', status: 'failed', executionRoot: 'C:/private/root', reportRoot: '', dataRoot: '', createdAt: view.updatedAt }
+    const card = renderToStaticMarkup(<AgentCenterRunCenter projects={[project()]} projectId="p1" view={view} loading={false} onSelectProject={vi.fn()} onRefresh={vi.fn()} onAction={vi.fn()} onRetry={vi.fn()} onOpenTicket={vi.fn()} />)
+    expect(card).not.toMatch(/private|secret123/)
+    expect(card).toContain('docs/result.csv:7')
+    expect(run.resource.executionRoot).toBe('C:/private/root')
   })
 })
 
