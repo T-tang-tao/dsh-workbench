@@ -5,7 +5,7 @@ import type { RequirementActivationEvent, WorkbenchProject } from '../../shared/
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { buildAgentExtensions } from './extensions.ts'
-import { join, relative, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { sameSourceRevision, sourceRevision, type RunSourceLocation } from '../../shared/source-revision.ts'
 import type {
   AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView, MigrationCheckView,
@@ -2431,6 +2431,16 @@ export class SuperagentService {
     if (evalRecord.ticketId !== ticketId || (evalRecord.stage && evalRecord.stage !== ticket.stage)) throw new Error('最近一次 Eval 不属于当前任务阶段')
     await this.assertEvaluationRequirementScope(ticket,evalRecord)
     if (this.store.approvals(ticketId).some(item => item.status === 'pending')) throw new Error('存在待审批事项，不能验收')
+    if (evalRecord.integrationDirectory) {
+      const pinned = evalRecord.integrationDirectory
+      const review = this.store.reviews(ticketId).find(item => item.targetKind === 'integration'
+        && item.assignmentId === evalRecord.assignmentId && evalRecord.reviewIds?.includes(item.reviewId)
+        && item.artifactRevision === pinned.digest && item.result === 'PASS' && !item.commit)
+      if (!review || !sameSourceRevision(pinned, this.store.session(review.sessionId)?.integrationDirectory)
+        || !sameSourceRevision(pinned, await this.integrationDirectory(ticket))) {
+        throw new Error('汇总审核目录快照已变化或不可核验，请重新审核')
+      }
+    }
     const formalBlocker = ticket.stage === 'testing' ? formalTestingBlocker(ticket, this.store.assignments(ticketId), this.store.evals(ticketId)) : undefined
     if (formalBlocker) throw new Error(formalBlocker)
     if (requiredFormalTestingStep(ticket)) {
@@ -3016,7 +3026,9 @@ export class SuperagentService {
       const devStage=['development','testing'].includes(ticketBefore.stage)
       const versionLocation=ticketBefore.versionTarget&&assignment.role!=='review'&&(devStage||candidates)?await this.formalRunSourceLocation(sessionId,ticketBefore.projectId,ticketBefore.projectRoot).catch(()=>undefined):undefined
       const priorFormal=ticketBefore.versionTarget&&candidates&&(ticketBefore.stage==='delivery'||assignment.role==='review')?formalTestingEvaluationForReport(ticketBefore,this.store.assignments(ticketBefore.ticketId),this.store.evals(ticketBefore.ticketId),runLocators):undefined
-      const formalSource = candidates && ticketBefore.versionTarget
+      const formalSource = currentSession?.integrationDirectory
+        ? await this.integrationDirectory(ticketBefore, currentSession.executionRoot)
+        : candidates && ticketBefore.versionTarget
         ? priorFormal ? await this.verifiedVersionFormalSource(ticketBefore,priorFormal) : await sourceRevision(versionLocation)
         : project?.sourceCheckoutPath && project.id === ticketBefore.projectId
         && project.projectRoot && relative(project.projectRoot, ticketBefore.projectRoot) === ''
@@ -3072,6 +3084,7 @@ export class SuperagentService {
         stage: ticketBefore.stage,
         commit: head,
         reviewIds: reviews.filter(item => item.stage === ticketBefore.stage).map(item => item.reviewId),
+        integrationDirectory: currentSession?.integrationDirectory,
         createdAt: now,
       }
       const plan = ticketBefore.plan.map(item => item.id === step?.id
@@ -3294,9 +3307,22 @@ export class SuperagentService {
     }
     let coverage: ReviewCoverageItem[] | undefined
     if (target === 'integration') {
-      if (!input.commit) throw new Error('交付汇总审核必须绑定被审 Commit')
-      if (!head) throw new Error('无法读取仓库当前 Commit')
-      if (input.commit !== head) throw new Error(`审核 Commit ${input.commit.slice(0, 8)} 不是当前 HEAD ${head.slice(0, 8)}，请审核最新提交`)
+      if (session.integrationDirectory) {
+        const lease = assignment.isolationId && this.store.isolation(assignment.isolationId)
+        if (!lease || lease.intent !== 'read' || lease.status !== 'leased' || lease.ticketId !== ticket.ticketId
+          || lease.assignmentId !== assignment.assignmentId || lease.sessionId !== sessionId
+          || lease.isolationId !== session.isolationId || lease.executionRoot !== session.executionRoot
+          || relative(lease.projectRoot, ticket.projectRoot) !== '' || head || input.commit !== undefined
+          || input.artifactRevision !== session.integrationDirectory.digest
+          || !sameSourceRevision(session.integrationDirectory, await this.integrationDirectory(ticket, lease.executionRoot))) {
+          throw new Error('交付汇总审核必须绑定本次只读会话的当前目录摘要，不接受 Commit')
+        }
+        this.assertLiveAuthority(sessionId, ticket.ticketId)
+      } else {
+        if (!input.commit) throw new Error('交付汇总审核必须绑定被审 Commit')
+        if (!head) throw new Error('无法读取仓库当前 Commit')
+        if (input.commit !== head) throw new Error(`审核 Commit ${input.commit.slice(0, 8)} 不是当前 HEAD ${head.slice(0, 8)}，请审核最新提交`)
+      }
       const items = input.coverage ?? []
       if (items.length === 0) throw new Error('交付汇总审核必须提供 AC 覆盖矩阵（coverage）')
       const known = new Set(items.map(item => item.acId))
@@ -3391,6 +3417,24 @@ export class SuperagentService {
       if(!project||project.id!==ticket.projectId||relative(project.projectRoot,ticket.projectRoot)!=='')throw new Error('需求版本的项目范围不一致')
       return this.workbench.activeRequirementBinding!(ticket.projectId,requirementId)
     })
+  }
+
+  /** Use the same registered source as formal runs. An isolated copy must contain
+   * exactly the same tree, including any files overlaid from previous steps. */
+  private async integrationDirectory(ticket: TicketRecord, executionRoot?: string) {
+    if (ticket.versionTarget || await headCommit(ticket.projectRoot)) return undefined
+    const project = await this.workbench.project(ticket.projectId)
+    if (!project?.sourceCheckoutPath || project.id !== ticket.projectId || !project.projectRoot
+      || relative(project.projectRoot, ticket.projectRoot) !== '') return undefined
+    const source = await sourceRevision({ checkoutPath: project.sourceCheckoutPath, projectRoot: project.projectRoot })
+    if (source?.kind !== 'directory') return undefined
+    const subpath = relative(project.projectRoot, source.root)
+    if (isAbsolute(subpath) || subpath === '..' || subpath.startsWith('..' + sep)) return undefined
+    if (executionRoot && relative(project.projectRoot, executionRoot) !== '') {
+      const copy = await sourceRevision({ checkoutPath: resolve(executionRoot, subpath), projectRoot: executionRoot })
+      if (copy?.kind !== 'directory' || copy.digest !== source.digest) return undefined
+    }
+    return source
   }
 
   private async versionTaskHead(ticket:TicketRecord):Promise<string|undefined>{
@@ -4319,7 +4363,7 @@ export class SuperagentService {
     return step?.instruction || ticket.goal
   }
 
-  private workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode: string | undefined, permission: string, executionRoot: string): WorkerPromptResult {
+  private async workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode: string | undefined, permission: string, executionRoot: string): Promise<WorkerPromptResult & Pick<SessionRecord, 'integrationDirectory'>> {
     const stagePlan = stageSteps(ticket)
       .map(item => `- [${item.status ?? 'PENDING'}] ${item.title}（${item.role ?? 'execute'}，${item.agentId}）`)
       .join('\n') || '- 无'
@@ -4330,7 +4374,11 @@ export class SuperagentService {
     const originalInstruction = this.instruction(ticket)
     const directoryReview = step?.role === 'review' && ticket.directoryCodeReview?.stepId === step.id ? ticket.directoryCodeReview : undefined
     const testingPurpose = testingStepPurpose(ticket, step?.id)
-    const instruction = directoryReview
+    const integrationDirectory = step?.role === 'review' && target === 'integration'
+      ? await this.integrationDirectory(ticket, executionRoot) : undefined
+    const instruction = integrationDirectory
+      ? '只读汇总审核当前目录源码及全部验收证据。提交时使用 Host 给出的 artifactRevision，不传 commit。'
+      : directoryReview
       ? '独立审核 Host 固定的目录交付快照，不调用 Git，不修改原项目。'
       : testingPurpose === 'prepare'
         ? originalInstruction + '\n当前仅为测试准备步骤；本步提交实际产物与方案证据，不启动或申报正式 run，不代表测试通过。后续归档必须有正式运行记录。'
@@ -4338,7 +4386,7 @@ export class SuperagentService {
           ? '独立审核本阶段已保存的测试脚本和数据，按测试资产修订提交审核。'
           : originalInstruction
     const review = step?.role === 'review'
-      ? composeReviewerDispatch(target, ticket.ticketId, instruction, testAssets, Boolean(directoryReview))
+      ? composeReviewerDispatch(target, ticket.ticketId, instruction, testAssets, Boolean(directoryReview || integrationDirectory))
       : undefined
     const repairBlock = reviewBrief
       ? ['', '【上一轮审核未通过，必须修复】', reviewBrief, '修复后重新提交证据；如果本阶段还有审核步骤，会由审核 Agent 复审。'].join('\n')
@@ -4370,7 +4418,7 @@ export class SuperagentService {
       ? `来源：${ticket.origin.kind} ${ticket.origin.id}｜${ticket.origin.title}\n来源摘要：${ticket.origin.summary ?? '无'}`
       : '来源：用户对话'
     const teamRules = this.promptBook.teamRulesSnapshot()
-    return buildWorkerPromptWithTrace({
+    const composed = buildWorkerPromptWithTrace({
       ticket,
       agentName,
       permission,
@@ -4380,7 +4428,7 @@ export class SuperagentService {
       origin,
       imported,
       prior,
-      reviewBlock: [review?.text, directoryReview && ('Host 快照 artifactRevision=' + directoryReview.revision + '\n审核文件：\n' + directoryReview.files.join('\n'))].filter(Boolean).join('\n\n'),
+      reviewBlock: [review?.text, integrationDirectory && ('Host 目录摘要 artifactRevision=' + integrationDirectory.digest), directoryReview && ('Host 快照 artifactRevision=' + directoryReview.revision + '\n审核文件：\n' + directoryReview.files.join('\n'))].filter(Boolean).join('\n\n'),
       testAssetReview: directoryReview ? { requiresCommit: false } : testAssets,
       reviewFragments: review?.fragments,
       deepEngineeringReview: isDeepEngineeringDispatch(ticket, currentStep(ticket)),
@@ -4389,6 +4437,7 @@ export class SuperagentService {
       teamRules: teamRules.text,
       teamRulesRevision: teamRules.revision,
     })
+    return { ...composed, integrationDirectory }
   }
   private async writeArtifacts(ticket: TicketRecord, assignmentId: string, prompt: string): Promise<void> {
     const dir = this.artifactDir(ticket)

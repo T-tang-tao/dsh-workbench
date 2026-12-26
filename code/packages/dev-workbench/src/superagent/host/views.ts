@@ -167,7 +167,7 @@ export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketVie
   // In-session read inventory is internal; only cited evidence belongs in the report view.
   const storedSessions = store.sessions(ticket.ticketId)
   const firstEvidenceIndex = Math.max(0, storedSessions.length - 64)
-  const sessions = storedSessions.map(({ auditReads: _auditReads, testAssetReviewFiles: _testAssetReviewFiles, toolEvidence, testAssetWrites, ...item }, index) =>
+  const sessions = storedSessions.map(({ integrationDirectory: _integrationDirectory, auditReads: _auditReads, testAssetReviewFiles: _testAssetReviewFiles, toolEvidence, testAssetWrites, ...item }, index) =>
     index < firstEvidenceIndex ? item : { ...item, toolEvidence, testAssetWrites })
   const storedReports = store.reports(ticket.ticketId)
   const reports = storedReports.map(({ receipt, ...item }) => ({
@@ -175,7 +175,8 @@ export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketVie
     ...(receipt ? { receiptState: receipt.complete ? 'applied' as const : receipt.conflict ? 'conflict' as const : 'pending' as const, receiptError: receipt.conflict } : {}),
   }))
   const candidateEval = ticket.latestEvalId ? store.eval(ticket.latestEvalId) : undefined
-  const evalRecord = candidateEval?.ticketId === ticket.ticketId ? candidateEval : undefined
+  const evalRecord = candidateEval?.ticketId === ticket.ticketId ? { ...candidateEval } : undefined
+  if (evalRecord) delete evalRecord.integrationDirectory
   const settledEvals = store.evals(ticket.ticketId)
   const policy = store.policy(`policy-${ticket.ticketId}-1`)
   return {
