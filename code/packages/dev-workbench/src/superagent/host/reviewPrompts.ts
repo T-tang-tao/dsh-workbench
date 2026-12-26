@@ -20,7 +20,7 @@ export function composeReviewerDispatch(target: ReviewTargetKind, ticketId: stri
       requirement: target === 'requirement' ? 'yes' : undefined,
       code: target === 'code' && !directoryReview && testAssets?.requiresCommit !== false ? 'yes' : undefined,
       testAssets: testAssets ? 'yes' : undefined,
-      directoryReview: directoryReview ? 'yes' : undefined,
+      directoryReview: directoryReview && target === 'code' ? 'yes' : undefined,
       integration: target === 'integration' ? 'yes' : undefined,
       nonRequirement: target !== 'requirement' && !directoryReview && testAssets?.requiresCommit !== false ? 'yes' : undefined,
       nonIntegration: target !== 'integration' && !directoryReview && testAssets?.requiresCommit !== false ? 'yes' : undefined,

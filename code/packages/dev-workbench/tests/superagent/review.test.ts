@@ -144,6 +144,7 @@ describe('submitReview', () => {
   let deliverables: DeliverableRecord[]
   let currentRequirementVersion: string | undefined
   let reviewLease:IsolationRecord|undefined,registeredSource:string|undefined,versionLedger:ReleasesView|undefined
+  let integrationDirectory: import('../../src/shared/source-revision.ts').SourceRevision | undefined
   let requirementEval: import('../../src/superagent/host/schema.ts').EvalRecord | undefined
 
   function makeStore(): Store {
@@ -161,7 +162,7 @@ describe('submitReview', () => {
         requirementScope: requirementEval?.requirementScope, isolationId:reviewLease?.isolationId,
       }),
       session: () => ({
-        sessionId: SESSION, assignmentId: sessionAssignmentId, ticketId: ticket.ticketId,
+        sessionId: SESSION, assignmentId: sessionAssignmentId, ticketId: ticket.ticketId, integrationDirectory,
         agentId: assignmentAgentId, preset: reviewerPreset, status: sessionStatus, isolationId:reviewLease?.isolationId, executionRoot:reviewLease?.executionRoot,
       }),
       isolation:()=>reviewLease,
@@ -170,6 +171,8 @@ describe('submitReview', () => {
       eval: () => requirementEval,
       evals: () => requirementEval ? [requirementEval] : [],
       approvals: () => [],
+      config: () => undefined,
+      settledReports: () => [],
       pendingReports: () => [],
       reports: () => [],
       deliverables: () => [...deliverables],
@@ -210,6 +213,7 @@ describe('submitReview', () => {
     events = []
     deliverables = []
     currentRequirementVersion = undefined
+    integrationDirectory = undefined
     requirementEval = undefined
     reviewLease=undefined;registeredSource=undefined;versionLedger=undefined
     assignmentRole = 'review'
@@ -391,6 +395,54 @@ describe('submitReview', () => {
     const service=makeService() as unknown as {advanceTicket(id:string,actor:'human'):Promise<unknown>}
     await expect(service.advanceTicket(ticket.ticketId,'human')).rejects.toThrow(/需求生效版本已变化/)
     expect(ticket.status).toBe('REVIEW');expect(requirementEval.gate).toBe('PASS');expect(requirementEval.requirementScope?.bindings[0].versionId).toBe('rv-reviewed')
+  })
+
+  it('pins the real no-Git directory at dispatch and rejects drift in either copy', async () => {
+    const projectRoot = await mkdtemp(join(tmpdir(), 'sa-directory-'))
+    try {
+      registeredSource = join(projectRoot, 'code')
+      const copy = join(projectRoot, 'isolated')
+      for (const dir of [registeredSource, join(copy, 'code')]) {
+        await mkdir(dir, { recursive: true })
+        await writeFile(join(dir, 'app.ts'), 'original')
+      }
+      assignmentStage = 'delivery'
+      ticket = makeTicket({ projectRoot, stage: 'delivery', stages: [{ name: 'delivery', status: 'RUNNING' }],
+        acceptance: [{ acId: 'AC-1', text: 'a', status: 'pending' }],
+        plan: [{ id: 'step-review', title: '交付汇总审核', stage: 'delivery', agentId: 'agent-code-reviewer',
+          instruction: '汇总审核', role: 'review', reviewTarget: 'integration', status: 'RUNNING' }] })
+      reviewLease = { isolationId: 'iso', ticketId: ticket.ticketId, assignmentId: 'asg-1', sessionId: SESSION,
+        projectRoot, executionRoot: copy, dataRoot: join(root, 'data'), reportRoot: join(root, 'reports'),
+        env: {}, intent: 'read', mode: 'directory', status: 'leased', cleanup: 'on-complete', createdAt: 'x' }
+      const service = makeService()
+      const prompt = await service['workerPrompt'](ticket, 'asg-1', 'Reviewer', undefined, 'read', copy)
+      integrationDirectory = prompt.integrationDirectory
+      expect(integrationDirectory?.kind).toBe('directory')
+      expect(prompt.text).toContain('artifactRevision=' + integrationDirectory?.digest)
+      expect(prompt.text).not.toContain('commit="<当前 HEAD 的完整 SHA>"')
+      const request = input({ targetKind: 'integration', commit: undefined, artifactRevision: integrationDirectory?.digest,
+        coverage: [{ acId: 'AC-1', status: 'covered' }] })
+      const submit = (over = {}) => service.submitReview({ ...request, ...over } as never, SESSION)
+      await expect(submit({ commit: 'a'.repeat(40) })).rejects.toThrow(/目录摘要/)
+      await expect(submit({ artifactRevision: 'b'.repeat(64) })).rejects.toThrow(/目录摘要/)
+      await expect(submit({ coverage: [] })).rejects.toThrow(/覆盖|验收标准/)
+      for (const dir of [registeredSource, join(copy, 'code')]) {
+        await writeFile(join(dir, 'app.ts'), 'changed')
+        await expect(submit()).rejects.toThrow(/目录摘要/)
+        await writeFile(join(dir, 'app.ts'), 'original')
+      }
+      expect(reviews).toHaveLength(0)
+      await submit()
+      expect(reviews[0]?.artifactRevision).toBe(integrationDirectory?.digest)
+      expect(reviews[0]?.commit).toBeUndefined()
+      ticket = { ...ticket, status: 'REVIEW', latestEvalId: 'eval-directory' }
+      requirementEval = { evalId: 'eval-directory', ticketId: ticket.ticketId, assignmentId: 'asg-1',
+        stage: 'delivery', gate: 'PASS', summary: 'OK', checks: [], createdAt: 'x',
+        reviewIds: [reviews[0]!.reviewId], integrationDirectory }
+      await writeFile(join(registeredSource, 'app.ts'), 'modified after review')
+      await expect(service['advanceTicket'](ticket.ticketId, 'human')).rejects.toThrow(/目录快照已变化/)
+      expect(ticket.status).toBe('REVIEW')
+    } finally { await rm(projectRoot, { recursive: true, force: true }) }
   })
 
   it('accepts an integration review only with a full AC coverage matrix', async () => {

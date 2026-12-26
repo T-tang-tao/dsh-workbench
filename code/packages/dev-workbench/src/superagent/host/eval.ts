@@ -130,7 +130,7 @@ export const CHECK_CONTRACTS: readonly CheckContract[] = [
   { name: CHECK_NAMES.testAssetReviewRevision, rule: '审核绑定文件资产时，artifactRevision 必须等于 Host 重新核验的资产摘要。' },
   { name: CHECK_NAMES.integrationReview, rule: '仅当策略要求交付汇总审核（requiredReviews 含 integration）时判定：最近一次 integration 审核的 result 必须是 PASS，且 findings 里没有 BLOCKER/CRITICAL/MAJOR。' },
   { name: CHECK_NAMES.integrationCoverage, rule: '仅当策略要求交付汇总审核时判定：汇总审核 coverage 里每条验收标准的 status 必须是 covered。' },
-  { name: CHECK_NAMES.integrationCommit, rule: '仅当策略要求交付汇总审核时判定：汇总审核的 commit 必须等于当前仓库 HEAD。' },
+  { name: CHECK_NAMES.integrationCommit, rule: '仅当策略要求交付汇总审核时判定：Git 汇总审核绑定当前 HEAD；无 Git 审核绑定本会话固定的源码目录与当前摘要。' },
 ]
 
 /**
@@ -357,14 +357,25 @@ export function evaluate(input: EvalInput): EvalResult {
       : uncovered.length === 0
         ? `全部 ${input.ticket.acceptance.length} 条验收标准都有覆盖证据`
         : `未覆盖或覆盖不足的验收标准：${uncovered.map(item => item.acId).join(', ')}`)
-    const commitOk = Boolean(review?.commit && input.headCommit) && review?.commit === input.headCommit
-    add('integration-commit', commitOk, commitOk
-      ? `汇总审核绑定提交 ${input.headCommit}`
-      : !review?.commit
-        ? '交付汇总审核没有绑定 Commit'
-        : !input.headCommit
-          ? '无法读取当前仓库 HEAD，不能确认汇总审核对应最新提交'
-          : `汇总审核提交 ${review.commit} 与当前 HEAD ${input.headCommit} 不一致，需要重新审核`)
+    const directory = input.session?.integrationDirectory
+    if (directory || input.formalSource?.kind === 'directory') {
+      const matches = directory?.kind === 'directory' && !input.ticket.versionTarget && !input.headCommit
+        && sameSourceRevision(directory, input.formalSource)
+        && review?.ticketId === input.ticket.ticketId && review.assignmentId === input.assignment?.assignmentId
+        && review.sessionId === input.session?.sessionId && review.commit === undefined
+        && review.artifactRevision === directory.digest
+      add('integration-commit', Boolean(matches), matches
+        ? '汇总审核绑定当前目录快照' : '汇总审核未绑定本次会话的当前目录快照，请重新审核')
+    } else {
+      const commitOk = Boolean(review?.commit && input.headCommit) && review?.commit === input.headCommit
+      add('integration-commit', commitOk, commitOk
+        ? `汇总审核绑定提交 ${input.headCommit}`
+        : !review?.commit
+          ? '交付汇总审核没有绑定 Commit'
+          : !input.headCommit
+            ? '无法读取当前仓库 HEAD，不能确认汇总审核对应最新提交'
+            : `汇总审核提交 ${review.commit} 与当前 HEAD ${input.headCommit} 不一致，需要重新审核`)
+    }
   }
 
   const failed = checks.filter(check => !check.ok)

@@ -202,7 +202,7 @@ export function reviewOutcome(
     if (blocking.length > 0) return 'NEEDS_FIX'
   }
   // 汇总审核绑定当时的 HEAD：交付后在旧提交上做的汇总审核不能放行。
-  if (target === 'integration' && review.commit && head && review.commit !== head) return 'STALE'
+  if (target === 'integration' && (head ? review.commit !== head : review.commit || !review.artifactRevision)) return 'STALE'
   return 'PASS'
 }
 
