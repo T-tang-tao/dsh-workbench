@@ -204,6 +204,7 @@ export async function value<T>(request: Promise<RemoteResult<T>>): Promise<T> {
 /** 宿主/Runtime 抛出的内部错误里有一部分是英文原文（storage domain、git、quality gate 等），
  *  直接渲染会把内部实现细节暴露给用户。这里按已知模式改写成可读中文，原文留在控制台便于排查。 */
 const errorPatterns: { pattern: RegExp; text: (match: RegExpMatchArray) => string }[] = [
+  { pattern: /^(?:[\w$]+\.)?(?:api|service)\d*\.[\w$]+ is not a function$/, text: () => '当前服务未提供此功能。请刷新页面，若仍不可用，请核对客户端与宿主版本。' },
   { pattern: /domain '([^']+)' is already open/i, text: () => '工作台状态存储已被占用，部分写操作可能失败；刷新页面可恢复。' },
   { pattern: /Scenario composition revision conflict: workspace=\d+, project=\d+/i, text: () => '场景组合已在其他页面更新，本次保存未生效。请重新读取最新组合后重试。' },
   { pattern: /Impact revision conflict[^\n]*/i, text: () => '影响分析版本已过期（后台刚刚更新过扫描结果），请稍后重试保存。' },

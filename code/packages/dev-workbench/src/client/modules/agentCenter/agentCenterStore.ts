@@ -1,3 +1,4 @@
+import { errorText as messageOf } from '../../api.js'
 import type { BoardView, ProjectOption, ProjectWorkflow, RunCenterView, TicketDetailView, VersionHandoffInput } from '../../../superagent/shared/api.ts'
 import type { AgentCenterService } from '../../../superagent/client/agentCenter.ts'
 import { mergeWorkspaceHealth, summarizeProject, tasksOf, type ProjectFleetSummary, type ProjectSummaryView, type WorkspaceHealthView } from './agentCenterView.ts'
@@ -49,10 +50,6 @@ export interface AgentCenterSnapshot {
 }
 
 const NOTICE_MS = 6000
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
 
 function nowIso(): string {
   return new Date().toISOString()

@@ -7,6 +7,18 @@ import { scenarioRegistry } from '../../src/scenarios/builtins.js'
 import { Pagination, Status } from '../../src/client/ui.js'
 
 describe('error localisation patterns', () => {
+  it('explains unavailable Host methods without masking unrelated failures', () => {
+    for (const call of ['api.gitEnvCheck', 'this.api.releases', 'store2.api.files', 'this.service.boards', 'service2.runCenter']) {
+      const hint = errorText(new TypeError(call + ' is not a function'))
+      expect(hint).toContain('刷新')
+      expect(hint).toContain('宿主版本')
+      expect(hint).not.toContain(call)
+    }
+    for (const message of ['local.format is not a function', '无权读取项目', 'api.files is not a function in example']) {
+      expect(errorText(message)).toBe(message)
+    }
+  })
+
   it('turns a missing interpreter into an actionable Chinese hint', () => {
     const text = errorText('subprocess-local: command "python3.13" was not found on PATH')
     expect(text).toContain('找不到可执行命令「python3.13」')

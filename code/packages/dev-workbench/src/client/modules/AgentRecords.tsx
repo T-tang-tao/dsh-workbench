@@ -29,7 +29,7 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
   const load = useCallback(() => {
     const token = ++generation.current
     setLoading(true); setError('')
-    void value(store.api.tasks())
+    void Promise.resolve().then(() => value(store.api.tasks()))
       .then(rows => { if (token === generation.current) setTasks(rows) })
       .catch(cause => { if (token === generation.current) { setTasks(undefined); setError(errorText(cause)) } })
       .finally(() => { if (token === generation.current) setLoading(false) })
@@ -43,7 +43,7 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
   const loadInits = useCallback(() => {
     const token = ++initGeneration.current
     setInitLoading(true); setInitError('')
-    void value(store.api.projectInitRecords())
+    void Promise.resolve().then(() => value(store.api.projectInitRecords()))
       .then(rows => { if (token === initGeneration.current) setInits(rows) })
       .catch(cause => { if (token === initGeneration.current) { setInits(undefined); setInitError(errorText(cause)) } })
       .finally(() => { if (token === initGeneration.current) setInitLoading(false) })

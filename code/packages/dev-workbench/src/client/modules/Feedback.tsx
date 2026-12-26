@@ -86,7 +86,7 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
     if (!projectId) { setView(undefined); return }
     let live = true
     setView(undefined); setLoadError(''); setActionError(''); setNotice(''); setBusy('load')
-    void value(store.api.issuesSettings(projectId)).then(result => {
+    void Promise.resolve().then(() => value(store.api.issuesSettings(projectId))).then(result => {
       if (!live) return
       setView(result); setMode(result.settings.mode); setInterval(String(result.settings.intervalMinutes))
       setRepository(result.settings.repository); setLabels(result.settings.labels.join(', '))
