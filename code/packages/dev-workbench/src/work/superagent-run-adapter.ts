@@ -21,6 +21,12 @@ export interface SuperagentRunProjection {
   }[]
 }
 
+function failureStatus(session: LegacySuperagentExecutionSnapshot['sessions'][number] | undefined): RunStatus | undefined {
+  return session?.status === 'FAILED' ? 'failed'
+    : session?.status === 'TIMED_OUT' ? 'timed_out'
+      : session?.status === 'INTERRUPTED' ? 'interrupted'
+        : session?.status === 'CANCELLED' ? 'canceled' : undefined
+}
 /** Translate the SuperAgent ledger into Run facts without copying source content or mutating Ticket records. */
 export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecutionSnapshot): SuperagentRunProjection {
   if (!run.ticketId || snapshot.ticket.ticketId !== run.ticketId) return { evidence: [] }
@@ -37,8 +43,20 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
   if (boundAssignmentId && !assignment) return { evidence: [] }
 
   // A retry can reuse an Assignment. Never rebind an existing Run to its newer Session.
-  if (run.sessionId && (!boundSession || boundSession.assignmentId !== assignment?.assignmentId
-    || (assignment.currentSessionId && assignment.currentSessionId !== run.sessionId))) return { evidence: [] }
+  if (run.sessionId && (!boundSession || boundSession.assignmentId !== assignment?.assignmentId)) return { evidence: [] }
+  if (boundSession && assignment?.currentSessionId && assignment.currentSessionId !== run.sessionId) {
+    // A refresh may have missed the original failure before another Session was launched.
+    // Only settle a still-active Run from that exact old Session, never the new Assignment state.
+    const targetStatus = failureStatus(boundSession)
+    if (!targetStatus || !['queued', 'starting', 'running'].includes(run.status)) return { evidence: [] }
+    return {
+      targetStatus,
+      ...(!run.startedAt && boundSession.startedAt ? { startedAt: boundSession.startedAt } : {}),
+      ...(!run.endedAt && boundSession.endedAt ? { endedAt: boundSession.endedAt } : {}),
+      ...(boundSession.error ? { errorSummary: boundSession.error } : {}),
+      evidence: [],
+    }
+  }
 
   const claimedSessionId = assignment?.currentSessionId
     ?? (assignment && boundSession?.assignmentId === assignment.assignmentId ? boundSession?.sessionId : undefined)
@@ -55,10 +73,9 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
             : endReason === 'TIMEOUT' ? 'timed_out'
               : undefined
   }
-  if (!targetStatus && (session?.status === 'FAILED' || session?.status === 'TIMED_OUT' || session?.status === 'INTERRUPTED' || session?.status === 'CANCELLED')) {
-    targetStatus = session.status === 'FAILED' ? 'failed'
-      : session.status === 'TIMED_OUT' ? 'timed_out'
-        : session.status === 'INTERRUPTED' ? 'interrupted' : 'canceled'
+  const sessionFailure = failureStatus(session)
+  if (!targetStatus && sessionFailure) {
+    targetStatus = sessionFailure
   } else if (!targetStatus && (assignment?.status === 'RUNNING' || session?.status === 'RUNNING')) {
     targetStatus = 'running'
   } else if (!targetStatus && (assignment?.status === 'DISPATCHING' || session?.status === 'STARTING')) {

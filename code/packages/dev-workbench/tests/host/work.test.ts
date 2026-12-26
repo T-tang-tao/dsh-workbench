@@ -299,6 +299,25 @@ describe('TestWorkbench Work Remote methods', () => {
     }
     const refreshed = await host.refreshWorkAgentRun(work.workId, run.runId)
     expect(refreshed.evidenceRefs.map(item => item.kind)).toEqual(['report', 'eval', 'review'])
+    // Agent Center retries the same Assignment before Work has observed the original terminal state.
+    current = {
+      ...current,
+      assignments: [{ ...running.assignments[0]!, currentSessionId: 'session-agent-2', status: 'RUNNING' }],
+      sessions: [
+        { ...running.sessions[0]!, status: 'FAILED', endedAt: '2026-11-18T10:06:00.000Z', error: 'original failure' },
+        { ...running.sessions[0]!, sessionId: 'session-agent-2', startedAt: '2026-11-18T10:07:00.000Z', error: 'new failure must not leak' },
+      ],
+      reports: [...current.reports, {
+        reportId: 'report-agent-2', assignmentId: 'assignment-agent-1', sessionId: 'session-agent-2',
+        state: 'ready', createdAt: '2026-11-18T10:08:00.000Z',
+      }],
+    }
+    const settled = await host.refreshWorkAgentRun(work.workId, run.runId)
+    expect(settled).toMatchObject({ status: 'failed', sessionId: 'session-agent-1', assignmentId: 'assignment-agent-1',
+      endedAt: '2026-11-18T10:06:00.000Z', errorSummary: 'original failure' })
+    expect(settled.evidenceRefs).toEqual(refreshed.evidenceRefs)
+    expect(await host.getWorkRun(work.workId, run.runId)).toEqual(settled)
+    expect(await host.refreshWorkAgentRun(work.workId, run.runId)).toEqual(settled)
   })
 
 })

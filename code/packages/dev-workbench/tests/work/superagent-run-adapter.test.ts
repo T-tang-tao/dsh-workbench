@@ -60,6 +60,30 @@ describe('SuperAgent Run adapter', () => {
     expect(projectSuperagentRun(pinned, source)).toEqual({ evidence: [] })
   })
 
+  it.each([
+    ['FAILED', 'failed'], ['TIMED_OUT', 'timed_out'], ['INTERRUPTED', 'interrupted'], ['CANCELLED', 'canceled'],
+  ] as const)('settles an unrefreshed Run from its bound %s Session after reassignment to another Session', (sessionStatus, runStatus) => {
+    const source = snapshot()
+    const first = source.sessions[0]!
+    first.status = sessionStatus
+    first.endedAt = '2026-11-18T10:02:00.000Z'
+    first.error = 'original session failure'
+    source.assignments[0]!.currentSessionId = 'retry'
+    source.assignments[0]!.status = 'RUNNING'
+    source.sessions.push({ ...first, sessionId: 'retry', status: 'RUNNING', endedAt: undefined, error: 'new session error' })
+    source.reports.push({ reportId: 'new-report', assignmentId: first.assignmentId, sessionId: 'retry', state: 'ready', createdAt: '2026-11-18T10:04:00.000Z' })
+    const pinned = run({ status: 'running', assignmentId: first.assignmentId, sessionId: first.sessionId, startedAt: first.startedAt })
+    expect(projectSuperagentRun(pinned, source)).toEqual({ targetStatus: runStatus, endedAt: first.endedAt, errorSummary: 'original session failure', evidence: [] })
+    expect(projectSuperagentRun({ ...pinned, status: 'failed' }, source)).toEqual({ evidence: [] })
+  })
+
+  it.each(['SUCCEEDED', 'RUNNING', 'STARTING'] as const)('does not infer a terminal Run outcome from a superseded %s Session', status => {
+    const source = snapshot()
+    source.sessions[0]!.status = status
+    source.assignments[0]!.currentSessionId = 'retry'
+    source.sessions.push({ ...source.sessions[0]!, sessionId: 'retry', status: 'FAILED' })
+    expect(projectSuperagentRun(run({ status: 'running', assignmentId: 'assignment-1', sessionId: 'session-1' }), source)).toEqual({ evidence: [] })
+  })
   it('records a matched scenario dispatch once without fabricating legacy evidence', () => {
     const source = snapshot()
     const trace = { planFingerprint: 'a'.repeat(64), stepId: 'step-1', scenarioIds: ['testing'], agentId: 'agent-test-developer', preset: 'dev-workbench' }
