@@ -724,3 +724,67 @@ it.skipIf(!browser)('keeps the currently selected Work visible when an older res
     expect(JSON.parse(raw!)).toEqual({before:true,after:true,oldVisible:false,calls:[{workId:'a',expectedRevision:5}]})
   }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
 },25000)
+
+it.skipIf(!browser)('checks source revision without leaking a previous project or assuming freshness', async () => {
+  const work=join(root,'packages/dev-workbench'),scratch=join(root,'..','tmp','fix180ui','scratch')
+  await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'source-'));const target=join(home,'fixture.html')
+  try {
+    const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
+      "import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {WorkCenter} from './src/client/WorkCenter.tsx';",
+      `
+      const calls = [], projects = [{id:'alpha'}, {id:'beta'}, {id:'duplicate'}, {id:'wrong'}], ok = value => ({ok:true,value})
+      const data = { a:['alpha','1'], b:['beta','1'], c:['missing','1'], d:['beta',undefined], e:['beta','2'], f:['duplicate','2'], g:['wrong','2'] }
+      const items = Object.entries(data).map(([id,[projectId,sourceRevision]])=>({
+        workId:id, title:id, goal:id, description:'', status:'draft', priority:'normal',
+        origin:{kind:'project_asset',sourceId:'R',sourceType:'requirement',sourceRevision,sourceRef:{assetId:'R',assetType:'requirement',projectId}},
+        projectLinks:[{projectId,relationType:'source'}],projectLinkHistory:[],plans:[],steps:[],planDecisions:[],
+        runs:[],artifacts:[],artifactDecisions:[],artifactPromotions:[],revision:1,statusHistory:[],labels:[],
+        createdBy:'user',createdAt:'2026-12-24T00:00:00Z',updatedAt:'2026-12-24T00:00:00Z'
+      }))
+      let finish
+      const api = new Proxy({
+        getWork:async id=>ok(items.find(w=>w.workId===id)), listWorkPage:async()=>ok({items,total:items.length,hasMore:false,executionLinks:[]}),
+        workspace:async()=>ok({projects}), listWorkRunsPage:async()=>ok({items:[],total:0,hasMore:false}), getUiDesignCapabilities:async()=>ok(undefined),
+        assets:async projectId=>{
+          calls.push(projectId)
+          if(projectId==='alpha')await new Promise(resolve=>finish=resolve)
+          if(projectId==='duplicate')return ok({projectId,requirements:[{id:'R',revision:2},{id:'R',revision:3}]})
+          if(projectId==='wrong')return ok({projectId:'beta',requirements:[{id:'R',revision:2}]})
+          return ok({projectId,requirements:[{id:'R',revision:projectId==='beta'?2:99}]})
+        }
+      },{get:(o,k)=>o[k]??(async()=>ok([]))})
+      const root=createRoot(document.querySelector('main'))
+      const show=async id=>{
+        root.render(<WorkCenter api={api} projects={projects} initialWorkId={id} workspaceRoot="source-fixture"/>)
+        await new Promise(resolve=>setTimeout(resolve,300))
+      }
+      const status=()=>document.querySelector('.twb-work-source-revision')?.textContent||''
+      ;(async()=>{
+        await show('a'); await show('b'); finish?.()
+        await new Promise(resolve=>setTimeout(resolve,100))
+        const stale=status()
+        await show('c');const removed=status()
+        await show('d');const legacy=status()
+        await show('e');const same=status()
+        await show('f');const duplicate=status()
+        await show('g');const wrong=status()
+        document.querySelector('#result').textContent=JSON.stringify({calls,stale,removed,legacy,same,duplicate,wrong})
+      })()
+      `,
+    ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
+    const css=await readFile(join(root,'packages/dev-workbench/src/client/styles.css'),'utf8')
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><main class="twb twb-page"></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>','utf8')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--window-size=1200,800','--virtual-time-budget=5000','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+    const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy()
+    const result = JSON.parse(raw!)
+    expect(result.stale).toContain('来源已过期')
+    expect(result.stale).toContain('1 → 2')
+    expect(result.stale).not.toContain('99')
+    expect(result.removed).toContain('未核实')
+    expect(result.legacy).toContain('未记录')
+    expect(result.same).toContain('修订一致')
+    expect(result.duplicate).toContain('未核实')
+    expect(result.wrong).toContain('未核实')
+    expect(result.calls).toEqual(['alpha', 'beta', 'beta', 'duplicate', 'wrong'])
+  } finally { await rm(home,{recursive:true,force:true,maxRetries:5}) }
+}, 30000)
