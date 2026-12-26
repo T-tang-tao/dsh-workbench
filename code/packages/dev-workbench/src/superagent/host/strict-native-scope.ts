@@ -2,6 +2,9 @@ import { lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { SessionIdentity, Denial } from './policy.ts'
 import type { Store } from './store.ts'
+import type { TicketRecord } from './schema.ts'
+import type { PlanStep } from '../shared/api.ts'
+import { isTestDevelopmentStep } from './test-development.ts'
 
 /** Bounded native tool mode is deliberately not an OS sandbox. Unrestricted subprocess reads cannot be fenced by argv regexes. */
 const skills = new Set(['assertion-check','env-check','error-retry','log-analysis','product-doc-writing','report-template','requirement-writing','role-definition','test-design','test-workflow','traceability'])
@@ -68,4 +71,10 @@ export function strictNativeDenial(store:Store,identity:SessionIdentity,tool:str
     return scopedFile(lease.executionRoot,args.file_path,tool==='write')?undefined:deny('严格工具范围：文件必须位于当前执行租约内且为普通文件')
   }
   return deny('严格工具范围：通用命令、递归扫描或未登记工具需要独立的读隔离执行环境')
+}
+
+/** Capability preflight only: never grant execution, or treat a configuration flag as proof of OS isolation. */
+export function strictDevelopmentBlocker(strict: boolean, ticket: TicketRecord, step?: PlanStep): string | undefined {
+  if (!strict || ticket.stage !== 'development' || step?.role === 'review' || isTestDevelopmentStep(ticket, step)) return undefined
+  return '严格工具范围：普通开发需要 Git、自测与可审计交付证据，当前缺少经验证的独立受限执行器；保留现场，不派发 Worker。'
 }

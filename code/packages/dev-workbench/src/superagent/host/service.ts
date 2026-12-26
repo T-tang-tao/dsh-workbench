@@ -51,6 +51,7 @@ import { deepEngineeringReportSchema } from './schema.ts'
 import { normalizeAuditScope, readAuditSource, TECHNICAL_AUDIT } from './technical-audit.ts'
 import { isTestDevelopmentStep, testAssetReviewFiles, testAssetReviewManifest, testAssetReviewScope, TEST_ASSET_TOOL, type TestAssetToolRequest } from './test-development.ts'
 import { Dispatcher } from './dispatch.ts'
+import { strictDevelopmentBlocker } from './strict-native-scope.ts'
 import { SessionMonitor, type ObservedSessionEvent } from './monitor.ts'
 import { PolicyEngine, type SessionIdentity } from './policy.ts'
 import { Runtime } from './runtime.ts'
@@ -1756,6 +1757,13 @@ export class SuperagentService {
     return updated
   }
 
+  private async assertStrictDevelopmentCapability(ticket: TicketRecord, step = currentStep(ticket)): Promise<void> {
+    const blocker = strictDevelopmentBlocker(this.config.strictNativeToolScope, ticket, step)
+    if (!blocker) return
+    await this.store.appendEvent(ticket.ticketId, 'ticket.auto-gated', blocker)
+    throw codedError('STRICT_EXECUTOR_REQUIRED', blocker)
+  }
+
   async startTicket(ticketId: string): Promise<TicketView> {
     this.assertReportSettled(ticketId)
     let ticket = this.mustTicket(ticketId)
@@ -1765,6 +1773,7 @@ export class SuperagentService {
     if (ticket.status !== 'READY') throw new Error(`Ticket 当前状态 ${ticket.status}，不能启动`)
     await this.assertFreshScenarioComposition(ticket)
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
+    await this.assertStrictDevelopmentCapability(ticket, nextPendingStep(ticket) ?? currentStep(ticket))
     ticket = await this.bindRequirementFollowupBeforeStart(ticket)
     const policy = this.projectPolicy(ticket.projectId)
     const reviewed = applyReviewPolicy(ticket.plan, policy, true)
@@ -1805,7 +1814,7 @@ export class SuperagentService {
     }
     if (ticket.activeAssignmentId && this.store.assignment(ticket.activeAssignmentId)?.status === 'RUNNING') throw new Error('Ticket 已有正在执行的 Assignment')
     try {
-      await this.slots.reserve(ticketId, 'start', () => {
+      await this.slots.reserve(ticketId, 'start', async () => {
         const latest = this.mustTicket(ticketId)
         if (latest.status !== 'READY') throw new Error('任务不再待启动，请刷新后处理')
         if (ticket.scenarioComposition && latest.revision !== ticket.revision) {
@@ -1814,6 +1823,7 @@ export class SuperagentService {
         if (latest.activeAssignmentId && this.store.assignment(latest.activeAssignmentId)?.status === 'RUNNING') {
           throw new Error('Ticket 已有正在执行的 Assignment')
         }
+        await this.assertStrictDevelopmentCapability(latest)
         if (this.waitsForProjectWriteLease(latest)) {
           throw codedError(PROJECT_WRITE_BUSY, '项目写入租约未释放')
         }
@@ -2147,6 +2157,10 @@ export class SuperagentService {
     await this.assertFreshScenarioComposition(ticket)
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     const latest = this.store.assignments(ticketId).at(-1)
+    if (mode === 'reassign' || !latest || latest.role !== 'review') {
+      const originalStep = mode !== 'reassign' && latest?.stepId ? ticket.plan.find(step => step.id === latest.stepId) : currentStep(ticket)
+      await this.assertStrictDevelopmentCapability(ticket, originalStep)
+    }
     const receipt=ticket.versionHandoff
     // An explicitly received task may contain historical terminal assignments from
     // the old Host. Do not try to control that remote Session. Only allow a new
@@ -2205,6 +2219,7 @@ export class SuperagentService {
         || (originalStep.role ?? 'execute') !== (original.role ?? 'execute'))) {
         throw new Error('原 Assignment 的步骤已被改变，拒绝恢复')
       }
+      if (original.role !== 'review') await this.assertStrictDevelopmentCapability(current, originalStep)
       const gate = reviewDispatchGate(nextPendingStep(current), this.projectPolicy(current.projectId))
       if (gate) throw new Error(gate)
       await this.dispatcher.relaunch(current, original, retry.mode)

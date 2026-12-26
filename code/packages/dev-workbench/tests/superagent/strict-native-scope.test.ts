@@ -5,6 +5,10 @@ import { describe, expect, it } from 'vitest'
 import { PolicyEngine } from '../../src/superagent/host/policy.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
 import type { Store } from '../../src/superagent/host/store.ts'
+import type { TicketRecord } from '../../src/superagent/host/schema.ts'
+import type { PlanStep } from '../../src/superagent/shared/api.ts'
+import { strictDevelopmentBlocker } from '../../src/superagent/host/strict-native-scope.ts'
+import { TEST_DEVELOPMENT_AGENT } from '../../src/superagent/host/agents.ts'
 
 const worker = {sessionId:'sa-worker-strict',ticketId:'T',assignmentId:'A',agentId:'agent-developer',role:'worker' as const,preset:'development-engineer'}
 const fixture = (root:string, stage='development', strict=true) => {
@@ -31,7 +35,7 @@ describe('strict native tool scope (not an OS read sandbox)',()=>{
       reject(engine,'write',{file_path:outside,content:'x'});reject(engine,'write',{file_path:join(root,'.git'),content:'x'})
       expect(engine.check(worker.sessionId,'dsh_dev_get_project',{projectId:'P'})).toBeUndefined();reject(engine,'dsh_dev_get_project',{projectId:'Q'});reject(engine,'dsh_dev_get_project',{projectId:'P',workspaceRoot:other});reject(engine,'dsh_dev_get_workspace',{});reject(engine,'dsh_dev_collect_cases',{projectId:'P'})
       expect(engine.check(worker.sessionId,'skill',{name:'requirement-writing'})).toBeUndefined();reject(engine,'skill',{name:'unrelated-private-skill'})
-      reject(engine,'dsh_superagent_git',{ticketId:'T',op:'push'}) // host Git requires separate execution authorization
+      for (const op of ['status','diff','commit','push']) reject(engine,'dsh_superagent_git',{ticketId:'T',op}) // host Git requires separate execution authorization
       lease.status='released';reject(engine,'read',{file_path:inside});lease.status='leased';assignment.status='PAUSED';reject(engine,'read',{file_path:inside});assignment.status='RUNNING';ticket.status='PAUSED';reject(engine,'read',{file_path:inside})
     }finally{rmSync(temp,{recursive:true,force:true})}
   })
@@ -59,4 +63,20 @@ describe('strict native tool scope (not an OS read sandbox)',()=>{
     expect(engine.check('sa-control','dsh_dev_get_project',{projectId:'P',workspaceRoot:'other'})?.hard).toBe(true)
     expect(engine.check('sa-control','read',{file_path:'unscoped'})?.hard).toBe(true)
   })
+})
+
+it('keeps preflight limited to ordinary development without granting any new tool capability', () => {
+  const step: PlanStep = { id: 's', title: 'Develop', instruction: 'Implement', stage: 'development', agentId: 'agent-developer', role: 'execute' }
+  const ticket = { stage: 'development', kind: 'requirement' } as TicketRecord
+  expect(strictDevelopmentBlocker(true, ticket, step)).toMatch(/受限执行器/)
+  expect(strictDevelopmentBlocker(true, ticket)).toMatch(/受限执行器/)
+  expect(strictDevelopmentBlocker(false, ticket, step)).toBeUndefined()
+  expect(strictDevelopmentBlocker(true, { ...ticket, stage: 'requirements' })).toBeUndefined()
+  expect(strictDevelopmentBlocker(true, ticket, { ...step, role: 'review' })).toBeUndefined()
+  const assetStep = { ...step, agentId: TEST_DEVELOPMENT_AGENT.agentId }
+  const assetTicket = { ...ticket, kind: 'automation', scenarioComposition: {
+    steps: [{ stepId: step.id, agentId: TEST_DEVELOPMENT_AGENT.agentId, preset: TEST_DEVELOPMENT_AGENT.preset, scenarioIds: ['testing'] }],
+  } } as TicketRecord
+  expect(strictDevelopmentBlocker(true, assetTicket, assetStep)).toBeUndefined()
+  expect(strictDevelopmentBlocker(true, { ...assetTicket, scenarioComposition: undefined }, assetStep)).toMatch(/受限执行器/)
 })

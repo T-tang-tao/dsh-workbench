@@ -130,6 +130,7 @@ describe('retry fail-closed', () => {
   let releaseError: Error | undefined
   let ensureError: Error | undefined
   let checkpointPaths: string[]
+  let config: typeof DEFAULT_CONFIG
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'sa-retry-fc-'))
@@ -144,7 +145,7 @@ describe('retry fail-closed', () => {
     ensureError = undefined
     checkpointPaths = ['code/tests/test_login.py']
 
-    const config = { ...DEFAULT_CONFIG, maxConcurrentWorkers: 3, artifactsSubdir: '.dev-workbench/superagent' }
+    config = { ...DEFAULT_CONFIG, maxConcurrentWorkers: 3, artifactsSubdir: '.dev-workbench/superagent' }
     const project = { id: 'demo', name: 'Demo', projectRoot: root }
     const workbench = {
       available: () => true,
@@ -199,6 +200,60 @@ describe('retry fail-closed', () => {
     await store.putSession(sessionOf())
     await store.putIsolation(isolationOf(root))
   }
+
+  it('refuses ordinary development before creating an attempt in strict mode without an isolated executor', async () => {
+    config.strictNativeToolScope = true
+    const ticket = ticketOf(root)
+    const id = ticket.ticketId
+    await store.putTicket({ ...ticket, status: 'READY', stage: 'development', attempt: 0, activeAssignmentId: undefined,
+      stages: ticket.stages.map(stage => ({ ...stage, status: stage.name === 'requirements' || stage.name === 'design' ? 'PASSED' : stage.name === 'development' ? 'READY' : 'PENDING' })),
+      plan: [{ id: 'dev', title: 'Development', stage: 'development', role: 'execute', agentId: 'agent-developer', instruction: 'Implement and self-test', status: 'PENDING' }],
+    })
+    await expect(service.startTicket(id)).rejects.toThrow(/严格工具范围.*受限执行器/)
+    expect(store.ticket(id)).toMatchObject({ status: 'READY', attempt: 0 })
+    expect(store.assignments(id)).toEqual([])
+    expect(store.sessions(id)).toEqual([])
+    expect(store.isolations(id)).toEqual([])
+    expect(ensureCalls).toEqual([])
+  })
+
+  it.each(['new-session', 'reassign', 'resume'] as const)('refuses %s before altering a retained development lease in strict mode', async mode => {
+    config.strictNativeToolScope = true
+    await seed()
+    const id = 'SA-RETRY-FC'
+    await store.updateTicket(id, ticket => ({ ...ticket, stage: 'development', activeStepId: 'dev',
+      stages: ticket.stages.map(stage => ({ ...stage, status: stage.name === 'requirements' || stage.name === 'design' ? 'PASSED' : stage.name === 'development' ? 'FAILED' : 'PENDING' })),
+      plan: [{ id: 'dev', title: 'Development', stage: 'development', role: 'execute', agentId: 'agent-developer', instruction: 'Implement and self-test', status: 'FAILED' }],
+    }))
+    await store.updateAssignment('asg-old', assignment => ({ ...assignment, stage: 'development', stepId: 'dev' }))
+    const oldTicket = store.ticket(id)
+    const oldAssignment = store.assignment('asg-old')
+    const oldSession = store.session('sa-old')
+    const oldLease = store.isolation('iso-old')
+    await expect(service.retryTicket(id, mode)).rejects.toThrow(/严格工具范围.*受限执行器/)
+    expect(store.ticket(id)).toEqual(oldTicket)
+    expect(store.assignment('asg-old')).toEqual(oldAssignment)
+    expect(store.session('sa-old')).toEqual(oldSession)
+    expect(store.isolation('iso-old')).toEqual(oldLease)
+    expect(ensureCalls).toEqual([])
+  })
+
+  it('clears a persisted development queue request instead of dispatching under strict mode', async () => {
+    config.strictNativeToolScope = true
+    const ticket = ticketOf(root)
+    const id = ticket.ticketId
+    await store.putTicket({ ...ticket, status: 'READY', stage: 'development', attempt: 0, activeAssignmentId: undefined, queuedAt: NOW,
+      stages: ticket.stages.map(stage => ({ ...stage, status: stage.name === 'requirements' || stage.name === 'design' ? 'PASSED' : stage.name === 'development' ? 'READY' : 'PENDING' })),
+      plan: [{ id: 'dev', title: 'Development', stage: 'development', role: 'execute', agentId: 'agent-developer', instruction: 'Implement and self-test', status: 'PENDING' }],
+    })
+    await (service as unknown as { drainWorkerQueue(): Promise<void> }).drainWorkerQueue()
+    expect(store.ticket(id)).toMatchObject({ status: 'BLOCKED', attempt: 0, blockedReason: expect.stringMatching(/受限执行器/) })
+    expect(store.ticket(id)?.queuedAt).toBeUndefined()
+    expect(store.assignments(id)).toEqual([])
+    expect(store.sessions(id)).toEqual([])
+    expect(store.isolations(id)).toEqual([])
+    expect(ensureCalls).toEqual([])
+  })
 
   async function seedRecheck(locator = 'code/tests/test_login.py::test_login'): Promise<void> {
     const ticket = ticketOf(root)
