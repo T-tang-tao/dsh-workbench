@@ -145,6 +145,26 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
     if (!data) return
     changeData(updateEnvironmentSection(data, section, name, numeric && /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : value))
   }
+  const changeBaseUrl = (next: string) => {
+    // The full URL may change only one component; invalid drafts of other components
+    // are not represented in data.base_url and must not silently disappear.
+    const before = environmentHttpParts(text(http.base_url))
+    const after = environmentHttpParts(next)
+    field('http', 'base_url', next)
+    if (before && after) editValidation(issues => {
+      for (const part of ['protocol', 'host', 'port', 'path'] as const) {
+        const id = 'url:' + part
+        if (!issues[id] || before[part] === after[part]) continue
+        try {
+          if (part === 'port') withEnvironmentHttpPort(next, after.port)
+          else withEnvironmentHttpPart(next, part, after[part])
+          delete issues[id]
+        } catch (cause) {
+          issues[id] = { message: cause instanceof Error ? cause.message : String(cause), raw: after[part] }
+        }
+      }
+    })
+  }
   const operate = async (operation: EnvironmentWrite['operation'], id: string, extra: Partial<EnvironmentWrite> = {}) => {
     const expectedRevision = operation === 'save' ? current?.document.revision : environments?.revision
     if (!expectedRevision || locked) return
@@ -235,7 +255,7 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
               </>}
               {current.tab === 'http' && (!mapping(data?.http) ? <p className="twb-env-error">HTTP 配置格式不正确，请到高级配置中编辑。</p> : <>
                 <div className="twb-form-grid">
-                  <Field title="服务地址"><input value={text(http.base_url)} disabled={!simple(http.base_url)} placeholder="http://localhost:8080 或 ${BASE_URL}" onChange={event => { field('http', 'base_url', event.target.value); editValidation(issues => { for (const id of Object.keys(issues)) if (id.startsWith('url:')) delete issues[id] }) }} /></Field>
+                  <Field title="服务地址"><input value={text(http.base_url)} disabled={!simple(http.base_url)} placeholder="http://localhost:8080 或 ${BASE_URL}" onChange={event => changeBaseUrl(event.target.value)} /></Field>
                   <Field title="HTTP 协议"><select disabled={!httpParts} value={httpParts?.protocol || ''} onChange={event => validate('url:protocol', () => field('http', 'base_url', withEnvironmentHttpPart(text(http.base_url), 'protocol', event.target.value)))}><option value="" disabled>通过完整服务地址设置</option><option value="http">http</option><option value="https">https</option></select></Field>
                   <ValidatedInput title="HTTP 主机" issue={validation['url:host']} value={httpParts?.host || ''} disabled={!httpParts} placeholder="localhost、[::1] 或 ${HOST}" onChange={value => validate('url:host', () => field('http', 'base_url', withEnvironmentHttpPart(text(http.base_url), 'host', value)), value)} />
                   <Field title="HTTP 端口"><input value={port} disabled={!httpParts} placeholder="8080 或 ${PORT}" aria-invalid={portInvalid} onChange={event => validate('url:port', () => field('http', 'base_url', withEnvironmentHttpPort(text(http.base_url), event.target.value)), event.target.value)} /></Field>
@@ -287,7 +307,7 @@ function ScalarEditor({ label, value, issue, onChange, validate }: { label: stri
   const raw = issue?.raw ?? text(value)
   const change = (raw: string) => { if (type !== 'complex') validate(() => onChange(environmentScalarValue(type, raw)), raw) }
   return <>
-    <Field title={`${label}类型`}><select value={type} disabled={type === 'complex'} onChange={event => { const next = event.target.value as EnvironmentScalarType; const raw = next === 'boolean' ? String(value === true || value === 'true') : next === 'number' && (!text(value).trim() || !Number.isFinite(Number(value))) ? '0' : text(value); validate(() => onChange(environmentScalarValue(next, raw)), raw) }}><option value="string">字符串</option><option value="number">数字</option><option value="boolean">布尔值</option>{type === 'complex' && <option value="complex">复杂值（高级配置）</option>}</select></Field>
+    <Field title={`${label}类型`}><select value={type} disabled={type === 'complex'} onChange={event => { const next = event.target.value as EnvironmentScalarType; const converted = issue?.raw ?? (next === 'boolean' ? String(value === true || value === 'true') : next === 'number' && (!text(value).trim() || !Number.isFinite(Number(value))) ? '0' : text(value)); validate(() => onChange(environmentScalarValue(next, converted)), converted) }}><option value="string">字符串</option><option value="number">数字</option><option value="boolean">布尔值</option>{type === 'complex' && <option value="complex">复杂值（高级配置）</option>}</select></Field>
     <Field title={`${label}的值`}>{type === 'boolean' ? <select value={text(value)} onChange={event => change(event.target.value)}><option value="true">true</option><option value="false">false</option></select> : <input value={raw} disabled={type === 'complex'} aria-invalid={!!issue} onChange={event => change(event.target.value)} />}</Field>
   </>
 }
