@@ -360,6 +360,21 @@ describe('交付汇总审核的 AC 覆盖门禁', () => {
     headCommit: HEAD,
   })
 
+  it('binds integration to the dispatched directory, current source and exact reviewer session', () => {
+    const source = { root: '/p', kind: 'directory' as const, digest: 'a'.repeat(64) }
+    const base = { ...reviewInput({ commit: undefined, artifactRevision: source.digest }),
+      headCommit: undefined, formalSource: source, session: { ...session, integrationDirectory: source } }
+    expect(evaluate(base).gate).toBe('PASS')
+    for (const change of [
+      { formalSource: undefined }, { formalSource: { ...source, digest: 'b'.repeat(64) } },
+      { formalSource: { ...source, root: '/other' } }, { headCommit: HEAD }, { session },
+      { session: { ...base.session, sessionId: 'other' } },
+      { reviews: [integration({ commit: undefined })] },
+      { reviews: [integration({ commit: undefined, artifactRevision: 'b'.repeat(64) })] },
+      { reviews: [integration({ artifactRevision: source.digest })] },
+    ]) expect(evaluate({ ...base, ...change }).gate).not.toBe('PASS')
+  })
+
   it('汇总审核通过、绑定当前提交且每条 AC 都 covered 时通过', () => {
     const result = evaluate(reviewInput())
     expect(result.checks.find(c => c.name === 'integration-review')?.ok).toBe(true)

@@ -301,7 +301,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
 
   disposers.push(ctx.tools.register({
     name: 'dsh_superagent_review',
-    description: '审核 Agent 专用：提交结构化审核记录。targetKind=requirement 时 artifactId 必须是本次交付的需求资产；targetKind=code 时必须提供 commit（当前 HEAD）与 base（对比基线）；targetKind=integration 是交付前汇总审核，必须提供 commit 与覆盖全部 AC 的 coverage。result=PASS 才能放行；发现 BLOCKER/CRITICAL/MAJOR 问题必须给 NEEDS_FIX。审核 Agent 不能修改被审内容。',
+    description: '审核 Agent 专用：提交结构化审核记录。targetKind=requirement 时 artifactId 必须是本次交付的需求资产；targetKind=code 时必须提供 commit（当前 HEAD）与 base（对比基线）；targetKind=integration 是交付前汇总审核，必须覆盖全部 AC（coverage），Git 使用 commit，无 Git 使用 Host 派发的 artifactRevision 且不传 commit。result=PASS 才能放行；发现 BLOCKER/CRITICAL/MAJOR 问题必须给 NEEDS_FIX。审核 Agent 不能修改被审内容。',
     parameters: {
       type: 'object',
       additionalProperties: false,

@@ -294,6 +294,7 @@ export const sessionSchema = z.object({
   error: z.string().optional(),
   metrics: sessionMetricsSchema.optional(),
   /** 本次会话实际使用的 Prompt Pack 与片段版本；完整正文仍在任务产物 prompt.md。 */
+  integrationDirectory: sourceRevisionSchema.optional(),
   promptTrace: promptTraceSchema.optional(),
   auditReads: z.array(z.object({ path: z.string(), locator: z.string() })).optional(),
   /** 启动期工作区修复失败的一次性结论；一旦写入就不再每次启动重试。 */
@@ -412,6 +413,7 @@ export const evalSchema = z.object({
   stage: stageNameSchema.optional(),
   commit: z.string().optional(),
   reviewIds: z.array(z.string()).optional(),
+  integrationDirectory: sourceRevisionSchema.optional(),
   verifiedRequirements: z.array(z.object({ requirementId: z.string().min(1), versionId: z.string().min(1).max(160) })).optional(),
   createdAt: z.string(),
 })
