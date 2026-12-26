@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,7 +8,7 @@ import { WorkService } from '../../src/work/service.ts'
 import type { WorkRepositoryPort } from '../../src/work/repository.ts'
 import { UiDesignService } from '../../src/ui-design/service.ts'
 import { PrototypeStore, UiDesignError } from '../../src/ui-design/store.ts'
-import { impactFromMetadata, impactToMetadata, uiDesignManifestSchema, uiSafeRelativePathSchema } from '../../src/ui-design/model.ts'
+import { sourceRefsToWorkRefs, impactFromMetadata, impactToMetadata, uiDesignManifestSchema, uiSafeRelativePathSchema } from '../../src/ui-design/model.ts'
 import { artifactPromotionRequestSchema } from '../../src/work/model.ts'
 
 const projectId = 'project-alpha'
@@ -100,6 +101,14 @@ describe('UI design schemas', () => {
       ],
     }
     expect(uiDesignManifestSchema.safeParse(nodes).success).toBe(false)
+  })
+
+  it('scopes requirement references to the current project without inferring an unbound impact project', () => {
+    const ref = { sourceType: 'requirement' as const, sourceId: 'REQ-1', sourceRevision: '7' }
+    for (const project of ['alpha', 'beta']) {
+      expect(sourceRefsToWorkRefs(project, [ref])).toEqual([{ ...ref, sourceType: 'project_asset', projectId: project }])
+    }
+    expect(sourceRefsToWorkRefs('', [ref])).toEqual([{ ...ref, sourceType: 'external' }])
   })
 
   it('round-trips impact metadata without losing arrays', () => {
@@ -359,6 +368,30 @@ describe('UiDesignService', () => {
     expect(file.content).toContain(designId)
     const handoffArtifact = await work.getArtifact(workId, handoff.artifactId)
     expect(handoffArtifact!.versions.at(-1)?.sourceRefs).toContainEqual({ sourceType: 'artifact', sourceId: registered.artifactId, sourceRevision: String(registered.artifactVersion) })
+    const requirement = { sourceType: 'project_asset', projectId, sourceId: 'DEV_WORKBENCH-REQ-020', sourceRevision: '1' }
+    expect(artifact!.versions[0].sourceRefs).toContainEqual(requirement)
+    expect(handoffArtifact!.versions[0].sourceRefs).toContainEqual(requirement)
+
+    // Persist and retrace fixture metadata through the real Work service. This
+    // never authorizes execution, formal test acceptance, or publication.
+    const ids = [handoff.artifactId]
+    for (const type of ['code_change', 'test_report', 'review', 'package'] as const) {
+      const payload = JSON.stringify({ type, source: ids.at(-1) })
+      const locator = 'fixture-' + type + '.json'
+      await writeFile(join(projectRoot, locator), payload)
+      const input = {
+        workId, type, title: type, locator: 'project://' + locator, expectedWorkRevision: (await work.get(workId))!.revision,
+        checksum: createHash('sha256').update(payload).digest('hex'), idempotencyKey: 'trace-fixture-' + type,
+        sourceRefs: [{ sourceType: 'artifact' as const, sourceId: ids.at(-1)!, sourceRevision: '1' }],
+      }
+      const result = await work.createArtifact(input)
+      expect((await work.createArtifact(input)).artifactId).toBe(result.artifactId)
+      ids.push(result.artifactId)
+    }
+    for (let index = ids.length - 1; index > 0; index--) {
+      const saved = await work.getArtifact(workId, ids[index])
+      expect(saved!.versions[0].sourceRefs).toContainEqual({ sourceType: 'artifact', sourceId: ids[index - 1], sourceRevision: '1' })
+    }
     // A changed manifest must not be used to manufacture a handoff for an accepted baseline.
     await writeFile(join(versionDir, 'manifest.yaml'), manifest(workId).replace('修改工作区偏好', '未经评审的新目标'), 'utf8')
     await expect(service.generateHandoff({ workId, projectId, designId, designVersion: 1 })).rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })

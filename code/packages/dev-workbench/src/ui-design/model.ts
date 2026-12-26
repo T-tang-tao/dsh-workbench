@@ -310,15 +310,15 @@ export function impactFromMetadata(metadata: Record<string, string | number | bo
 }
 
 export function sourceRefsToWorkRefs(projectId: string, refs: UiSourceRef[]): Array<{
-  sourceType: 'external'; sourceId: string; projectId?: string; sourceRevision?: string; locator?: string; checksum?: string
+  sourceType: 'external' | 'project_asset'; sourceId: string; projectId?: string; sourceRevision?: string; locator?: string; checksum?: string
 }> {
   return refs.map(ref => ({
-    sourceType: 'external' as const,
+    sourceType: ref.sourceType === 'requirement' && projectId ? 'project_asset' as const : 'external' as const,
     sourceId: ref.sourceId,
     ...(ref.sourceRevision ? { sourceRevision: ref.sourceRevision } : {}),
     ...(ref.locator ? { locator: ref.locator } : {}),
     ...(ref.checksum ? { checksum: ref.checksum } : {}),
-    ...((ref.sourceType === 'product_document' || ref.sourceType === 'design_system') && projectId ? { projectId } : {}),
+    ...((ref.sourceType === 'requirement' || ref.sourceType === 'product_document' || ref.sourceType === 'design_system') && projectId ? { projectId } : {}),
   }))
 }
 
