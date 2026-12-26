@@ -20,7 +20,7 @@ const idle: Snapshot = { phase: 'idle' }
 
 export function useScenarioComposition(api: WorkbenchRemote, workspaceRoot: string, projectId: string, available: boolean) {
   const scopeKey = JSON.stringify([workspaceRoot, projectId, available])
-  const active = useRef<{ key: string; pending: boolean } | undefined>(undefined)
+  const active = useRef<{ key: string; pending: boolean; sequence: number } | undefined>(undefined)
   const [stored, setStored] = useState<{ key: string; snapshot: Snapshot }>()
   const snapshot = stored?.key === scopeKey ? stored.snapshot : idle
   const read = useCallback(async (): Promise<ScenarioCompositionView> => {
@@ -37,6 +37,7 @@ export function useScenarioComposition(api: WorkbenchRemote, workspaceRoot: stri
     const request = active.current
     if (!available || !request || request.key !== scopeKey || request.pending) return false
     request.pending = true
+    request.sequence++
     const publish = (update: (previous: Snapshot) => Snapshot) => {
       if (active.current !== request) return
       setStored(previous => ({ key: scopeKey, snapshot: update(previous?.key === scopeKey ? previous.snapshot : idle) }))
@@ -56,12 +57,33 @@ export function useScenarioComposition(api: WorkbenchRemote, workspaceRoot: stri
   }, [available, read, scopeKey])
 
   useLayoutEffect(() => {
-    const request = { key: scopeKey, pending: false }
+    const request = { key: scopeKey, pending: false, sequence: 0 }
     active.current = request
     setStored(undefined)
     return () => { if (active.current === request) active.current = undefined }
   }, [api, scopeKey])
   useEffect(() => { void run('loading') }, [run])
+
+  // Keep the current page mounted while checking for changes from another client.
+  useEffect(() => {
+    if (!available || typeof window === 'undefined') return
+    const refresh = async () => {
+      const request = active.current
+      if (!request || request.key !== scopeKey || request.pending) return
+      const sequence = ++request.sequence
+      const current = () => request === active.current && sequence === request.sequence
+      try {
+        const view = await read()
+        if (current()) setStored({ key: scopeKey, snapshot: { view, phase: 'idle' } })
+      } catch (error) {
+        if (current()) setStored(previous => ({ key: scopeKey, snapshot: {
+          view: previous?.key === scopeKey ? previous.snapshot.view : undefined, phase: 'idle', error: errorText(error),
+        } }))
+      }
+    }
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [available, read, scopeKey])
 
   return {
     ...snapshot,
