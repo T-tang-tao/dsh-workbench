@@ -195,3 +195,9 @@ prompt-packs/skill-catalog.json（schemaVersion 1）列出 15 个 Skill：
 | product-docs、ledger-normalize、join-release-requirement | Python CLI 独立操作，未发现对应 TypeScript 字面量调用。归一化按路径默认只预览，不能据命令存在推断前端有写入入口。 |
 
 保存场景配置经 assertCompositionScope 核实工作区与项目，项目级保存经 projectOperation 核对登记，默认 mode=false 不触发正式运行忙碌拦截，实际写入为 compositions.write；读取走 compositions.read。两者均额外拒绝 Agent 会话。refresh 则只对指定项目缓存失效。跨类服务内部、动态回调、二级页面和真实业务授权须分别核对。
+
+## 直接调用的身份边界回归
+
+在 code 目录执行 `pnpm exec vitest run remote-principal.test.ts remote-boundary.test.ts`。新增的 `tests/host/remote-principal.test.ts` 从两个类的 Remote 装饰器解析公开别名与实际方法名，逐个调用真实方法。基线 bd586451 共 177 个工作台方法和 52 个 SuperAgent 方法。每个方法测试已登记的模拟 Agent 和缺失会话标识的 Agent，均须在业务分派前返回身份拒绝；参数错误不算通过。覆盖范围随装饰器声明更新。
+
+测试用模拟 Peer、就绪状态与身份查询，不启动真实服务。它不证明网络层身份绑定、人工入口可用性、工具桥的项目级权限或业务写入结果。相关正向路径仍由各模块测试和场景验收覆盖。
