@@ -180,3 +180,18 @@ prompt-packs/skill-catalog.json（schemaVersion 1）列出 15 个 Skill：
 ## 2026-12-25 最新 dev 增量审计
 
 参见 [逐方法与跨层证据增量审计](../archive/design/scenario-method-audit-2026-12-25.md) 与 [229 个 Remote 源码矩阵](../archive/design/scenario-method-inventory.md)。冻结产品源码 35553309，分开记录静态、工程与 TT 隔离实机证据；独立审计及未验证业务边界仍开放，不将本增量视为 #170/#171 关闭证明。
+
+## 间接调用复查
+
+在 code 目录执行 `node tools/check-scenario-boundaries.mjs --methods`。按声明类追踪显式 this 调用，列出每个已识别目的地的一条最短路径及调用行号。隔离初始化、调度和工厂内部回调，避免把启动时的恢复逻辑分配给所有入口。检查 SuperAgent 共用 run 包装器内的人类身份门禁是否先于回调。路径包含前置检查，不能据此断言读写成功或每个分支均可达。
+
+基线 `6d997067` 的 177 个 Workbench 与 52 个 SuperAgent Remote 均有可定位目的地。与 `runtime/dev_workbench/cli.py` 的 operation 参数对照，84 个不同的字面量操作均在 95 个候选内。其余 11 个按入口拆分。
+
+| 操作 | 入口及边界 |
+| --- | --- |
+| report-fingerprint、scoped-functional-case-draft、scoped-requirement-index-draft、scoped-product-doc-draft、scoped-test-asset | src/host/index.ts 的工作控制端口，来源指纹读取与限定范围的资产操作分开，读写模式取决于实际 action。 |
+| ui-design-index | src/host/index.ts 的 promotion 工厂注入 indexUiBaseline，只有实际晋升流程才可写入，查询设计列表不触发。 |
+| health、run | src/host/runtime/provisioner.ts 的环境探测与 src/host/command.ts 的命令组装。preview 仅构造命令，正式执行仍依赖运行管理器。 |
+| product-docs、ledger-normalize、join-release-requirement | Python CLI 独立操作，未发现对应 TypeScript 字面量调用。归一化按路径默认只预览，不能据命令存在推断前端有写入入口。 |
+
+保存场景配置经 assertCompositionScope 核实工作区与项目，项目级保存经 projectOperation 核对登记，默认 mode=false 不触发正式运行忙碌拦截，实际写入为 compositions.write；读取走 compositions.read。两者均额外拒绝 Agent 会话。refresh 则只对指定项目缓存失效。跨类服务内部、动态回调、二级页面和真实业务授权须分别核对。
