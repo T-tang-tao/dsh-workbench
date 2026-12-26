@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
+import os
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -203,6 +205,41 @@ def project_context(manifest_path: Path, *, workspace_root: Path | None = None) 
     )
 
 
+def assert_tool_project_scope(context: ProjectContext, workspace: Path, project_id: str) -> None:
+    """Verify Host-bound workspace and registered roots after actual lookup/lease.
+
+    Unscoped CLI and human requests keep their existing behavior. The Host sets
+    the scope only for trusted registered tool calls; parameters cannot widen it.
+    """
+    raw = os.environ.get("TSTWB_TOOL_PROJECT_SCOPE")
+    if not raw:
+        return
+    problem = "Workbench tool scope does not match current project registration"
+    try:
+        scope = json.loads(raw)
+        root = scope["workspaceRoot"]
+        projects = scope["projects"]
+        if not isinstance(root, str) or not root.strip() or not isinstance(projects, list):
+            raise ValueError(problem)
+        workspace_root = workspace.resolve()
+        if workspace_root.name == WORKSPACE_NAME:
+            workspace_root = workspace_root.parent
+        if workspace_root != Path(root).resolve() or context.project_id != project_id:
+            raise ValueError(problem)
+        matches = [item for item in projects if isinstance(item, dict) and item.get("id") == project_id]
+        if len(matches) != 1:
+            raise ValueError(problem)
+        binding = matches[0]
+        project_root, project_path = binding.get("projectRoot"), binding.get("projectPath")
+        if not isinstance(project_root, str) or not project_root.strip() or Path(project_root).resolve() != context.project_root.resolve():
+            raise ValueError(problem)
+        if project_path is not None and (not isinstance(project_path, str) or not project_path.strip()
+                                         or Path(project_path).resolve() != context.project_dir.resolve()):
+            raise ValueError(problem)
+    except (KeyError, TypeError, ValueError, OSError) as error:
+        raise ValueError(problem) from error
+
+
 def resolve_project(
     *,
     project: str | None,
@@ -225,6 +262,7 @@ def resolve_project(
         context = project_context(projects[project], workspace_root=workspace_path.parent)
         if context.project_id != project:
             raise ValueError(f"工作区 ID {project} 与项目清单 ID {context.project_id} 不一致")
+        assert_tool_project_scope(context, workspace_path.parent, project)
         return context
     if project_dir:
         root = project_dir.resolve()

@@ -1,6 +1,7 @@
 import { strictNativeDenial } from './strict-native-scope.ts'
 import { workbenchProjectDenial } from '../../shared/workbench-tool-project-scope.ts'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { WorkbenchToolScope } from '../../shared/ports.ts'
 import type { SuperagentConfig } from './config.ts'
 import type { Store } from './store.ts'
 import type { ApprovalRecord, MandateRecord, PolicyRecord, TicketRecord } from './schema.ts'
@@ -22,6 +23,8 @@ export interface SessionIdentity {
   workId?: string
   /** Explicit Project scope. Project-scoped orchestrators read only these; workers use ticketId instead. */
   projectIds?: string[]
+  /** Host-bound workspace and project roots, never caller arguments. */
+  workbenchScope?: WorkbenchToolScope
 }
 
 export interface Denial {
@@ -148,7 +151,13 @@ export class PolicyEngine {
     private readonly config: SuperagentConfig,
   ) {}
 
-  register(identity: SessionIdentity): void { this.sessions.set(identity.sessionId, identity) }
+  register(identity: SessionIdentity): void {
+    const scope = identity.workbenchScope
+    this.sessions.set(identity.sessionId, { ...identity,
+      ...(identity.projectIds ? { projectIds: [...identity.projectIds] } : {}),
+      ...(scope ? { workbenchScope: { workspaceRoot: scope.workspaceRoot, projects: scope.projects.map(project => ({ ...project })) } } : {}),
+    })
+  }
   unregister(sessionId: string): void { this.sessions.delete(sessionId) }
   identity(sessionId: string): SessionIdentity | undefined { return this.sessions.get(sessionId) }
 

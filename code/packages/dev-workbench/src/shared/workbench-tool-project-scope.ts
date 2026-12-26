@@ -1,3 +1,12 @@
+import { resolve } from 'node:path'
+
+/** Compare nonempty Host-captured workspace/asset roots, including Windows case aliases. */
+export function sameWorkbenchPath(left: string | undefined, right: string | undefined): boolean {
+  if (!left?.trim() || !right?.trim()) return false
+  const canonical = (value: string) => process.platform === 'win32' ? resolve(value).toLowerCase() : resolve(value)
+  return canonical(left) === canonical(right)
+}
+
 /** Shared project argument checks for the policy guard and actual Workbench tool bridge. */
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 export function projectArguments(input: unknown): { ids: unknown[]; plural: boolean; invalid: boolean } {

@@ -4,11 +4,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { TypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import type { TestWorkbench } from './index.ts'
-import { withCallerSession } from './call-session.ts'
+import { withCallerSession, withWorkbenchToolScope } from './call-session.ts'
 import { workspaceIdentity } from './project-operations.ts'
 import { internalRegistry } from '../shared/registry.ts'
-import type { RawSuperagent } from '../shared/ports.ts'
-import { workbenchProjectDenial } from '../shared/workbench-tool-project-scope.ts'
+import type { RawSuperagent, WorkbenchToolScope } from '../shared/ports.ts'
+import { projectArguments, sameWorkbenchPath, workbenchProjectDenial } from '../shared/workbench-tool-project-scope.ts'
 interface ToolDescriptor { name:string; description:string }
 const descriptors:Record<string,ToolDescriptor>={
   files:{name:'dsh_dev_list_project_files',description:'输入 projectId 和当前 workspaceRoot 列出项目 documents/uploads 中的文件、类型、大小、时间和版本。上传上限 20 MiB，每个分块最多 2 MiB。'},
@@ -143,15 +143,22 @@ export async function workbenchToolCapabilities(packageRoot: string): Promise<To
 export async function registerPresetTools(ctx: Context, service: TestWorkbench, packageRoot: string): Promise<() => void> {
   return registerTools(ctx, service, packageRoot)
 }
-async function resolveWorkbenchScope(sessionId: string): Promise<readonly string[] | undefined> {
+async function resolveWorkbenchScope(sessionId: string): Promise<WorkbenchToolScope | undefined> {
   if (!internalRegistry.has('superagent-read')) return undefined
   return internalRegistry.require<RawSuperagent>('superagent-read').workbenchProjectScope?.(sessionId)
 }
 
-type ScopeResolver = (sessionId: string) => Promise<readonly string[] | undefined>
-function ownsTask(task: TaskView | undefined, projects: readonly string[], root: string): boolean {
-  return !!task && !!root && !!task.workspaceRoot && projects.includes(task.projectId)
-    && workspaceIdentity(task.workspaceRoot) === workspaceIdentity(root)
+type ScopeResolver = (sessionId: string) => Promise<WorkbenchToolScope | undefined>
+function ownsTask(service: TestWorkbench, task: TaskView | undefined, projects: WorkbenchToolScope['projects'], root: string): boolean {
+  if (!task || !root || !task.workspaceRoot || workspaceIdentity(task.workspaceRoot) !== workspaceIdentity(root)) return false
+  const bound = projects.find(project => project.id === task.projectId)
+  if (!bound) return false
+  // Legacy Task rows with no captured registered root have no scope proof: human
+  // history remains readable, but a new session must not inherit their logs.
+  let proof
+  try { proof = service.toolTaskProjectIdentity(task.taskId) } catch { return false }
+  return !!proof && sameWorkbenchPath(proof.projectRoot, bound.projectRoot)
+    && !!bound.projectPath && sameWorkbenchPath(proof.projectPath, bound.projectPath)
 }
 function projectWorkspace(value: WorkspaceView, projects: readonly string[]): WorkspaceView {
   return { configured: value.configured, workspaceRoot: value.workspaceRoot,
@@ -187,23 +194,56 @@ export async function registerTools(ctx:Context,service:TestWorkbench,packageRoo
       return withCallerSession(sessionId, async () => {
         const invoke = () => (service[key as keyof TestWorkbench] as (...args:unknown[])=>unknown).apply(service,values)
         if (!sessionId) return invoke()
-        const projects = await resolveScope(sessionId)
-        if (projects === undefined) {
+        const scope = await resolveScope(sessionId)
+        if (scope === undefined) {
           if (sessionId.startsWith('sa-')) throw new Error('SuperAgent 会话授权范围未就绪')
           return invoke()
         }
+        const currentRoot = () => workspaceRoot() || service.toolWorkspaceRoot()
+        const assertWorkspace = () => {
+          if (!sameWorkbenchPath(scope.workspaceRoot, currentRoot())) throw new Error('当前会话所属工作区已变化，拒绝工具调用')
+        }
+        const liveScope = async () => {
+          assertWorkspace()
+          const current = await service.workspace(exec.signal)
+          assertWorkspace()
+          if (!current.configured || !sameWorkbenchPath(scope.workspaceRoot, current.workspaceRoot)) throw new Error('会话所属工作区不可用')
+          const projects = scope.projects.filter(bound => current.projects.some(row =>
+            row.id === bound.id && sameWorkbenchPath(row.projectRoot, bound.projectRoot)
+              && (!bound.projectPath || sameWorkbenchPath(row.path, bound.projectPath))))
+          return { current, projects }
+        }
+        const { current, projects: boundProjects } = await liveScope()
+        const projects = boundProjects.map(project => project.id)
+        if (!projects.length) throw new Error('当前会话没有仍有效登记的授权项目')
         const denied = workbenchProjectDenial(projects, descriptor.name, parsed)
         if (denied) throw new Error(denied)
-        if (key === 'task' || key === 'logs') {
-          // Resolve the actual durable Task before reading its log; an argument is not proof of ownership.
-          const task = await service.task(parsed.taskId as string)
-          if (!ownsTask(task, projects, workspaceRoot() || service.toolWorkspaceRoot())) throw new Error('任务不在当前工作区授权项目范围内')
-          if (key === 'task') return task
-        }
-        const result = await invoke()
-        if (key === 'workspace') return projectWorkspace(result as WorkspaceView, projects)
-        if (key === 'tasks') return (result as TaskView[]).filter(task => ownsTask(task, projects, workspaceRoot() || service.toolWorkspaceRoot()))
-        return result
+        const ids = projectArguments(parsed).ids
+        const selfWorkflow = key === 'getFeedbackWorkflow' && (parsed.request as {sessionId?:string}|undefined)?.sessionId === sessionId
+        const separatelyScoped = selfWorkflow || ['workspace','tasks','task','logs','engines'].includes(key)
+        if (!ids.length && !separatelyScoped) throw new Error('工作台工具缺少可核验的项目范围')
+        if (key === 'workspace') return projectWorkspace(current, projects)
+        const effective: WorkbenchToolScope = { workspaceRoot: scope.workspaceRoot, projects: boundProjects }
+        return withWorkbenchToolScope(effective, async () => {
+          if (key === 'task' || key === 'logs') {
+            const task = await service.task(parsed.taskId as string)
+            assertWorkspace()
+            if (!ownsTask(service, task, boundProjects, scope.workspaceRoot)) throw new Error('任务不在当前工作区授权项目范围内')
+            if (key === 'task') {
+              const after = await liveScope()
+              if (!ownsTask(service, task, after.projects, scope.workspaceRoot)) throw new Error('任务所属项目登记已变化')
+              return task
+            }
+          }
+          assertWorkspace()
+          const result = await invoke()
+          const after = await liveScope()
+          const afterIds = after.projects.map(project => project.id)
+          if (key === 'tasks') return (result as TaskView[]).filter(task => ownsTask(service, task, boundProjects.filter(project => afterIds.includes(project.id)), scope.workspaceRoot))
+          if ((key === 'logs' && projects.some(id => !afterIds.includes(id))) || ids.some(id => !afterIds.includes(String(id)))
+            || (selfWorkflow && result && !afterIds.includes((result as {projectId:string}).projectId))) throw new Error('工具执行期间项目登记或所属范围发生变化，拒绝返回结果')
+          return result
+        })
       })
     }}))
   }}catch(error){for(const dispose of disposers.reverse())dispose();throw error}

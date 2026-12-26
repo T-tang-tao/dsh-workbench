@@ -556,7 +556,7 @@ describe('scenario entry to existing Work Host boundary', () => {
     let visibleProjectIds = ['project-alpha', 'project-beta']
     Object.assign(host, { workspace: async () => ({
       configured: true, workspaceRoot: '/workspace',
-      projects: visibleProjectIds.map(id => ({ id, name: id, projectRoot: '/workspace/' + id })),
+      projects: visibleProjectIds.map(id => ({ id, name: id, projectRoot: '/workspace/' + id, path: '/workspace/assets/' + id })),
     }) as unknown as WorkspaceView })
     // Call the existing private implementation of the registered WorkControlPort, rather than mocking the prompt context.
     const control = host as unknown as { workControlContext(workId: string): Promise<WorkControlContext | undefined> }
@@ -579,7 +579,7 @@ describe('scenario entry to existing Work Host boundary', () => {
         expect(await host.listWorkTicketLinks(work.workId)).toEqual([])
         expect((await host.createWork(request)).work.workId).toBe(work.workId)
         const context = (await control.workControlContext(work.workId))!
-        expect(context).toMatchObject({ workId: work.workId, scenarioId: target.id, primaryProjectId: 'project-alpha', scenarioSource: { projectId: 'project-alpha', assetType, assetId: sourceId, revision: 'revision-7' } })
+        expect(context).toMatchObject({ workId: work.workId, workbenchWorkspaceRoot:'/workspace', workspaceRoot:'/workspace/project-alpha', projects:[{id:'project-alpha',projectRoot:'/workspace/project-alpha',projectPath:'/workspace/assets/project-alpha'}], scenarioId: target.id, primaryProjectId: 'project-alpha', scenarioSource: { projectId: 'project-alpha', assetType, assetId: sourceId, revision: 'revision-7' } })
         const prompt = buildWorkControlPrompt(context)
         expect(prompt).toContain('研发场景：' + target.label)
         expect(prompt).toContain(assetType + '/' + sourceId)

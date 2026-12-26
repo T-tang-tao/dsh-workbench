@@ -12,6 +12,7 @@ import { versionWriteScope, type ExecutionIsolationManager } from './isolation.t
 import type { StopCoordinator } from './stop.ts'
 import type { AssignmentRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
+import type { WorkbenchToolScope } from '../../shared/ports.ts'
 import { assertTicketDependenciesCompleted } from './ticket-dependencies.ts'
 import { TECHNICAL_AUDIT } from './technical-audit.ts'
 import { isTestDevelopmentStep } from './test-development.ts'
@@ -51,6 +52,7 @@ export interface DispatchDeps {
   /** 统一停止协议；缺失时退回旧的 cancel 补偿（兼容旧 Runtime 与测试替身）。 */
   stops?: StopCoordinator
   revalidate(ticket: TicketRecord): Promise<void>
+  captureWorkbenchScope?(ticket: TicketRecord): Promise<WorkbenchToolScope | undefined>
   versionSourceRoot?(ticket: TicketRecord): Promise<string>
   captureRequirements?(ticket:TicketRecord):Promise<AssignmentRequirementScope|undefined>
   assertRequirements?(ticket:TicketRecord,assignment:AssignmentRecord):Promise<void>
@@ -81,6 +83,7 @@ export class Dispatcher {
     const preparedAt = new Date().toISOString()
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     await this.deps.revalidate(ticket)
+    const workbenchScope = await this.deps.captureWorkbenchScope?.(ticket)
     const requirementScope=await this.deps.captureRequirements?.(ticket)
     const step = currentStep(ticket)
     const reviewStep = step?.role === 'review'
@@ -212,6 +215,7 @@ export class Dispatcher {
         agentId: agent.agentId,
         role: 'worker',
         preset: agent.preset,
+        workbenchScope,
       })
       const composed = await this.deps.workerPrompt(ticket, assignmentId, agent.name, undefined, ceiling, executionRoot)
       const prompt = composed.text
@@ -284,6 +288,7 @@ export class Dispatcher {
     const preparedAt = new Date().toISOString()
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     if (ticket.versionTarget) await this.deps.revalidate(ticket)
+    const workbenchScope = await this.deps.captureWorkbenchScope?.(ticket)
     await this.deps.assertRequirements?.(ticket,assignment)
     await this.stopPreviousExecution(ticket, assignment)
     const step = assignment.stepId ? ticket.plan.find(item => item.id === assignment.stepId) : undefined
@@ -396,7 +401,7 @@ export class Dispatcher {
         title: `${ticket.title} · ${ticket.stage} · 重试 ${assignment.attempt + 1}`,
         roleText: rolePrompt(),
       })
-      this.policy.register({ sessionId, ticketId: ticket.ticketId, assignmentId: assignment.assignmentId, agentId: agent.agentId, role: 'worker', preset: agent.preset })
+      this.policy.register({ sessionId, ticketId: ticket.ticketId, assignmentId: assignment.assignmentId, agentId: agent.agentId, role: 'worker', preset: agent.preset, workbenchScope })
       const composed = await this.deps.workerPrompt(ticket, assignment.assignmentId, agent.name, mode, permission, executionRoot)
       const prompt = `${composed.text}\n\n这是同一 Ticket 的第 ${assignment.attempt + 1} 次执行，请继续完成未完成的工作。`
       await this.store.updateSession(sessionId, current => ({

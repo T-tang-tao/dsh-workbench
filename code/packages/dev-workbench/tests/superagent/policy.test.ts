@@ -37,20 +37,31 @@ describe('policy', () => {
     expect(engine.check('sa-orch', 'dsh_superagent_ticket', { op: 'cancel' })).toBeUndefined()
   })
 
-  it('revalidates the Work project set before a tool call without expanding the registered binding', async () => {
+  it('revalidates bound Work project identities without expanding or rebinding the registered scope', async () => {
     const livePolicy = new PolicyEngine(store, DEFAULT_CONFIG)
-    livePolicy.register({ sessionId:'sa-work-scope', ticketId:'', assignmentId:'', agentId:'agent-orchestrator', role:'orchestrator', preset:'workbench-orchestrator', workId:'work-1', projectIds:['p','q'] })
-    livePolicy.register({ sessionId:'sa-worker-scope', ticketId:'SA-1', assignmentId:'A', agentId:'agent-product', role:'worker', preset:'requirement-engineer' })
-    let current: { projectIds:string[];archived:boolean } | undefined = {projectIds:['p','q'],archived:false}
+    const p = {id:'p',projectRoot:'/p',projectPath:'/assets/p'}, q = {id:'q',projectRoot:'/q',projectPath:'/assets/q'}
+    const workbenchScope = {workspaceRoot:'/workbench',projects:[p,q]}
+    livePolicy.register({ sessionId:'sa-work-scope', ticketId:'', assignmentId:'', agentId:'agent-orchestrator', role:'orchestrator', preset:'workbench-orchestrator', workId:'work-1', projectIds:['p','q'], workbenchScope })
+    livePolicy.register({ sessionId:'sa-worker-scope', ticketId:'SA-1', assignmentId:'A', agentId:'agent-product', role:'worker', preset:'requirement-engineer', workbenchScope:{workspaceRoot:'/workbench',projects:[p]} })
+    livePolicy.register({ sessionId:'sa-worker-legacy', ticketId:'SA-1', assignmentId:'A', agentId:'agent-product', role:'worker', preset:'requirement-engineer' })
+    let current: { workbenchWorkspaceRoot:string; projects: typeof p[]; archived:boolean } | undefined =
+      {workbenchWorkspaceRoot:'/workbench',projects:[p,q],archived:false}
     const service = Object.assign(Object.create(SuperagentService.prototype), {deps:{policy:livePolicy,store,workControl:{context:async()=>current}}}) as SuperagentService
-    expect(await service.workbenchProjectScope('sa-work-scope')).toEqual(['p','q'])
-    current={projectIds:['p','new'],archived:false}
-    expect(await service.workbenchProjectScope('sa-work-scope')).toEqual(['p'])
-    current={projectIds:['p'],archived:true};expect(await service.workbenchProjectScope('sa-work-scope')).toEqual([])
-    current=undefined;expect(await service.workbenchProjectScope('sa-work-scope')).toEqual([])
-    expect(await service.workbenchProjectScope('sa-worker-scope')).toEqual(['p'])
+    expect(await service.workbenchProjectScope('sa-work-scope')).toEqual(workbenchScope)
+    current={workbenchWorkspaceRoot:'/workbench',projects:[p,{id:'new',projectRoot:'/new',projectPath:'/assets/new'}],archived:false}
+    expect(await service.workbenchProjectScope('sa-work-scope')).toEqual({workspaceRoot:'/workbench',projects:[p]})
+    current={workbenchWorkspaceRoot:'/workbench',projects:[{...p,projectPath:'/different-assets'},q],archived:false}
+    expect(await service.workbenchProjectScope('sa-work-scope')).toEqual({workspaceRoot:'/workbench',projects:[q]})
+    current={workbenchWorkspaceRoot:'/other',projects:[p,q],archived:false}
+    expect(await service.workbenchProjectScope('sa-work-scope')).toEqual({workspaceRoot:'',projects:[]})
+    current={workbenchWorkspaceRoot:'/workbench',projects:[p],archived:true}
+    expect(await service.workbenchProjectScope('sa-work-scope')).toEqual({workspaceRoot:'',projects:[]})
+    current=undefined;expect(await service.workbenchProjectScope('sa-work-scope')).toEqual({workspaceRoot:'',projects:[]})
+    expect(await service.workbenchProjectScope('sa-worker-scope')).toEqual({workspaceRoot:'/workbench',projects:[p]})
+    expect(await service.workbenchProjectScope('sa-worker-legacy')).toEqual({workspaceRoot:'',projects:[]})
     expect(await service.workbenchProjectScope('professional')).toBeUndefined()
   })
+
   it('denies interactive and workbench-writing tools to workers', () => {
     engine.register({ sessionId: 'sa-worker', ticketId: 'SA-1', assignmentId: 'asg-1', agentId: 'agent-product', role: 'worker', preset: 'requirement-engineer' })
     expect(engine.check('sa-worker', 'ask_user', {})?.hard).toBe(true)
