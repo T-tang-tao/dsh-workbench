@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { workspaceIdentity } from '../../src/host/project-operations.ts'
 import { TestWorkbench } from '../../src/host/index.ts'
 import { scenarioRegistry } from '../../src/scenarios/builtins.js'
 import { scenarioWorkPayload } from '../../src/scenarios/work-launch.js'
@@ -603,5 +604,39 @@ describe('scenario entry to existing Work Host boundary', () => {
     const host = setupHost([], async request => request.action !== 'link')
     await expect(host.createWork({ ...scenarioWorkPayload('testing', 'project-alpha', '检查回归范围'), idempotencyKey: 'scene-denied-001' })).rejects.toThrow(/Project access denied/)
     expect(await host.listWorks({ limit: 10 })).toEqual([])
+  })
+})
+
+describe('scenario source identity at the Host boundary', () => {
+  it.each(['requirement', 'proposal', 'defect'] as const)('rejects duplicate %s IDs on listing and recheck', async assetType => {
+    const source = { projectId: 'project-alpha', assetId: 'A', assetType }
+    const row = { id: 'A', title: 'original', revision: 2 }
+    const rows = [row]
+    const view = { projectId: source.projectId, [assetType + 's']: rows }
+    const host = setupHost() as unknown as {
+      scenarioSources(project: string, kind: string): Promise<unknown[]>
+      scenarioSourceVersion(root: string, input: typeof source): Promise<{ fingerprint: string } | undefined>
+    }
+    Object.assign(host, { snapshot: () => ({ workspaceRoot: 'fixture' }), validateWorkspace: () => {}, query: async () => view })
+    const list = () => host.scenarioSources(source.projectId, assetType)
+    const version = () => host.scenarioSourceVersion(workspaceIdentity('fixture'), source)
+    expect(await list()).toEqual([{ assetId: 'A', title: 'original', revision: '2' }])
+    const original = await version()
+    expect(original).toMatchObject({ revision: '2', fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) })
+    rows.push({ ...row, title: 'duplicate' })
+    await expect(list()).rejects.toThrow(/编号重复/)
+    await expect(version()).rejects.toThrow(/编号重复/)
+    rows.push({ ...row, id: 'B' })
+    expect(await host.scenarioSourceVersion(workspaceIdentity('fixture'), { ...source, assetId: 'B' })).toBeDefined()
+    rows.pop()
+    rows.reverse()
+    await expect(version()).rejects.toThrow(/编号重复/)
+    rows.pop()
+    expect((await version())?.fingerprint).not.toBe(original?.fingerprint)
+    rows.pop()
+    expect(await version()).toBeUndefined()
+    view.projectId = 'other'
+    await expect(version()).rejects.toThrow(/项目不匹配/)
+    await expect(host.scenarioSourceVersion('other', source)).rejects.toThrow(/工作区已变化/)
   })
 })
