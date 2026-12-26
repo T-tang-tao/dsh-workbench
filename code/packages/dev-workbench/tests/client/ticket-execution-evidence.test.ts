@@ -6,6 +6,16 @@ import { TicketArtifactsTab } from '../../src/client/modules/agentCenter/drawer/
 import { TicketExecutionEvidence } from '../../src/client/modules/agentCenter/drawer/TicketExecutionEvidence.js'
 
 describe('Ticket execution evidence', () => {
+  it('distinguishes unreported tool evidence from an explicitly empty selection', () => {
+    const session = { ticketId: 't', assignmentId: 'a', startedAt: '2026-12-24', metrics: { toolCalls: 3 } }
+    const detail = { ticket: { ticketId: 't', projectId: 'p' }, assignments: [{ ticketId: 't', assignmentId: 'a' }],
+      sessions: [{ ...session, sessionId: 'old' }, { ...session, sessionId: 'new', toolEvidence: [] }],
+      reports: [], reviews: [], deliverables: [] } as unknown as TicketDetailView
+    const html = renderToStaticMarkup(React.createElement(TicketExecutionEvidence, { detail }))
+    expect(html).toContain('工具调用总计 · 3；最近精选结果 · 未上报')
+    expect(html.match(/最近精选结果 · 0 条/g)).toHaveLength(1)
+  })
+
   it('redacts report and evidence paths for display while preserving ledger and relative locators', () => {
     const report = { ticketId:'t', assignmentId:'a', sessionId:'s', reportId:'r', state:'blocked', summary:String.raw`failure at D:\private\local.txt`, unresolved:[String.raw`C:\Users\private\test.txt`], humanAction:'token=secret123', receiptError:'read /home/private/foo', evidence:[{acId:'AC1',kind:'file',locator:'docs/requirements.yaml:12',note:String.raw`absolute D:\private\source.txt`}] }
     const detail = {ticket:{ticketId:'t',projectId:'p'},sessions:[],assignments:[],reports:[report],reviews:[],deliverables:[]} as unknown as TicketDetailView
