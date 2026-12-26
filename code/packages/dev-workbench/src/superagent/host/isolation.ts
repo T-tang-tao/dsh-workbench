@@ -502,6 +502,23 @@ export class ExecutionIsolationManager {
       const probe = await runGit(sourceRoot, ['rev-parse', '--verify', `${request.seedCommit}^{commit}`])
       if (probe.code !== 0 || probe.stdout.trim() !== request.seedCommit) throw new Error('Version isolation seed commit unavailable')
     }
+    const git = Boolean(projectStat?.isDirectory()) && await isGitRepository(sourceRoot)
+    // A repository created by project initialization can intentionally have no
+    // commits. Explain that recoverable prerequisite before allocating a lease;
+    // do not create commits or treat an unborn repository as non-Git.
+    if (git && !request.seedCommit && request.createWorktree !== false && request.intent !== 'read') {
+      const head = await runGit(sourceRoot, ['rev-parse', '--verify', 'HEAD^{commit}'])
+      if (head.code !== 0) {
+        const branch = await runGit(sourceRoot, ['symbolic-ref', '--quiet', 'HEAD'])
+        const ref = branch.stdout.trim()
+        if (branch.code === 0 && ref.startsWith('refs/heads/')) {
+          const tip = await runGit(sourceRoot, ['show-ref', '--verify', '--quiet', ref])
+          if (tip.code === 1) throw new Error('Git 仓库尚无首次提交，请先核对项目骨架并创建本地初始提交，再重试；不会自动提交或回退共享写入')
+        }
+        throw new Error('无法核对 Git HEAD 提交，已拒绝共享写入工作树；请检查仓库状态后重试')
+      }
+    }
+
     const isolationId = `iso-${ticketId}-${assignmentId}-${sessionId}`
     if (this.store.isolation(isolationId)?.status === 'leased') throw new Error(`隔离租约 ${isolationId} 已存在`)
     const projectBucket = join(this.root, hashProject(projectRoot))
@@ -529,7 +546,6 @@ export class ExecutionIsolationManager {
     let executionRoot = projectRoot
     let repoRoot: string | undefined
     let actualWorktree: string | undefined
-    const git = Boolean(projectStat?.isDirectory()) && await isGitRepository(sourceRoot)
     if (request.seedCommit && !git) {
       await rm(leaseRoot, { recursive: true, force: true })
       throw new Error('Version isolation source repository no longer available')

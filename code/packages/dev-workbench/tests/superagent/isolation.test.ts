@@ -62,6 +62,33 @@ describe('execution isolation', () => {
     } finally { await rm(root,{recursive:true,force:true}) }
   })
 
+  it('explains an unborn Git repository before allocating a write lease and permits retry after the first commit', async () => {
+    const root = await tempDir(), project = join(root, 'repo'), isolationRoot = join(root, 'isolations')
+    const git = (...args: string[]) => execFileSync('git', args, {cwd: project, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim()
+    try {
+      await mkdir(project)
+      git('init', '-b', 'main')
+      await writeFile(join(project, 'README.md'), 'new project skeleton')
+      const store = fakeStore(), manager = new ExecutionIsolationManager(store, {root: isolationRoot})
+      const request = {ticketId: 'T-unborn', assignmentId: 'A-unborn', sessionId: 'S-unborn', projectRoot: project, intent: 'write' as const}
+      await expect(manager.acquire(request)).rejects.toThrow(/尚无首次提交.*本地.*重试/)
+      expect(store.isolations()).toHaveLength(0)
+      await expect(access(isolationRoot)).rejects.toThrow()
+      expect(git('status', '--porcelain')).toBe('?? README.md')
+      expect(await readFile(join(project, 'README.md'), 'utf8')).toBe('new project skeleton')
+      git('config', 'user.name', 'Fixture')
+      git('config', 'user.email', 'fixture@example.test')
+      git('add', 'README.md'); git('commit', '-m', 'initial scaffold')
+      const retry = await manager.acquire({...request, sessionId: 'S-retry'})
+      expect(retry.mode).toBe('worktree')
+      expect(retry.executionRoot).not.toBe(project)
+      await store.updateIsolation(retry.isolationId, row => ({...row, stop: {state: 'stop-confirmed', requestedAt: 'x', confirmedAt: 'y', reason: 'fixture', requestedBy: 'recovery'}}))
+      await manager.release(retry.isolationId, 'fixture')
+      expect(store.isolation(retry.isolationId)?.status).toBe('released')
+      expect(git('status', '--porcelain')).toBe('')
+    } finally { await rm(root, {recursive: true, force: true}) }
+  })
+
   it('releases a legacy full-ID lease without treating a different compact directory as its cleanup target', async () => {
     const root=await tempDir(), project=join(root,'project'), isolationRoot=join(root,'isolations'), id='iso-old-ticket-old-assignment-old-session';
     try {
