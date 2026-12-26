@@ -331,7 +331,7 @@ export class Superagent extends TypertRemoteService {
 
   @Remote('ticket')
   async ticket(ticketId: string): Promise<TicketDetailView> {
-    return this.run(async () => this.service!.ticket(ticketId))
+    return this.run(async () => this.service!.ticketWithDelivery(ticketId))
   }
 
   @Remote('ticketToolAudit')

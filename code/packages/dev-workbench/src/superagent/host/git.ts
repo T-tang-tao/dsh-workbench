@@ -686,3 +686,9 @@ export async function mergeTask(cwd: string, ticketId: string, input: GitInput =
   if (result.code !== 0) throw await rollbackIntegration(repo, 'merge', branch, base, sourceCommit, baseCommit)
   return { base, branch, head: await must(repo, ['rev-parse', 'HEAD']), alreadyMerged: false }
 }
+
+/** Only full object IDs may enter the ancestry check. */
+export async function containsCommit(root: string, tip: string, commit: string): Promise<boolean> {
+  const full = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
+  return full.test(tip) && full.test(commit) && (await run(root, ['merge-base','--is-ancestor',commit,tip])).code === 0
+}

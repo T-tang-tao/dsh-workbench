@@ -1,8 +1,8 @@
 import { relative } from 'node:path'
 import type { ReleasesView } from '../../shared/api.ts'
-import type { TicketVersionTarget } from '../shared/api.ts'
+import type { TicketVersionTarget, TicketView, VersionDelivery } from '../shared/api.ts'
 import { parseGitHubRemote } from './gh.ts'
-import { assertExactGitRoot, exactBranchCommit, remoteUrl, type GitInput } from './git.ts'
+import { containsCommit, taskBranch, assertExactGitRoot, exactBranchCommit, remoteUrl, type GitInput } from './git.ts'
 
 /** Only the project release ledger can bind a ticket to a version. */
 export async function resolveVersionTarget(view: ReleasesView, projectId: string, projectRoot: string, requirementIds: readonly string[], sourceCheckoutPath?: string): Promise<TicketVersionTarget | undefined> {
@@ -50,4 +50,32 @@ export function versionGitInput(target: TicketVersionTarget, input: GitInput): G
   if (input.base !== undefined && input.base !== target.integrationBranch) throw new Error(`Ticket 版本集成分支为 ${target.integrationBranch}，拒绝其他目标`)
   if (input.remote !== undefined && input.remote !== 'origin') throw new Error('Ticket 版本仓库仅允许 origin')
   return { ...input, base: target.integrationBranch, remote: 'origin' }
+}
+
+/** Read-only local projection. A task merge never certifies the whole version. */
+export async function versionDelivery(ticket: Pick<TicketView, 'ticketId' | 'projectId' | 'versionTarget' | 'pullRequest'>,
+  view: ReleasesView, root: string): Promise<VersionDelivery | undefined> {
+  const { versionTarget: target, pullRequest: pr } = ticket
+  if (!target || pr?.state !== 'MERGED' || pr.branch !== taskBranch(ticket.ticketId) || pr.base !== target.integrationBranch
+    || view.projectId !== ticket.projectId || !view.ledgerFound || view.errors.length || !view.git.available
+    || !view.git.repos.some(repo => relative(repo.root, root) === '')) return
+  const matches = view.releases.filter(row => row.releaseId === target.releaseId)
+  const release = matches[0]
+  if (matches.length !== 1 || release.repositoryStatus !== 'confirmed' || release.repository !== target.repository
+    || release.owner !== target.owner || release.targetBranch !== target.integrationBranch || release.baselineBranch !== target.finalTarget
+    || !target.requirementIds.every(id => release.requirements.some(row => row.requirementId === id && row.targetBranch === target.integrationBranch))) return
+  const merged: VersionDelivery = { state: 'integrated' }
+  if (!pr.mergeCommit) return merged
+  const proof = release.evidence
+  if (release.status === 'active') {
+    const candidate = await exactBranchCommit(root, target.integrationBranch, true).catch(() => undefined)
+    return candidate && await containsCommit(root, candidate, pr.mergeCommit) ? { state: 'pending', candidate } : merged
+  }
+  if (!['released','archived'].includes(release.status) || !proof || proof.repository !== target.repository
+    || proof.baselineBranch !== target.finalTarget || !proof.verificationRef.trim() || !proof.artifactRef.trim()
+    || !/^[a-f0-9]{64}$/i.test(proof.artifactSha256)) return merged
+  const tip = await exactBranchCommit(root, target.finalTarget, true).catch(() => undefined)
+  return tip && await containsCommit(root, tip, proof.baselineCommit)
+    && await containsCommit(root, proof.baselineCommit, proof.commit)
+    && await containsCommit(root, proof.commit, pr.mergeCommit) ? { state: 'final', candidate: proof.commit } : merged
 }

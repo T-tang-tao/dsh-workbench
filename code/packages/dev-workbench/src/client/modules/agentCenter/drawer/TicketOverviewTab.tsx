@@ -82,6 +82,13 @@ export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionEr
         { label: '最终目标', value: <code>{ticket.versionTarget.finalTarget}</code> },
         { label: '绑定时基线', value: <code title={ticket.versionTarget.initialBaseCommit}>{ticket.versionTarget.initialBaseCommit.slice(0, 12)}</code> },
         { label: '版本负责人', value: ticket.versionTarget.owner },
+        { label: '版本交付', value: detail.versionDelivery?.state === 'final' ? '已合入最终目标'
+          : detail.versionDelivery?.state === 'pending' ? '已合入版本 · 候选待版本验收'
+          : detail.versionDelivery?.state === 'integrated' ? '已合入版本 · 验收证据待核实' : '尚无可核实的合入记录' },
+        ...(detail.versionDelivery && 'candidate' in detail.versionDelivery ? [{
+          label: detail.versionDelivery.state === 'final' ? '验收提交' : '候选提交',
+          value: <code title={detail.versionDelivery.candidate}>{detail.versionDelivery.candidate.slice(0, 12)}</code>,
+        }] : []),
       ]} />
       <VersionHandoffPanel key={ticket.ticketId} ticket={ticket} readOnly={isHistory} busy={anyBusy} onConfirm={onConfirmHandoff} />
     </Block>}
