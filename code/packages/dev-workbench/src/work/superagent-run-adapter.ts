@@ -36,6 +36,10 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
         : undefined) ?? (['COMPLETED', 'FAILED', 'CANCELLED'].includes(snapshot.ticket.status) ? snapshot.assignments.at(-1) : undefined)
   if (boundAssignmentId && !assignment) return { evidence: [] }
 
+  // A retry can reuse an Assignment. Never rebind an existing Run to its newer Session.
+  if (run.sessionId && (!boundSession || boundSession.assignmentId !== assignment?.assignmentId
+    || (assignment.currentSessionId && assignment.currentSessionId !== run.sessionId))) return { evidence: [] }
+
   const claimedSessionId = assignment?.currentSessionId
     ?? (assignment && boundSession?.assignmentId === assignment.assignmentId ? boundSession?.sessionId : undefined)
   const sessionEntry = claimedSessionId ? snapshot.sessions.find(item => item.sessionId === claimedSessionId) : undefined
@@ -81,7 +85,7 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
     })
   }
   for (const report of snapshot.reports) {
-    if (!assignment || report.assignmentId !== assignment.assignmentId) continue
+    if (!assignment || !session || report.assignmentId !== assignment.assignmentId || report.sessionId !== session.sessionId) continue
     const key = 'report:' + report.reportId
     if (existingEvidence.has(key)) continue
     evidence.push({
@@ -91,7 +95,10 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
       metadata: { ...(run.ticketId ? { ticketId: run.ticketId } : {}), assignmentId: report.assignmentId, sessionId: report.sessionId, state: report.state },
     })
   }
-  if (snapshot.eval && assignment && snapshot.eval.assignmentId === assignment.assignmentId && !existingEvidence.has('eval:' + snapshot.eval.evalId)) {
+  // Legacy Eval carries only an Assignment ID, so it cannot distinguish retries.
+  const singleSession = session && !snapshot.sessions.some(item =>
+    item.assignmentId === session.assignmentId && item.sessionId !== session.sessionId)
+  if (singleSession && snapshot.eval && assignment && snapshot.eval.assignmentId === assignment.assignmentId && !existingEvidence.has('eval:' + snapshot.eval.evalId)) {
     evidence.push({
       evidenceId: randomUUID(), kind: 'eval', sourceSystem: 'superagent',
       sourceId: snapshot.eval.evalId, locator: 'superagent://tickets/' + run.ticketId + '/evals/' + snapshot.eval.evalId,
@@ -100,7 +107,7 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
     })
   }
   for (const review of snapshot.reviews) {
-    if (!assignment || review.assignmentId !== assignment.assignmentId) continue
+    if (!assignment || !session || review.assignmentId !== assignment.assignmentId || review.sessionId !== session.sessionId) continue
     if (existingEvidence.has('review:' + review.reviewId)) continue
     evidence.push({
       evidenceId: randomUUID(), kind: 'review', sourceSystem: 'superagent',
