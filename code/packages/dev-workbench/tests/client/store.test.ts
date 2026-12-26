@@ -255,6 +255,33 @@ describe('shared workbench read model', () => {
     expect(store.getSnapshot().pendingFileCleanups).toMatchObject([{...request,error:'still disconnected',cleaning:false}])
   })
 
+  it('keeps early explicit navigation when the first workspace response selects a project', async () => {
+    const pending = deferred<Awaited<ReturnType<WorkbenchRemote['workspace']>>>()
+    const { store } = fixture({ workspace: () => pending.promise })
+    const loading = store.loadWorkspace()
+    store.setSection('policy')
+    store.setSection('analysis')
+    store.setAutomationTab('scenario')
+    pending.resolve({ ok: true, value: workspace })
+    await loading
+    expect(store.getSnapshot()).toMatchObject({filters:{projectId:'a'},sections:{agents:'policy',workspace:'analysis'},automationTab:'scenario'})
+    await store.selectProject('b')
+    expect(store.getSnapshot()).toMatchObject({sections:{agents:'agent-center',workspace:'projects'},automationTab:'api'})
+    await store.selectProject('a')
+    expect(store.getSnapshot()).toMatchObject({sections:{agents:'policy',workspace:'analysis'},automationTab:'scenario'})
+  })
+
+  it('returns to default navigation when changing workspace roots', async () => {
+    let current = workspace
+    const { store } = fixture({workspace: () => ok(current)})
+    await store.loadWorkspace()
+    store.setSection('policy')
+    store.setAutomationTab('scenario')
+    current = {...workspace,workspaceRoot:'D:/different-root'}
+    await store.loadWorkspace(true)
+    expect(store.getSnapshot()).toMatchObject({sections:{agents:'agent-center',workspace:'projects'},automationTab:'api'})
+  })
+
   it('remembers each project inner tabs and refuses rerun when its original environment was deleted', async () => {
     const { store } = fixture();await store.loadWorkspace()
     store.setSection('files');store.setSection('analysis');store.setAutomationTab('scenario')

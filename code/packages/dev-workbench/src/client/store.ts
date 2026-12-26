@@ -805,7 +805,7 @@ export class WorkbenchStore {
       const previous = this.state.workspace
       if (previous && workspace.workspaceRoot !== previous.workspaceRoot) {
         this.cacheEpoch++; this.cache.clear(); this.inflight.clear(); this.drafts.clear(); this.projectViewFilters.clear(); this.projectTabs.clear(); this.editorDrafts.clear(); this.taskSnapshots.clear(); this.tasksGeneration++; this.archiveInspections.clear(); this.overviewGeneration++; this.cockpitGeneration++; this.cache.set('workspace', workspace)
-        this.patch({ hostTask: undefined, task: undefined, tasks: undefined, assets: undefined, automation: undefined, impact: undefined, releases: undefined, productDocsBaseline: undefined, overview: undefined, cockpit: undefined, openApiPreview: undefined, documents: undefined, documentsError: undefined, document: undefined, overviewProjectIds: [], collection: undefined, history: undefined, historyError: undefined, logs: emptyLogs(), viewFilters: {}, sections: initialSections(), filters: { ...initialFilters } })
+        this.patch({ hostTask: undefined, task: undefined, tasks: undefined, assets: undefined, automation: undefined, impact: undefined, releases: undefined, productDocsBaseline: undefined, overview: undefined, cockpit: undefined, openApiPreview: undefined, documents: undefined, documentsError: undefined, document: undefined, overviewProjectIds: [], collection: undefined, history: undefined, historyError: undefined, logs: emptyLogs(), viewFilters: {}, sections: initialSections(), automationTab: 'api', filters: { ...initialFilters } })
       }
       // 同一工作区根下清单 revision 变化说明登记被别的写入方改过：旧驾驶舱快照不能再沿用。
       const revisionChanged = !!previous && workspace.workspaceRoot === previous.workspaceRoot && workspace.revision !== previous.revision
@@ -841,11 +841,17 @@ export class WorkbenchStore {
     const previousContext = { project: this.state.project, assets: this.state.assets, viewFilters: this.state.viewFilters, task: this.state.task }
     if (previous.projectId && this.state.workspace?.projects.some(project => project.id === previous.projectId)) { this.drafts.set(previous.projectId, previous); this.projectViewFilters.set(previous.projectId, this.state.viewFilters) }
     const changing = previous.projectId !== projectId
+    // Initial project discovery may complete after the user has already navigated.
+    // Bind that selection to the first project, without inheriting another project's tabs.
+    const tabs = this.projectTabs.get(projectId) || (!previous.projectId && projectId
+      ? { sections: this.state.sections, automationTab: this.state.automationTab }
+      : { sections: initialSections(), automationTab: 'api' as const })
     const task = this.taskSnapshots.get(this.taskKey(this.state.workspace?.workspaceRoot || '', projectId))
     // 文档面向单项目：切换项目立即清空，避免把上一个项目的正文留在页面上。
     this.documentGeneration++
-    this.patch({ filters: { ...(this.drafts.get(projectId) || initialFilters), projectId }, project: undefined, assets: undefined, automation: undefined, impact: undefined, releases: undefined, productDocsBaseline: undefined, openApiPreview: undefined, files: undefined, environments: undefined, collection: undefined, selected: [], preview: undefined, history: undefined, historyError: undefined, check: undefined, probe: undefined, artifact: undefined, projectDialog: undefined, contextGeneration: this.state.contextGeneration + 1, rerun: '', selection: 'selected', runPlan: undefined, task, logs: emptyLogs(task?.taskId), error: '', documents: undefined, documentsError: undefined, document: undefined, loading: this.state.loading.filter(item => ['workspace', 'refresh', 'start', 'stop', 'project-mutation'].includes(item)), ...(changing ? { viewFilters: this.projectViewFilters.get(projectId) || {}, ...(this.projectTabs.get(projectId) || { sections: initialSections(), automationTab: 'api' as const }) } : {}) })
+    this.patch({ filters: { ...(this.drafts.get(projectId) || initialFilters), projectId }, project: undefined, assets: undefined, automation: undefined, impact: undefined, releases: undefined, productDocsBaseline: undefined, openApiPreview: undefined, files: undefined, environments: undefined, collection: undefined, selected: [], preview: undefined, history: undefined, historyError: undefined, check: undefined, probe: undefined, artifact: undefined, projectDialog: undefined, contextGeneration: this.state.contextGeneration + 1, rerun: '', selection: 'selected', runPlan: undefined, task, logs: emptyLogs(task?.taskId), error: '', documents: undefined, documentsError: undefined, document: undefined, loading: this.state.loading.filter(item => ['workspace', 'refresh', 'start', 'stop', 'project-mutation'].includes(item)), ...(changing ? { viewFilters: this.projectViewFilters.get(projectId) || {}, ...tabs } : {}) })
     if (!projectId) return
+    if (changing) this.rememberTabs()
     this.loading('project', true)
     try {
       const project = await this.cached(`project:${projectId}`, () => value(this.api.project(projectId)), force)
