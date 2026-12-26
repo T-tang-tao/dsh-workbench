@@ -65,7 +65,8 @@ export function buildStageRail(task: TaskWorkflow, plannedOnly = false): StageSe
   const stages = plannedOnly ? savedStages.map(item => item.name) : STAGE_ORDER
   return stages.map((stage, index) => {
     const nodes = stageNodes(task, stage)
-    const recorded = plannedOnly ? savedStages[index]?.status : undefined
+    const savedStatus = savedStages.find(item => item.name === stage)?.status
+    const recorded = plannedOnly ? savedStatus : undefined
     const paused = task.ticket.status === 'PAUSED' && stage === task.currentStage
     const projected = paused ? 'muted' : recorded ? RECORDED_STATE[recorded] : stageState(task, stage, index, nodes)
     const importedOnly = projected === 'ok' && nodes.length > 0 && nodes.every(node =>
@@ -86,7 +87,7 @@ export function buildStageRail(task: TaskWorkflow, plannedOnly = false): StageSe
       label: STAGE_LABEL[stage],
       current: !isTerminalTaskStatus(task.ticket.status) && stage === task.currentStage,
       state,
-      stateLabel: paused ? '已暂停' : recorded === 'SKIPPED' ? '已跳过' : cancelled || recorded === 'CANCELLED' ? '已取消' : importedOnly ? '历史导入' : recorded === 'READY' ? '待执行' : STATE_LABEL[state],
+      stateLabel: paused ? '已暂停' : recorded === 'SKIPPED' ? '已跳过' : cancelled || recorded === 'CANCELLED' ? '已取消' : importedOnly ? '历史导入' : savedStatus === 'READY' && state === 'muted' ? '待执行' : STATE_LABEL[state],
       attempt,
       artifacts,
       durationMs: durationMs > 0 ? durationMs : undefined,

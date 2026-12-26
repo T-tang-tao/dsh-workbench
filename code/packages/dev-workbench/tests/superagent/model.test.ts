@@ -55,6 +55,10 @@ describe('buildStageRail', () => {
       ['analysis','muted','历史导入'],['design','ok','已完成'],['development','muted','待执行'],['testing','muted','未开始'],
     ])
     expect(buildStageRail(routed).find(x=>x.stage==='analysis')).toMatchObject({state:'muted',stateLabel:'历史导入'})
+    expect(buildStageRail(routed).find(x=>x.stage==='development')).toMatchObject({state:'muted',stateLabel:'待执行'})
+    // The default rail still prioritizes observed activity over a stale saved READY receipt.
+    const active = {...routed,nodes:[...routed.nodes,node({nodeId:'running-development',stage:'development',status:'RUNNING',attempt:1})]}
+    expect(buildStageRail(active).find(x=>x.stage==='development')).toMatchObject({state:'active',stateLabel:'执行中'})
     // The stored import receipt must not disguise a real subsequent execution.
     const rerun = {...routed,nodes:[...routed.nodes,node({nodeId:'actual-analysis',stage:'analysis',status:'PASSED',attempt:1})]}
     expect(buildStageRail(rerun,true)[0]).toMatchObject({state:'ok',stateLabel:'已完成'})
