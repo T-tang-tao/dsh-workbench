@@ -70,7 +70,7 @@ Work 计划、步骤状态操作使用桌面内确认表单，必须填写原因
 
 ## 4. Run 与上下文
 
-- Run 是一次真实执行尝试，保留原执行系统的 Ticket、Assignment、Session、Task 或 Python run ID；重试创建新的 Run，并以 `retryOfRunId`、attempt 和理由串接历史。状态包括 queued、starting、running 与 succeeded、failed、timed_out、canceled、interrupted、rejected 等终态。
+- Run 是一次真实执行尝试，已绑定会话的 Run 刷新时若会话缺失、分派不符或已切换会话，保留原记录。报告与审核只关联匹配的分派及会话，同一分派有多次会话时不追加仅有分派标识的 Eval。Run 保留原执行系统的 Ticket、Assignment、Session、Task 或 Python run ID；重试创建新的 Run，并以 `retryOfRunId`、attempt 和理由串接历史。状态包括 queued、starting、running 与 succeeded、failed、timed_out、canceled、interrupted、rejected 等终态。
 - Agent、Workbench Task 与 Python 测试等适配器只把原系统状态和证据投影到 Work Run，不夺取原系统的生命周期写入权。SuperAgent Run 已绑定 Assignment 后，只匹配同一 Ticket 下这次 Assignment；快照缺项不从活动或最近一次执行补状态和证据。取消应委托原执行系统并等待其确认；无法证明进程已清理不得伪报取消。重启恢复不自动重放执行或授权。
 - 关键执行绑定 Context Manifest，记录来源标识、locator、revision、checksum、访问决定、新鲜度、纳入原因及 Step 上下文策略。清单不复制权威资产正文。测试请求按当前已登记且允许访问的同一项目执行用例目录解析精确 caseId，唯一且已实现的自动化用例不必重复登记功能用例；无执行目录匹配时仍兼容同项目唯一功能用例，歧义、未实现自动化用例、跨项目或找不到来源均继续阻断。必需上下文缺失、拒绝或权限未知时阻断；过期内容依策略阻断或要求绑定该清单的明确人工确认。确认后仍需复核当前项目访问及 Work/Plan/Step revision。
 - Work 绑定测试 Run 在创建运行记录前解析托管 Python Runtime（高级解释器覆盖仍按原有规则处理），Runtime 未就绪时不得创建 Run 或 Task。测试 Run 的执行进程成功不等于测试通过；有效通过需保留 Python Runtime 的完整归档与有效通过结论及测试结果证据。

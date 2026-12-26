@@ -40,6 +40,26 @@ const snapshot = (overrides: Partial<LegacySuperagentExecutionSnapshot> = {}): L
 })
 
 describe('SuperAgent Run adapter', () => {
+  it('keeps a failed Run pinned when its assignment retries in another session', () => {
+    const source = snapshot()
+    const first = source.sessions[0]!
+    source.sessions.push({ ...first, sessionId: 'retry' })
+    source.assignments[0]!.currentSessionId = 'retry'
+    const createdAt = '2026-11-18T10:05:00.000Z'
+    for (const session of source.sessions) {
+      const { sessionId, assignmentId } = session
+      source.reports.push({ sessionId, assignmentId, createdAt, reportId: 'report-' + sessionId, state: 'ready' })
+      source.reviews.push({ sessionId, assignmentId, createdAt, reviewId: 'review-' + sessionId, result: 'PASS' })
+    }
+    source.eval = { evalId: 'unscoped', assignmentId: first.assignmentId, createdAt }
+    const pinned = run({ status: 'failed', assignmentId: first.assignmentId, sessionId: first.sessionId })
+    expect(projectSuperagentRun(pinned, source)).toEqual({ evidence: [] })
+    const retry = projectSuperagentRun(run({ assignmentId: first.assignmentId, sessionId: 'retry' }), source)
+    expect(retry.evidence.map(item => item.sourceId)).toEqual(['report-retry', 'review-retry'])
+    source.sessions.shift()
+    expect(projectSuperagentRun(pinned, source)).toEqual({ evidence: [] })
+  })
+
   it('records a matched scenario dispatch once without fabricating legacy evidence', () => {
     const source = snapshot()
     const trace = { planFingerprint: 'a'.repeat(64), stepId: 'step-1', scenarioIds: ['testing'], agentId: 'agent-test-developer', preset: 'dev-workbench' }
