@@ -53,7 +53,7 @@ DSH Workbench 保持单一 dsh-dev-workbench 插件，DeepSeek Harness 提供原
 
 ## 场景工作入口与主控接线
 
-六个场景声明工作目标提示、期望产物及执行约束。聚焦场景使用自身标题、页面页签及工作入口；创建走现有 WorkCreateRequest，origin.kind=scenario、entry=稳定场景 ID、sourceType=project、sourceId=当前项目。Host 按现有 Project 关联授权检查；创建后打开同一 Work，不直接建 Ticket 或执行 Agent。重试沿用 WorkCreateIntent。主控端口从 Work origin 取得场景 ID，提示词由已登记场景定义解析，而不是把客户端声明当成授权。未知场景按旧 Work 行为降级。场景角色与任务类型仅为计划参考；technical-audit 仍须用户通过原入口确认，不允许主控自行发起。UI 设计基线通过原 Work ID 回到同一任务。上述改动尚未运行完整构建及真实 DSH 测试。
+六个场景声明工作目标提示、期望产物及执行约束。聚焦场景使用自身标题、页面页签及工作入口；创建走现有 WorkCreateRequest，origin.kind=scenario、entry=稳定场景 ID、sourceType=project、sourceId=当前项目。Host 按现有 Project 关联授权检查；创建后打开同一 Work，不直接建 Ticket 或执行 Agent。重试沿用 WorkCreateIntent。主控端口从 Work origin 取得场景 ID，提示词由已登记场景定义解析，而不是把客户端声明当成授权。未知场景及无效卡片引用按旧 Work 行为降级。展示、提示词和新预览共用 registry.resolveOrigin，历史数据不重写。场景角色与任务类型仅为计划参考；technical-audit 仍须用户通过原入口确认，不允许主控自行发起。UI 设计基线通过原 Work ID 回到同一任务。上述改动尚未运行完整构建及真实 DSH 测试。
 
 ## 配置与专业入口兼容
 
