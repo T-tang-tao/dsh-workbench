@@ -68,8 +68,32 @@ function extractedFiles(root, directory = root) {
   return files.sort()
 }
 
-/** Compare the installed package against the exact archive (including package.json, browser, runtime and assets). */
-export function compareInstalledArchive(archive, installedRoot) {
+// pnpm-managed dependencies are outside the package payload. Runtime creates
+// Python bytecode for existing packaged sources; no other extra files are valid.
+function unexpectedInstalledFiles(root, expected, directory = root) {
+  const extra = []
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const full = path.join(directory, entry.name)
+    const name = path.relative(root, full).split(path.sep).join('/')
+    if (name === 'node_modules' && (entry.isDirectory() || entry.isSymbolicLink()) && !expected.has(name) && ![...expected].some(file => file.startsWith('node_modules/'))) continue
+    if (entry.isSymbolicLink() || !contained(root, fs.realpathSync(full))) {
+      extra.push(name)
+      continue
+    }
+    if (entry.isDirectory()) {
+      extra.push(...unexpectedInstalledFiles(root, expected, full))
+      continue
+    }
+    if (entry.isFile() && expected.has(name)) continue
+    const cached = /^(runtime(?:\/.+)?)\/__pycache__\/([^/]+)\.cpython-\d+(?:\.opt-\d+)?\.pyc$/.exec(name)
+    if (entry.isFile() && cached && expected.has(cached[1] + '/' + cached[2] + '.py')) continue
+    extra.push(name)
+  }
+  return extra
+}
+
+/** Extract only a validated archive into private scratch; preserve the actual filename bytes. */
+function withPackedFiles(archive, inspect) {
   const archivePath = path.resolve(archive)
   const expectedCount = packedFiles(archivePath)
   const parent = fs.realpathSync(path.dirname(archivePath))
@@ -81,6 +105,20 @@ export function compareInstalledArchive(archive, installedRoot) {
     if (fs.readdirSync(staging).some(name => name !== 'package')) throw new Error('Unexpected package extraction output')
     const filenames = extractedFiles(packedRoot)
     if (filenames.length !== expectedCount) throw new Error('Extracted file count differs from archive listing')
+    return inspect(packedRoot, filenames)
+  } finally {
+    if (path.dirname(staging) === parent && path.basename(staging).startsWith('.verify-install-')) fs.rmSync(staging, { recursive: true, force: true })
+  }
+}
+
+/** Digest installed file names and bytes, independent of tar or gzip metadata. */
+export function archivePayloadHash(archive) {
+  return withPackedFiles(archive, (root, filenames) => sha256(JSON.stringify(filenames.map(name => [name, digest(path.join(root, name))]))))
+}
+
+/** Compare the installed package against the exact archive (including package.json, browser, runtime and assets). */
+export function compareInstalledArchive(archive, installedRoot) {
+  return withPackedFiles(archive, (packedRoot, filenames) => {
     const actualRoot = fs.existsSync(installedRoot) ? fs.realpathSync(installedRoot) : null
     const mismatches = []
     for (const filename of filenames) {
@@ -89,8 +127,11 @@ export function compareInstalledArchive(archive, installedRoot) {
       const actual = actualRoot && path.join(actualRoot, filename)
       if (!actual || !fs.existsSync(actual) || !fs.lstatSync(actual).isFile() || !contained(actualRoot, fs.realpathSync(actual)) || digest(expected) !== digest(actual)) mismatches.push(filename)
     }
+    if (actualRoot) {
+      for (const name of unexpectedInstalledFiles(actualRoot, new Set(filenames)).sort()) {
+        if (!mismatches.includes(name)) mismatches.push('unexpected:' + name)
+      }
+    }
     return { fileCount: filenames.length, mismatches }
-  } finally {
-    if (path.dirname(staging) === parent && path.basename(staging).startsWith('.verify-install-')) fs.rmSync(staging, { recursive: true, force: true })
-  }
+  })
 }

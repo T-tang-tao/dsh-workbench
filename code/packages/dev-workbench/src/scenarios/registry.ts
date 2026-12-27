@@ -132,8 +132,9 @@ export class ScenarioRegistry {
     const [id, cardId, ...extra] = entry.split(':')
     const scenario = this.get(id)
     if (!scenario || extra.length) return undefined
-    const card = cardId ? this.taskEntry(id, cardId) : undefined
-    return { scenario, ...(card ? { card } : {}) }
+    if (cardId === undefined) return { scenario }
+    const card = this.taskEntry(id, cardId)
+    return card ? { scenario, card } : undefined
   }
 
   ownerOfAsset(assetType: string): ScenarioDefinition | undefined {

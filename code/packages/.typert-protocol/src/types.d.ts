@@ -797,16 +797,5 @@ export interface TypertRegistryContract {
     readonly contexts: TypertContextRegistry;
     readonly resources: TypertResourceRegistry;
 }
-declare module '@deepseek-ai/cordis' {
-    interface Context {
-        typert: TypertRegistryContract;
-        /**
-         * The Remote call this Context was derived for, or `undefined` on a
-         * Context no Remote call derived. A Service method reads it as
-         * `this.ctx.invocation`.
-         */
-        readonly invocation: RemoteInvocation | undefined;
-    }
-}
 export {};
 //# sourceMappingURL=types.d.ts.map

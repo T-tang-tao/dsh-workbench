@@ -253,7 +253,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     workspaceRoot,
     projectId: scenarioProjectId,
     enabled: composition.phase === 'idle' && !composition.error ? composition.view?.enabled ?? [] : [],
-  }}><div className="twb-viewport"><main ref={pageScroll} className="twb twb-page"><div className="twb-shell">
+  }}><div className="twb-viewport"><main ref={pageScroll} data-twb-section={activeSection} className="twb twb-page"><div className="twb-shell">
     {breadcrumb}
     {/* 页头两簇：左簇只有标题与说明提示（说明不再内联），右簇只放就地动作。 */}
     <header className={inlineWorkspaceTabs ? "twb-header twb-workspace-page-header twb-inline-workspace-tabs" : workspacePageHeading ? "twb-header twb-workspace-page-header" : "twb-header"}>

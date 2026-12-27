@@ -1,3 +1,4 @@
+import { dialogKeys, useDialogFocus } from '../../client/ui.js'
 import React, { useState } from 'react'
 import type { SuperagentStore } from './store.ts'
 
@@ -9,6 +10,7 @@ export function TechnicalAuditDialog({ projectId, store, onClose, onCreated }: {
   onClose: () => void
   onCreated: (ticketId: string) => void
 }) {
+  const dialog = useDialogFocus<HTMLDivElement>()
   const [goal, setGoal] = useState('')
   const [files, setFiles] = useState('')
   const [dimensions, setDimensions] = useState('')
@@ -33,7 +35,7 @@ export function TechnicalAuditDialog({ projectId, store, onClose, onCreated }: {
     }
   }
   return (
-    <div className="sa-run-center-overlay" role="dialog" aria-modal="true" aria-labelledby="sa-audit-title">
+    <div ref={dialog} onKeyDown={dialogKeys(dialog, () => { if (!busy) onClose() })} className="sa-run-center-overlay" role="dialog" aria-modal="true" aria-labelledby="sa-audit-title">
       <form className="sa-run-center" onSubmit={event => void submit(event)}>
         <h2 id="sa-audit-title">只读技术审计</h2>
         <p className="sa-muted">只读指定源文件。不会修改代码、运行测试或执行 Git 操作。</p>

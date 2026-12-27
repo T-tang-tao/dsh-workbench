@@ -31,8 +31,9 @@ function tone(check: EnvironmentCheckResult): string {
 
 /** 环境健康总览与监控卡片；未检测过时明确显示「未检测」，不伪装成健康。 */
 export function EnvironmentHealthPanel({ store, state }: Props) {
-  const env = state.filters.env
-  const health = state.environmentHealth && state.environmentHealth.env === env ? state.environmentHealth : undefined
+  const environments = state.environments?.projectId === state.filters.projectId ? state.environments.environments : state.project?.environments || []
+  const env = environments.some(row => row.id === state.filters.env) ? state.filters.env : ''
+  const health = env && state.environmentHealth && state.environmentHealth.env === env ? state.environmentHealth : undefined
   const loading = state.loading.includes('environment-health')
   const checks = health?.checks ?? []
   const passed = checks.filter(check => check.status === 'pass').length

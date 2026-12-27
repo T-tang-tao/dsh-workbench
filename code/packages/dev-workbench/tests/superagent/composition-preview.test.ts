@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { ScenarioRegistry, defineScenario } from '../../src/scenarios/registry.js'
 import { scenarioRegistry } from '../../src/scenarios/builtins.js'
 import type { ScenarioCompositionView } from '../../src/scenarios/composition.js'
 import { AGENT_SEEDS, TEST_DEVELOPMENT_AGENT } from '../../src/superagent/host/agents.ts'
@@ -196,5 +197,30 @@ describe('business scope is independent of workflow stage and shared roles', () 
     const result = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', plan, agents: AGENT_SEEDS })
     expect(result.resolution).toBe('blocked')
     expect(result.steps.find(item => item.step.id === 'step-development')?.agentId).toBeUndefined()
+  })
+})
+
+describe('scenario contribution contract', () => {
+  it('routes a seventh scenario and a new card from registration without changing the shared workflow map', () => {
+    const base = scenarioRegistry.get('testing')!
+    const card = { ...scenarioRegistry.taskEntry('testing', 'test-design')!, id: 'compat-check' }
+    const extension = defineScenario({
+      id: 'compat', version: 1, label: '兼容', description: '兼容检查', entry: 'compat-page',
+      navigation: [{ ...base.navigation![0], id: 'compat-page' }],
+      sourceAssets: ['compat_result'], dependencies: ['testing'],
+      capabilities: { ...base.capabilities!, entryCards: [card.id] },
+      taskEntries: [{ order: 1, card }], launch: base.launch,
+    })
+    const registry = new ScenarioRegistry([...scenarioRegistry.list(), extension])
+    expect(registry.ownerOf('compat-page')?.id).toBe('compat')
+    expect(registry.resolveEnabled(['compat']).enabled).toEqual([])
+    expect(registry.resolveEnabled(['compat', 'testing']).enabled).toEqual(['testing', 'compat'])
+    const route = resolveCompositionRoute({ entry: 'compat:compat-check', sourceType: 'compat_result' }, registry)
+    expect(route).toMatchObject({ kind: 'test-design', primaryScenarioIds: ['compat'], sourceScenarioIds: ['compat'],
+      suggestedStages: ['analysis', 'testing'], expected: card.expected })
+    for (const entry of ['compat:', 'testing:compat-check', 'compat:compat-check:extra']) {
+      expect(resolveCompositionRoute({ entry }, registry).diagnostics)
+        .toContainEqual(expect.objectContaining({ code: 'invalid-entry', severity: 'block' }))
+    }
   })
 })

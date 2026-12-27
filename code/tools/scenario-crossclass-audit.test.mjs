@@ -5,6 +5,17 @@ import path from 'node:path';
 import os from 'node:os';
 import ts from 'typescript';
 import * as audit from './scenario-crossclass-audit.mjs';
+import { operationContracts } from './scenario-operation-contracts.mjs';
+
+test('does not accept an unreviewed operation or a duplicate in a Host inventory', () => {
+  assert.throws(() => operationContracts('SuperAgent', ['workspace', 'workspace']), /duplicate Remote name/)
+  assert.throws(() => operationContracts('Workbench', []), /stale or duplicate operation contract/)
+  const inventory = fs.readFileSync(new URL('../packages/dev-workbench/src/host/index.ts', import.meta.url), 'utf8')
+  const names = [...inventory.matchAll(/@Remote\('([^']+)'\)/g)].map(match => match[1])
+  const rows = operationContracts('Workbench', names)
+  assert.match(rows.get('syncIssues').negative, /不向 GitHub 回写/)
+  assert.throws(() => operationContracts('Workbench', [...names, 'newOperation']), /missing operation contracts: newOperation/)
+})
 
 test('retains interface, indexed dynamic and builtin call terminals without name heuristics', () => {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'crossclass-audit-test-'));

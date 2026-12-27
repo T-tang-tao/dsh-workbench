@@ -1,4 +1,4 @@
-import React, { useEffect, useState, type ReactNode } from 'react'
+import React, { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { SessionAreaProps } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ISessions, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import { value, type WorkbenchRemote } from '../../client/api.js'
@@ -39,26 +39,42 @@ type Props = {
 }
 
 export function WorkConversation({ sessionId, sessions, SessionProvider, renderConversation }: Pick<Props, 'sessions' | 'SessionProvider' | 'renderConversation'> & { sessionId: string }) {
-  const [reference, setReference] = useState<SessionReference>()
-  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  // 每次进入会话拥有独立生命周期身份。即使 A→B→A 的参数相同，A1 已释放、A2 尚未就绪，
+  // 也不能重新将 A1 的引用交给宿主 SessionProvider。
+  const scope = useMemo(() => ({ sessionId, sessions, attempt }), [sessionId, sessions, attempt])
+  const [result, setResult] = useState<{ scope: typeof scope; reference?: SessionReference }>()
   useEffect(() => {
     const lifetime = new AbortController()
     let held: SessionReference | undefined
+    const release = () => {
+      const current = held
+      held = undefined
+      current?.release()
+    }
+    const fail = () => {
+      if (lifetime.signal.aborted) return
+      release()
+      setResult({ scope })
+    }
     try {
-      held = sessions.retain(sessionId as SessionReference['sessionId'], { source: 'workbenchMode', facets: { conversation: true }, signal: lifetime.signal })
+      held = scope.sessions.retain(scope.sessionId as SessionReference['sessionId'], { source: 'workbenchMode', facets: { conversation: true }, signal: lifetime.signal })
       const current = held
       void current.ready.then(() => {
-        if (!lifetime.signal.aborted) setReference(current)
-      }, () => {
-        if (!lifetime.signal.aborted) setFailed(true)
-      })
+        if (lifetime.signal.aborted) return
+        if (current.sessionId !== scope.sessionId) { fail(); return }
+        setResult({ scope, reference: current })
+      }, fail)
     } catch {
-      setFailed(true)
+      fail()
     }
-    return () => { lifetime.abort(); held?.release() }
-  }, [sessionId, sessions])
-  if (!reference) return <p role={failed ? 'alert' : 'status'}>{failed ? '这条会话暂时无法打开。' : '正在打开当前会话…'}</p>
-  return <SessionProvider session={reference} empty={() => <p>没有可显示的会话。</p>}>{renderConversation()}</SessionProvider>
+    return () => { lifetime.abort(); release() }
+  }, [scope])
+  if (!result || result.scope !== scope) {
+    return <p role="status">正在打开当前会话…</p>
+  }
+  if (!result.reference) return <div role="alert">这条会话暂时无法打开。<button type="button" onClick={() => setAttempt(n => n + 1)}>重试打开会话</button></div>
+  return <SessionProvider session={result.reference} empty={() => <p>没有可显示的会话。</p>}>{renderConversation()}</SessionProvider>
 }
 
 /** A persisted SessionReference is not a current Host authorization. Bind first, never queue a prompt. */

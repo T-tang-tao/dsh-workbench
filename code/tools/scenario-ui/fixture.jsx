@@ -46,7 +46,9 @@ const form = { getSnapshot: () => settings, subscribe: () => () => {} }
 const team = { boards: async () => [], team: async () => ({ agents: [] }), catalog: async () => [], prompts: async () => ({}), policy: async () => ({}) }
 const board = { tickets: [], realtime: 'polling', policyError: '模拟环境不提供策略写入', projectId: project.id, workspace, board: { project, tasks: [], agents: [], assignments: [], approvals: [] } }
 const idle = async () => {}
-const boardStore = { subscribe: () => () => {}, snapshot: () => board, connect: idle, attachSession: idle, refresh: idle,
+const unavailable = async () => { throw new Error('模拟环境不提供实际建单或消息发送') }
+const boardStore = { loadContext: idle, selectProject: idle, orchestratorId: unavailable, createFromDraft: unavailable, ensureOrchestrator: unavailable,
+  subscribe: () => () => {}, snapshot: () => board, selectionGeneration: () => 0, projectGuard: () => () => true, connect: idle, attachSession: idle, refresh: idle,
   canCreateScenarioTicket: () => false, loadPolicy: idle, notify: idle, setAutonomy: idle }
 const app = createRoot(document.querySelector('#surface'))
 const routes = domains.flatMap(domain => domain.sections.map(item => ({ ...item, domain: domain.id })))

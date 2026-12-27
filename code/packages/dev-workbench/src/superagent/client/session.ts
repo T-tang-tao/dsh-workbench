@@ -33,7 +33,8 @@ export interface SuperagentServices {
  */
 /** Restore the host policy registration before reopening the existing project session. */
 export async function reopenOrchestrator(store: SuperagentStore, services: SuperagentServices, projectId: string, sessionId: string): Promise<void> {
-  const current = () => store.snapshot().projectId === projectId
+  const sameSelection = store.projectGuard()
+  const current = () => sameSelection() && store.snapshot().projectId === projectId
   if (current() && await store.orchestratorId() === sessionId && current() && await store.ensureOrchestrator(sessionId) === sessionId && current()) services.openConversation(sessionId)
 }
 
@@ -47,13 +48,30 @@ export async function enterProject(
   services: SuperagentServices,
   projectId: string,
   options: EnterProjectOptions = {},
-): Promise<void> {
+): Promise<string> {
+  return (await enterProjectBinding(store, services, projectId, options)).sessionId
+}
+
+async function enterProjectBinding(
+  store: SuperagentStore,
+  services: SuperagentServices,
+  projectId: string,
+  options: EnterProjectOptions,
+): Promise<{ sessionId: string; current: () => boolean }> {
   // 项目列表是应用生命周期内缓存的快照：工作台新登记或改名的项目可能还不在里面。
   // 找不到时先强制重读一次工作区，仍然找不到才按未登记处理，不能把过期快照当成项目不存在。
-  if (!store.snapshot().workspace) await store.connect()
+  const initialSelection = store.selectionGuard()
+  const checkInitialSelection = () => {
+    if (!initialSelection()) throw new Error('项目已切换，本次主控操作已停止')
+  }
+  if (!store.snapshot().workspace) {
+    await store.connect()
+    checkInitialSelection()
+  }
   let project = store.snapshot().workspace?.projects.find(item => item.id === projectId)
   if (!project) {
     await store.connect(true)
+    checkInitialSelection()
     project = store.snapshot().workspace?.projects.find(item => item.id === projectId)
   }
   if (!project) {
@@ -62,10 +80,21 @@ export async function enterProject(
     if (!snapshot.workspace) throw new Error(snapshot.error ?? '无法读取工作区项目列表')
     throw new Error(snapshot.error ?? '项目不存在或未登记')
   }
-  await store.selectProject(projectId)
+  // 只有真实切换才更新代次；同项目刷新不破坏需求弹窗或当前提交。
+  checkInitialSelection()
+  const selecting = store.selectProject(projectId)
+  const sameSelection = store.projectGuard()
+  const current = () => sameSelection() && store.snapshot().projectId === projectId
+  const checkProject = () => {
+    if (!current()) throw new Error('项目已切换，本次主控操作已停止')
+  }
+  await selecting
+  checkProject()
   const expected = await store.orchestratorId()
+  checkProject()
   if (!expected) throw new Error('无法确定主控会话')
   const workspace = await services.workspaces.create({ path: project.projectRoot })
+  checkProject()
   // 归档只影响宿主的会话目录，不动会话本身。主控会话是项目的固定入口：被归档后
   // 目录里过滤掉它，openSession 就落到一个看不见的会话上。进入项目时先把它从归档
   // 集合里摘出来，再走建会话与绑定，保证入口始终可见。
@@ -73,16 +102,21 @@ export async function enterProject(
     await services.workspaces.unarchiveSession(expected).catch(() => undefined)
     await services.sessions.refresh().catch(() => undefined)
   }
+  checkProject()
   await services.sessions.create({
     workspaceId: workspace.workspaceId,
     agentPreset: 'workbench-orchestrator',
     sessionId: expected,
   }).catch(() => undefined)
+  checkProject()
   const sessionId = await store.ensureOrchestrator(expected)
+  checkProject()
   if (!sessionId) throw new Error('主控会话创建失败')
+  if (sessionId !== expected) throw new Error('项目主控会话不匹配，已停止打开')
   // The host-side rename does not reach the client catalogue; rename through the
   // retained binding so the workspace row shows a recognizable title.
   await services.sessions.rename(sessionId, '开发工作台主控 Agent').catch(() => undefined)
+  checkProject()
   // 主控会话是项目的长期入口，置顶后不会随新会话沉到项目分组底部；已置顶时跳过，
   // 避免每次进入项目都把「最近置顶」顺序刷成同一条。
   if (!services.workspaces.sessionState().pinned.has(sessionId)) {
@@ -92,8 +126,10 @@ export async function enterProject(
   // The bound session already belongs to the selected workspace. DSH 0.3 openWorkspace
   // creates or reuses a blank conversation: opening it first races the actual orchestrator.
   // Reveal the known session directly, without allocating a second conversation.
+  checkProject()
   services.uiWorkspace.openSession(sessionId)
   if (options.openBoard !== false) services.openBoardTab(sessionId)
+  return { sessionId, current }
 }
 
 /**
@@ -123,13 +159,12 @@ export async function sendToOrchestrator(
   message: string,
   options: EnterProjectOptions = {},
 ): Promise<string> {
-  await enterProject(store, services, projectId, options)
-  const target = store.snapshot().workflow?.orchestratorSessionId ?? await store.orchestratorId()
-  if (!target) throw new Error('主控会话尚未就绪')
+  const { sessionId: target, current } = await enterProjectBinding(store, services, projectId, options)
+  if (!current()) throw new Error('项目已切换，消息未发送')
   await services.sessions.prompt(target, message)
   // 宿主刚切换工作区时客户端会话目录还没就绪，进项目那一次 openSession 可能落空，
   // 主栏会停在新对话空页。消息入队后再打开一次会话并选中看板；
   // 这里只重复同一次打开（不是 Work 主控那种连续两次），不会多出第二个对话。
-  if (options.openBoard !== false) services.openConversation(target)
+  if (options.openBoard !== false && current()) services.openConversation(target)
   return target
 }
