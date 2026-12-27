@@ -55,8 +55,8 @@ versions:
   workbench-progress:
     integration_branch: release/workbench-progress
     promotion_target: dev
-    base_commit: a8b3314b44b8f7568d71630974f39e5e1816d878
+    base_commit: 0caad2e5f99487cdd5fff0ce4a3c76453fbd12c6
     owner: T-tang-tao
     scope: "D0-D7: #265-#272. Groundwork D0-D3; versioned human decision, output-first three-column UI, and unified handoff D4-D6; exact-candidate acceptance D7. Includes reviewed project-scope, refresh, and evidence consistency remediation. Excludes model scheduling and historical asset migration."
     acceptance: "#265-#272: R01-R28 and U1-U5 evidence; preserve Work/SuperAgent/native-session boundaries; full verification, independent review, responsive UI and latest DSH 0.4.0-rc.1 desktop installation/rollback checks. Unverified human trial items stay explicit. No master, tag or formal release."
-    status: planned
+    status: active
