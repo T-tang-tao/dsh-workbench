@@ -158,9 +158,10 @@ export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionEr
             <p>{approval.reason || '未填写申请原因'}</p>
             <p className="twb-ac-muted">{label(APPROVAL_STATUS_LABEL, approval.status)} · {time(approval.createdAt)}{approval.sessionId ? ` · 会话 ${approval.sessionId}` : ''}</p>
           </div>
+          <p className="twb-ac-muted">一次仅批准当前请求。会话授权可持续到该会话结束，任务授权可跨会话用于此任务，请按最小范围选择。</p>
           <div className="twb-ac-approval-actions">
             <button type="button" disabled={anyBusy} aria-busy={approvalBusy || undefined} onClick={() => onApprove(approval.approvalId, true, 'once')}>{approvalBusy ? '处理中…' : '批准一次'}</button>
-            <button type="button" disabled={anyBusy} onClick={() => onApprove(approval.approvalId, true, 'session')}>批准本会话</button>
+            <button type="button" disabled={anyBusy || !approval.sessionId} onClick={() => onApprove(approval.approvalId, true, 'session')}>批准本会话</button>
             <button type="button" disabled={anyBusy} onClick={() => onApprove(approval.approvalId, true, 'ticket')}>批准本任务</button>
             <button type="button" className="twb-danger" disabled={anyBusy} onClick={() => onApprove(approval.approvalId, false, 'once')}>拒绝</button>
           </div>

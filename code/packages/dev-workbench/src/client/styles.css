@@ -3093,3 +3093,51 @@ html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; i
   .twb-todo-action button, .twb-run-review button { min-height: 44px; }
   .twb-execution-scope { grid-template-columns: minmax(0, 1fr); }
 }
+
+.twb-switcher { display:flex; flex-wrap:wrap; gap:4px; padding:8px var(--twb-card-pad-x); border-block:1px solid var(--twb-border); }
+.twb .twb-switcher button { border-color:transparent; background:transparent; min-height:34px; }
+.twb .twb-switcher button[aria-pressed=true], .twb .twb-work-switch button[aria-current=true] { color:var(--twb-primary); border-color:currentColor; background:var(--twb-bg); font-weight:600; }
+.twb .twb-work-next { background:var(--twb-bg); padding:12px var(--twb-card-pad-x); overflow-wrap:anywhere; }
+.twb .twb-work-next p { margin:3px 0; }
+.twb-work-advanced { align-self:start; min-width:0; }
+.twb-work-advanced summary { padding-block:9px; cursor:pointer; }
+.twb-work-advanced[open] { display:grid; gap:10px; }
+.twb-work-switch { display:none; }
+.twb-work-content { flex:1; min-width:0; }
+@container workbench (min-width: 1100px) {
+  .twb-work-center.twb-work-split { flex-direction:row; align-items:flex-start; }
+  .twb-work-switch { position:sticky; top:0; display:grid; gap:6px; width:clamp(220px,22cqw,320px); max-height:80vh; overflow:auto; padding:4px; }
+  .twb .twb-work-switch button { display:flex; justify-content:space-between; align-items:center; gap:6px; text-align:start; white-space:normal; padding:12px; }
+  .twb-work-switch button > span:first-child { min-width:0; overflow-wrap:anywhere; }
+}
+@container workbench (max-width: 540px) {
+  .twb .twb-work-list-toolbar { grid-template-columns:minmax(0,1fr); }
+  .twb .twb-switcher button { flex:1; min-height:44px; }
+}
+
+.twb-todo-group > h3, .twb-running-summary > summary, .twb-acceptance > summary { padding:14px var(--twb-card-pad-x); font-size:14px; font-weight:600; margin:0; }
+.twb-acceptance > summary, .twb-running-summary > summary { cursor:pointer; }
+.twb-progress-context { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; grid-column:1/-1; min-width:0; padding:10px 14px; background:var(--twb-panel); border-bottom:1px solid var(--twb-border); overflow-wrap:anywhere; }
+.twb-progress-context code { color:var(--twb-muted); font-size:12px; }
+.twb-progress-context .twb-switcher { display:none; }
+@container workbench (max-width:1100px) {
+  .twb-progress-context .twb-switcher { display:flex; border:none; padding:0; }
+  .twb-progress[data-pane=chat] .twb-progress-board, .twb-progress[data-pane=board] .twb-progress-chat { display:none; }
+}
+
+.twb .twb-anchor-head { border-inline-start:3px solid var(--twb-primary); padding:12px; background:var(--twb-bg); }
+.twb .twb-health-list > div:last-child { display:grid; gap:6px; max-height:240px; overflow:auto; padding:8px var(--twb-card-pad-x); }
+.twb .twb-health-list button { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:12px; padding:10px; text-align:start; white-space:normal; overflow-wrap:anywhere; }
+.twb .twb-health-list button span:last-child { color:var(--twb-primary); }
+.twb-progress:has(.twb-progress-context) { grid-template-rows:auto minmax(0,1fr); }
+@container workbench (max-width:760px) {
+  .twb-progress:has(.twb-progress-context) { grid-template-rows:auto auto minmax(0,1fr); }
+  .twb-progress-list { max-height:30vh; overflow:auto; }
+}
+
+.twb-risk-zone { border:1px solid var(--twb-border); border-radius:10px; background:var(--twb-panel); }
+.twb-risk-zone > summary { cursor:pointer; font-weight:600; padding:16px; }
+.twb-env-context { display:flex; flex-wrap:wrap; gap:6px 18px; background:var(--twb-panel); padding:12px 0; border-bottom:1px solid var(--twb-border); overflow-wrap:anywhere; position:sticky; top:0; z-index:2; }
+.twb-git-health { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); }
+.twb-git-health > div { border:1px solid var(--twb-border); background:var(--twb-panel); padding:16px; border-radius:10px; }
+.twb-git-health small { color:var(--twb-muted); }

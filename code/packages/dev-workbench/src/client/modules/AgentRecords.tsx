@@ -51,9 +51,14 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
   useEffect(() => { loadInits() }, [loadInits])
   // 页面卸载后迟到的响应不再覆盖状态。
   useEffect(() => () => { generation.current++; initGeneration.current++ }, [])
-  const rows = tasks ?? state.tasks ?? []
+  const [query, setQuery] = useState('')
+  const search = query.trim().toLocaleLowerCase()
+  const matches = (...fields: unknown[]) => fields.join(' ').toLocaleLowerCase().includes(search)
+  const allTasks = tasks ?? state.tasks ?? []
+  const rows = allTasks.filter(task => matches(task.taskId, task.projectId, task.env, task.suite, task.status, task.sessionId))
+  const attempts = inits?.filter(record => matches(record.projectId, record.projectName, record.recordId, record.state))
   const busy = loading || state.loading.includes('tasks')
-  const running = rows.filter(task => ACTIVE.has(task.status)).length
+  const running = allTasks.filter(task => ACTIVE.has(task.status)).length
   /** 归档会话的记录由宿主过滤，这里只负责打开记录自带的会话；打不开也不改变记录本身。 */
   /** 任务消息可能是裸英文枚举（如 `completed`），先按状态表翻成中文，其余再走本地化与内部前缀剥离。 */
   const messageText = (raw: string): string => statusName(raw) || errorText(raw)
@@ -78,9 +83,13 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
     }
   }
   return <div className="twb-module">
-    {services?.agentCenter && <SuperagentExecutionRecords service={services.agentCenter} projectId={state.filters.projectId || ''} projectName={state.workspace?.projects.find(project => project.id === state.filters.projectId)?.name || ''} />}
+    <div className="twb-asset-filters">
+      <input type="search" aria-label="检索各来源执行记录" placeholder="项目、任务、会话或编号" value={query} onChange={event => setQuery(event.target.value)} />
+      {query && <button type="button" onClick={() => setQuery('')}>清空检索</button>}
+    </div>
+    {services?.agentCenter && <SuperagentExecutionRecords search={search} service={services.agentCenter} projectId={state.filters.projectId || ''} projectName={state.workspace?.projects.find(project => project.id === state.filters.projectId)?.name || ''} />}
     <section className="twb-card"><div className="twb-section-head"><div><h2><History size={18} />{services?.agentCenter ? (error || busy ? '正式测试 Agent 任务' : `正式测试 Agent 任务 (${rows.length})`) : (error || busy ? 'Agent 任务' : `Agent 任务 (${rows.length})`)}<Hint text="集中查看从工作台交给 Agent 的任务；取消或中断不代表通过，结果以实际执行和产物为准。查看单次运行的日志与产物请前往「测试执行 · 历史运行」；带会话记录的任务才会显示「打开会话」，会话归档后记录不再显示。" /></h2></div><div className="twb-flags"><button disabled={busy} onClick={load}><RefreshCw size={14} className={busy ? 'twb-spin' : ''} />刷新</button></div></div>
-      {error ? <div className="twb-alert" role="alert"><strong>任务账读取失败</strong><p>{error}</p><button onClick={load}><RefreshCw size={14} />重试</button></div> : !rows.length ? <div className="twb-empty-note"><p className="twb-muted">{busy ? '正在加载任务…' : !state.workspace?.configured ? '尚未配置项目数据目录。' : !state.workspace.projects.length ? '工作区尚未登记项目。' : !state.filters.projectId ? '还未选择项目。' : services?.agentCenter ? '当前没有正式测试 Agent 任务。' : '工作区尚无 Agent 任务记录。'}</p>{!busy && (!state.workspace?.configured ? <button onClick={() => navigate('config')}>去配置</button> : state.workspace.projects.length ? <button onClick={() => navigate('home')}>打开工作入口</button> : <button onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button>)}</div> : <div className="twb-table-scroll"><table><thead><tr><th>任务</th><th>项目</th><th>环境</th><th>套件</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>{rows.map(task => <tr key={task.taskId}>
+      {error ? <div className="twb-alert" role="alert"><strong>任务账读取失败</strong><p>{error}</p><button onClick={load}><RefreshCw size={14} />重试</button></div> : search && !rows.length && allTasks.length ? <p className="twb-muted">测试任务无匹配记录。</p> : !rows.length ? <div className="twb-empty-note"><p className="twb-muted">{busy ? '正在加载任务…' : !state.workspace?.configured ? '尚未配置项目数据目录。' : !state.workspace.projects.length ? '工作区尚未登记项目。' : !state.filters.projectId ? '还未选择项目。' : services?.agentCenter ? '当前没有正式测试 Agent 任务。' : '工作区尚无 Agent 任务记录。'}</p>{!busy && (!state.workspace?.configured ? <button onClick={() => navigate('config')}>去配置</button> : state.workspace.projects.length ? <button onClick={() => navigate('home')}>打开工作入口</button> : <button onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button>)}</div> : <div className="twb-table-scroll"><table><thead><tr><th>任务</th><th>项目</th><th>环境</th><th>套件</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>{rows.map(task => <tr key={task.taskId}>
         <td><strong>{task.suite || 'Agent 任务'}</strong><details className="twb-identity"><summary>任务信息</summary><code>{task.taskId}</code><code>{task.runId}</code></details></td>
         <td>{state.workspace?.projects.find(project => project.id === task.projectId)?.name || '未关联项目'}</td><td>{task.env || '——'}</td><td>{task.suite || '——'}</td>
         <td><Status value={task.status} />{task.effectivePass && <span className="twb-muted"> · 有效通过</span>}</td>
@@ -93,9 +102,9 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
       <div className="twb-section-head"><div><h2><History size={18} />{initError || !inits ? '初始化记录' : `初始化记录 (${(inits ?? []).length})`}<Hint text="每次执行初始化尝试一条记录，与 Agent 任务分开存储；已中断表示宿主重启或心跳过期，不代表完成。" /></h2></div><div className="twb-flags"><button disabled={initLoading} onClick={loadInits}><RefreshCw size={14} className={initLoading ? 'twb-spin' : ''} />刷新</button></div></div>
       {initError
         ? <div className="twb-alert" role="alert"><strong>初始化记录读取失败</strong><p>{initError}</p><button onClick={loadInits}><RefreshCw size={14} />重试</button></div>
-        : !inits?.length
+        : search && inits?.length && !attempts?.length ? <p className="twb-muted">初始化无匹配记录。</p> : !attempts?.length
           ? <p className="twb-muted">{initLoading ? '正在加载初始化记录…' : '还没有初始化记录。'}</p>
-          : <div className="twb-table-scroll"><table><thead><tr><th>项目</th><th>尝试</th><th>状态</th><th>阶段</th><th>开始时间</th><th>结束时间</th><th>说明</th></tr></thead><tbody>{inits.map(record => <tr key={record.recordId}>
+          : <div className="twb-table-scroll"><table><thead><tr><th>项目</th><th>尝试</th><th>状态</th><th>阶段</th><th>开始时间</th><th>结束时间</th><th>说明</th></tr></thead><tbody>{attempts.map(record => <tr key={record.recordId}>
             <td><strong>{record.projectName || record.projectId}</strong><details className="twb-identity"><summary>项目信息</summary><code>{record.projectId}</code><code>{record.projectRoot}</code></details></td>
             <td>第 {record.attempt} 次</td>
             <td><Status value={record.state} /></td>

@@ -51,6 +51,7 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
   const [savedRevision, setSavedRevision] = useState<number>()
   const [promptSaving, setPromptSaving] = useState(false)
   const [promptError, setPromptError] = useState<string>()
+  const [scope, setScope] = useState<'workspace' | 'project'>('workspace')
   const [view, setView] = useState<'canvas' | 'rules'>('canvas')
   const settingsTarget = store.viewFilter('team-scene-settings').query
   const [settingsRequested, setSettingsRequested] = useState(false)
@@ -238,7 +239,12 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
   return <div className="twb-module twb-team-page">
     {teamHeader}
     <div className="twb-team-rules">
-    <div className="twb-team-rules-selector"><Projects store={store} state={state} services={services} navigate={navigate} /></div>
+    <div className="twb-switcher" role="group" aria-label="规则作用范围">
+      <button type="button" aria-pressed={scope === 'workspace'} onClick={() => setScope('workspace')}>整个工作区</button>
+      <button type="button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>当前项目</button>
+    </div>
+    <div hidden={scope !== 'workspace'}>
+      <p className="twb-muted">影响全部项目 · 当前提示词版本 {prompts.value ? 'v' + prompts.value.current.revision : '未读取'} · 保存后生成新版本</p>
     <Card title={<><Bot size={18} />工作区级规则</>} hint={TEAM_HINT}
       actions={<button aria-label="重新读取团队运行现状" disabled={team.status === 'loading'} onClick={loadTeam}>
         <RefreshCw size={14} className={team.status === 'loading' ? 'twb-spin' : ''} />刷新
@@ -274,6 +280,10 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
       </Card>
     </Card>
 
+    </div>
+    <div hidden={scope !== 'project'}>
+    <div className="twb-team-rules-selector"><Projects store={store} state={state} services={services} navigate={navigate} /></div>
+      <p className="twb-muted">仅影响 {projectId || '所选项目'} · 策略版本 {policy.value?.revision ?? '未读取'} · 保存后对进行中的任务生效</p>
     <Card title={<><Wrench size={18} />本项目规则</>} hint={CONTEXT_HINT}
       actions={<div className="twb-inline-actions">
         <button disabled={!projectId} onClick={() => { void services?.openSuperagent?.(projectId) }}><Bot size={14} />打开本项目主控</button>
@@ -319,6 +329,7 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
         </>}
       <p className="twb-muted">团队提示词段落：{promptSectionRows(prompts.value?.current.sections).map(row => row.label).join(' / ')}。</p>
     </Card>
+    </div>
     </div>
   </div>
 }

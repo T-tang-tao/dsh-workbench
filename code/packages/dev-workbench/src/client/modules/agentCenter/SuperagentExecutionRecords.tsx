@@ -27,7 +27,7 @@ export function recordedSessions(detail: TicketDetailView, projectId: string, ti
   return [...new Map(matches.map(row => [row.sessionId, row])).values()].sort((a,b)=>b.startedAt.localeCompare(a.startedAt)).map(session => ({ session, assignment: assignments.get(session.assignmentId)! }))
 }
 
-export function SuperagentExecutionRecords({ service, projectId, projectName }: { service: AgentCenterService; projectId: string; projectName: string }) {
+export function SuperagentExecutionRecords({ service, projectId, projectName, search = '' }: { search?: string; service: AgentCenterService; projectId: string; projectName: string }) {
   const [snapshot, setSnapshot] = useState<{ scope: string; groups?: ReturnType<typeof recordedTickets>; error?: string }>()
   const [detail, setDetail] = useState<{ scope: string; ticketId: string; rows?: ReturnType<typeof recordedSessions>; error?: string }>()
   const listGeneration = useRef(0), detailGeneration = useRef(0)
@@ -47,8 +47,10 @@ export function SuperagentExecutionRecords({ service, projectId, projectName }: 
       if (token === detailGeneration.current) setDetail({ scope: projectId, ticketId, rows })
     }).catch(cause => { if (token === detailGeneration.current) setDetail({ scope: projectId, ticketId, error: errorText(cause) }) })
   }
-  const current = snapshot?.scope === projectId ? snapshot : undefined
-  const active = detail?.scope === projectId ? detail : undefined
+  const source = snapshot?.scope === projectId ? snapshot : undefined
+  const current = source && { ...source, groups: source.groups?.filter(group =>
+    [projectName, projectId, group.ticketId, ...group.runs.flatMap(run => [run.title, run.runId, run.sessionId, run.ticketStatus])].join(' ').toLocaleLowerCase().includes(search)) }
+  const active = detail?.scope === projectId && current?.groups?.some(row => row.ticketId === detail.ticketId) ? detail : undefined
   return <section className="twb-card" aria-label="SuperAgent 执行记录">
     <div className="twb-section-head"><div><h2><History size={18} />SuperAgent 执行记录</h2><p className="twb-muted">{projectName || projectId || '当前未选择项目'} · 真实派工与会话历史</p></div><button disabled={!projectId || (!!current && !current.groups && !current.error)} onClick={load}><RefreshCw size={14} />刷新</button></div>
     {!projectId ? <p className="twb-muted">请选择项目查看执行记录。</p> : current?.error ? <div role="alert" className="twb-alert"><strong>SuperAgent 执行记录读取失败</strong><p>{current.error}</p><button onClick={load}>重试</button></div> : !current?.groups ? <p role="status">正在读取 SuperAgent 执行记录…</p> : !current.groups.length ? <p className="twb-muted">当前项目尚无 SuperAgent 派工记录。</p> : <>

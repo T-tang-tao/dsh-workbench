@@ -53,7 +53,7 @@ const sections: Partial<Record<SectionId, (props: ModuleProps) => React.ReactEle
   projects: props => <ProjectOverview {...props} />,
   overview: props => <ProjectLifecycle {...props} />,
   assets: props => <ProjectAssets {...props} />,
-  'project-works': props => <ProjectWorks api={props.store.api} projectId={props.state.filters.projectId} />,
+  'project-works': props => <ProjectWorks key={props.state.filters.projectId} services={props.services} api={props.store.api} projectId={props.state.filters.projectId} />,
   files: props => <ProjectFiles {...props} />,
   capabilities: props => <Extensions {...props} />,
   policy: props => <TeamPolicy {...props} />,
