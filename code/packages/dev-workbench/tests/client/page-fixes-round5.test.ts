@@ -59,7 +59,7 @@ describe('F617 defect creation and detail carry run, case and requirement links'
   it('renders requirement, case and run links plus the saved regression selection', () => {
     const html = renderToStaticMarkup(React.createElement(DefectItem, { item: defect(), collecting: false, cases: [functionalCase()], store, onAgent: props.onAgent, onUpdateStatus: async () => true }))
     expect(html).toContain('关联需求：AUTH-REQ-1')
-    expect(html).toContain('关联用例：login-fail')
+    expect(html).toContain('<h3>关联用例</h3><p>login-fail</p>')
     expect(html).toContain('关联运行：未关联')
     expect(html).toContain('login-fail（已选择 1 条回归用例）')
     expect(buttonTag(html, '准备精确回归')).not.toContain('disabled')

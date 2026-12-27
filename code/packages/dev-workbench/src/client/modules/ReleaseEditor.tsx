@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { X } from 'lucide-react'
 import type { RequirementRow } from '../../shared/api.js'
 import type { ReleaseDraft } from '../release-editor.js'
-import { dialogKeys, useDialogFocus } from '../ui.js'
+import { dialogKeys, useDraftClose, useDialogFocus } from '../ui.js'
 
 export function ReleaseEditor({ draft, requirements, owners, errors, saving, editing, onChange, onSave, onCancel }: {
   draft: ReleaseDraft
@@ -31,9 +31,9 @@ export function ReleaseEditor({ draft, requirements, owners, errors, saving, edi
   const visible = keyword
     ? requirements.filter(row => `${row.id} ${row.title} ${row.module}`.toLowerCase().includes(keyword))
     : requirements
-  const close = () => { if (!saving) onCancel() }
+  const { close, markChanged, confirmPrompt } = useDraftClose(onCancel, saving)
   return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
-    <div ref={element} className="twb-project-dialog twb-release-dialog" role="dialog" aria-modal="true" aria-label={editing ? `编辑版本 ${draft.releaseId}` : '新建版本计划'} onKeyDown={dialogKeys(element, close)}>
+    <div ref={element} onChangeCapture={markChanged} className="twb-project-dialog twb-release-dialog" role="dialog" aria-modal="true" aria-label={editing ? `编辑版本 ${draft.releaseId}` : '新建版本计划'} onKeyDown={dialogKeys(element, close)}>
       <div className="twb-project-heading">
         <div>
           <h2>{editing ? `编辑版本 ${draft.releaseId}` : '新建版本计划'}</h2>
@@ -81,6 +81,8 @@ export function ReleaseEditor({ draft, requirements, owners, errors, saving, edi
 
         {errors.length ? <div className="twb-asset-warnings" role="alert"><strong>无法保存</strong><ul>{errors.map(message => <li key={message}>{message}</li>)}</ul></div> : null}
       </div>
+
+      {confirmPrompt}
 
       <div className="twb-project-actions">
         <button disabled={saving} onClick={close}>取消</button>

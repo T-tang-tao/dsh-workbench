@@ -32,6 +32,8 @@ export function TicketPodCard({ pod, selected, onSelect, onOpenNode, onOpenSessi
   const scenes = ticketScenarioIds(ticket)
   const executor = pod.currentExecutor
   const deps = (dependencies ?? []).filter(edge => edge.to === ticket.ticketId)
+  const hasWaiting = Boolean(pod.waitingLabel) || pod.queuePosition !== undefined || pod.pendingApprovals > 0
+  const hasRisk = pod.attention.length > 0 || pod.conflicts.length > 0
   const teamText = pod.participants.length
     ? `${pod.participants.slice(0, 3).map(item => item.name).join('、')}${pod.participants.length > 3 ? ` 等 ${pod.participants.length} 人` : ''}`
     : '还没有真实参与记录'
@@ -56,12 +58,11 @@ export function TicketPodCard({ pod, selected, onSelect, onOpenNode, onOpenSessi
 
     {/* ② 状态句与等待 */}
     <p className="twb-ac-pod-phrase">{pod.statusPhrase}</p>
-    <p className="twb-ac-pod-waiting">
+    {hasWaiting && <p className="twb-ac-pod-waiting">
       {pod.waitingLabel ? <span>等待：{pod.waitingLabel}</span> : null}
       {pod.queuePosition !== undefined ? <span>队列第 {pod.queuePosition} 位</span> : null}
       {pod.pendingApprovals > 0 ? <span>待审批 {pod.pendingApprovals} 项</span> : null}
-      {!pod.waitingLabel && pod.queuePosition === undefined && pod.pendingApprovals === 0 ? <span>当前没有等待项</span> : null}
-    </p>
+    </p>}
 
     {/* ③ 执行者 / 团队 / 进度 */}
     <section className="twb-ac-pod-exec" aria-label="执行情况">
@@ -73,11 +74,10 @@ export function TicketPodCard({ pod, selected, onSelect, onOpenNode, onOpenSessi
             <span>{executor.roleLabel}{executor.stage ? ` · ${STAGE_LABEL[executor.stage]}` : ''}</span>
             {executor.sessionId && <button type="button" className="twb-ac-link" onClick={event => { event.stopPropagation(); onOpenSession(executor.sessionId as string) }} onKeyDown={event => event.stopPropagation()}><MessageSquare size={12} />打开会话</button>}
           </span>
-          : <span className="twb-ac-pod-executor twb-ac-muted">当前没有 Worker 执行；没有活动 Assignment/Session 时不标执行中。</span>}
+          : <span className="twb-ac-pod-executor twb-ac-muted">当前没有 Worker 执行</span>}
       </div>
       <div className="twb-ac-pod-exec-row">
         <span className="twb-ac-muted">团队：{teamText}</span>
-        <span className="twb-ac-muted">参与 {pod.participants.length} 人</span>
       </div>
       <div className="twb-ac-minirail" aria-label="阶段进度">
         {pod.stages.map(stage => <span key={stage.stage} className={`twb-ac-miniseg is-${stage.state}`} title={`${stage.label} · ${stage.stateLabel}`} aria-label={`${stage.label}：${stage.stateLabel}`}>{stage.label}</span>)}
@@ -86,40 +86,34 @@ export function TicketPodCard({ pod, selected, onSelect, onOpenNode, onOpenSessi
     </section>
 
     {/* ④ 风险与人工事项 */}
-    <section className="twb-ac-pod-risk" aria-label="风险与人工事项">
-      {pod.attention.length > 0
-        ? pod.attention.map((item, index) => <p key={`${item.text}:${index}`} className={`twb-ac-attention is-${item.tone}`}><TriangleAlert size={12} aria-hidden="true" />{item.text}</p>)
-        : <p className="twb-ac-muted">当前无待处理事项。</p>}
+    {hasRisk && <section className="twb-ac-pod-risk" aria-label="风险与人工事项">
+      {pod.attention.map((item, index) => <p key={`${item.text}:${index}`} className={`twb-ac-attention is-${item.tone}`}><TriangleAlert size={12} aria-hidden="true" />{item.text}</p>)}
       {pod.conflicts.length > 0 && <div className="twb-ac-pod-conflict" role="status">
         <div>{pod.conflicts.map((item, index) => <p key={`${item}:${index}`}>{item}</p>)}</div>
         {onRefresh && <button type="button" className="twb-ac-link" onClick={event => { event.stopPropagation(); onRefresh() }} onKeyDown={event => event.stopPropagation()}><RefreshCw size={12} />刷新复核</button>}
       </div>}
-    </section>
+    </section>}
 
     {/* ⑤ 依赖锚点 */}
-    <section className="twb-ac-deps" aria-label="前置需求">
-      {pod.dependencyIds.length === 0
-        ? <span className="twb-ac-muted">没有前置依赖</span>
-        : <>
-          <span className="twb-ac-deps-label"><GitBranch size={13} aria-hidden="true" />依赖 {pod.dependencyIds.length} 项</span>
-          {deps.length > 0
-            ? deps.map(edge => {
-              const info = dependencyInfo(edge)
-              return <button
-                type="button"
-                key={`${edge.from}:${edge.kind}`}
-                className="twb-ac-dep"
-                title={edge.targetTitle ? `${edge.from} ${edge.targetTitle}` : edge.from}
-                onClick={event => { event.stopPropagation(); onOpenDependency?.(edge.from) }}
-                onKeyDown={event => event.stopPropagation()}
-              >
-                <code>{edge.from}</code>
-                <Badge tone={info.tone}>{info.text}</Badge>
-              </button>
-            })
-            : pod.dependencyIds.map(id => <button type="button" key={id} className="twb-ac-dep" onClick={event => { event.stopPropagation(); onOpenDependency?.(id) }} onKeyDown={event => event.stopPropagation()}><code>{id}</code><Badge tone="gray">状态未知</Badge></button>)}
-        </>}
-    </section>
+    {pod.dependencyIds.length > 0 && <section className="twb-ac-deps" aria-label="前置需求">
+      <span className="twb-ac-deps-label"><GitBranch size={13} aria-hidden="true" />依赖 {pod.dependencyIds.length} 项</span>
+      {deps.length > 0
+        ? deps.map(edge => {
+          const info = dependencyInfo(edge)
+          return <button
+            type="button"
+            key={`${edge.from}:${edge.kind}`}
+            className="twb-ac-dep"
+            title={edge.targetTitle ? `${edge.from} ${edge.targetTitle}` : edge.from}
+            onClick={event => { event.stopPropagation(); onOpenDependency?.(edge.from) }}
+            onKeyDown={event => event.stopPropagation()}
+          >
+            <code>{edge.from}</code>
+            <Badge tone={info.tone}>{info.text}</Badge>
+          </button>
+        })
+        : pod.dependencyIds.map(id => <button type="button" key={id} className="twb-ac-dep" onClick={event => { event.stopPropagation(); onOpenDependency?.(id) }} onKeyDown={event => event.stopPropagation()}><code>{id}</code><Badge tone="gray">状态未知</Badge></button>)}
+    </section>}
 
     {/* ⑥ 节点图 + 最近活动 */}
     <TicketPodGraph nodes={pod.graph.nodes} edges={pod.graph.edges} expanded={false} onOpenNode={onOpenNode} onOpenSession={onOpenSession} />

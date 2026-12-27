@@ -4,10 +4,14 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { RuntimeOverviewCanvas } from '../../src/client/modules/agentCenter/RuntimeOverviewCanvas.js'
 import { AgentCenterHome } from '../../src/client/modules/agentCenter/AgentCenterHome.js'
 import { ProjectFleetCanvas } from '../../src/client/modules/agentCenter/ProjectFleetCanvas.js'
+import { TicketPodCard } from '../../src/client/modules/agentCenter/TicketPodCard.js'
+import { TicketPodGraph } from '../../src/client/modules/agentCenter/TicketPodGraph.js'
 import { TicketWorkflowTab } from '../../src/client/modules/agentCenter/drawer/TicketWorkflowTab.js'
 import { TicketDetailDrawer } from '../../src/client/modules/agentCenter/TicketDetailDrawer.js'
 import { TicketHistory } from '../../src/client/modules/agentCenter/TicketHistory.js'
 import { WorkspaceHealthBar } from '../../src/client/modules/agentCenter/WorkspaceHealthBar.js'
+import { EMPTY_OVERVIEW_FILTER, Overview } from '../../src/client/modules/agentCenter/Overview.js'
+import { ProjectSummaryCard } from '../../src/client/modules/agentCenter/ProjectSummaryCard.js'
 import { AgentCenterRunCenter } from '../../src/client/modules/agentCenter/AgentCenterRunCenter.js'
 import {
   EMPTY_HISTORY_FILTER, buildPod, historyCounts, historyRows, mergeWorkspaceHealth, summarizeProject,
@@ -197,6 +201,60 @@ describe('Agent Center canvas', () => {
     expect(body).toContain('当前没有 Worker 执行')
     expect(body).toContain('状态待同步')
   })
+
+  it('hides empty pod boilerplate, trims worker-missing text and removes duplicate team count', () => {
+    const clean = task({
+      ticket: ticket({ ticketId: 'clean', title: '精简卡片', status: 'READY' }),
+      nodes: [node({
+        nodeId: 'n-dev', stage: 'development', status: 'SUCCEEDED', title: '开发',
+        attempts: [attempt({ assignmentId: 'a1', agentId: 'dev', agentName: '开发 Agent', status: 'ENDED' })],
+      })],
+    })
+    const html = renderToStaticMarkup(React.createElement(TicketPodCard, {
+      pod: buildPod(clean), selected: false, onSelect: vi.fn(), onOpenNode: vi.fn(), onOpenSession: vi.fn(),
+    }))
+    expect(html).not.toContain('当前没有等待项')
+    expect(html).not.toContain('当前无待处理事项')
+    expect(html).not.toContain('没有前置依赖')
+    expect(html).toContain('当前没有 Worker 执行')
+    expect(html).not.toContain('没有活动 Assignment/Session 时不标执行中')
+    expect(html).toContain('团队：开发 Agent')
+    expect(html).not.toContain('参与 1 人')
+  })
+
+  it('renders plain text for normal graph statuses without duplicate live/sync chips while keeping real anomalies and boundaries', () => {
+    const html = renderToStaticMarkup(React.createElement(TicketPodGraph, {
+      nodes: [
+        {
+          nodeId: 'n-run', title: '开发节点', roleLabel: '执行', stage: 'development', stageLabel: '开发',
+          status: 'RUNNING', statusLabel: '运行中', agentName: '开发 Agent', sessionId: 's-1',
+          retryCount: 0, next: true, imported: true, live: true, canOpenSession: true, conflicts: [],
+        },
+        {
+          nodeId: 'n-fail', title: '失败节点', roleLabel: '执行', stage: 'testing', stageLabel: '测试',
+          status: 'FAILED', statusLabel: '失败', retryCount: 0, next: false, imported: false, live: false, canOpenSession: false, conflicts: [],
+        },
+        {
+          nodeId: 'n-sync', title: '冲突节点', roleLabel: '执行', stage: 'review', stageLabel: '评审',
+          status: 'RUNNING', statusLabel: '运行中', retryCount: 0, next: false, imported: false, live: false, canOpenSession: false,
+          conflicts: ['状态待同步：没有活动的 Assignment/Session'],
+        },
+      ],
+      edges: [],
+      onOpenNode: vi.fn(),
+      onOpenSession: vi.fn(),
+    }))
+    expect(html).toContain('<span class="twb-ac-muted">运行中</span>')
+    expect(html).not.toContain('twb-ac-chip-live')
+    expect(html).not.toContain('twb-ac-chip-warn')
+    expect(html.split('状态待同步').length - 1).toBe(1)
+    expect(html).toContain('>失败<')
+    expect(html).not.toContain('<span class="twb-ac-muted">失败</span>')
+    expect(html).toContain('下一步')
+    expect(html).toContain('历史导入')
+    expect(html).toContain('打开会话')
+    expect(html).toContain('role="button"')
+  })
 })
 
 describe('Agent Center detail drawer', () => {
@@ -381,4 +439,112 @@ it('renders a historical run as read-only with its own end reason, never the cur
   expect(html).not.toContain('新会话重试')
   expect(html).not.toContain('>恢复</button>')
   expect(html).toContain('完整记录')
+})
+
+describe('Agent Center overview loading skeleton and card actions', () => {
+  const overviewHandlers = {
+    query: '',
+    onQuery: vi.fn(),
+    filter: EMPTY_OVERVIEW_FILTER,
+    onFilter: vi.fn(),
+    sort: 'risk' as const,
+    onSort: vi.fn(),
+    onOpenProject: vi.fn(),
+    onOpenOrchestrator: vi.fn(),
+    onRefresh: vi.fn(),
+    onOpenProjects: vi.fn(),
+    onOpenConfig: vi.fn(),
+  }
+
+  const normalViews = [
+    summarizeProject({ project: project('p1', '项目一'), board: board([boardTicket(ticket({ ticketId: 'T-1', title: '核心需求一' }))], { total: 1, running: 1 }) }),
+    summarizeProject({ project: project('p2', '项目二'), board: { ...board([boardTicket(ticket({ ticketId: 'T-2', title: '核心需求二', projectId: 'p2' }))], { total: 1, running: 0 }), project: project('p2', '项目二') } }),
+  ]
+  const emptyHealth = mergeWorkspaceHealth([])
+  const loadedHealth = mergeWorkspaceHealth(normalViews)
+
+  it('renders one coherent aria-busy skeleton with shared layout classes and no fake actions or stats during cold load', () => {
+    const html = renderToStaticMarkup(React.createElement(Overview, {
+      views: [],
+      health: emptyHealth,
+      loading: true,
+      ...overviewHandlers,
+    }))
+    expect(html).toContain('aria-busy="true"')
+    expect(html.split('role="status"').length - 1).toBe(1)
+    expect(html).toContain('正在读取各项目的运行状态…')
+    expect(html).not.toContain('twb-ac-loading')
+    expect(html).not.toContain('twb-inline-loading')
+    expect(html).toContain('twb-ac-health')
+    expect(html).toContain('twb-ac-health-metrics')
+    expect(html).toContain('twb-ac-toolbar')
+    expect(html).toContain('twb-ac-grid')
+    expect(html).toContain('twb-ac-project-skeleton')
+    expect(html).not.toMatch(/<(?:button|input|select|a)\b/)
+    expect(html).not.toContain('role="alert"')
+    expect(html).not.toContain('工作区还没有项目')
+    expect(html).not.toContain('读取失败')
+  })
+
+  it('keeps static card titles, explicit per-project canvas and orchestrator actions, and concise overview footer count', () => {
+    const html = renderToStaticMarkup(React.createElement(Overview, {
+      views: normalViews,
+      health: loadedHealth,
+      loading: false,
+      ...overviewHandlers,
+    }))
+    expect(html).toContain('<h2 class="twb-ac-project-title">项目一</h2>')
+    expect(html).toContain('<h2 class="twb-ac-project-title">项目二</h2>')
+    expect(html).not.toMatch(/<button[^>]*class="twb-ac-project-title"/)
+    expect(html.split('aria-label="打开项目画布：项目一"').length - 1).toBe(1)
+    expect(html.split('aria-label="打开主控会话：项目一"').length - 1).toBe(1)
+    expect(html.split('aria-label="打开项目画布：项目二"').length - 1).toBe(1)
+    expect(html.split('aria-label="打开主控会话：项目二"').length - 1).toBe(1)
+    expect(html).toContain('共 2 个项目。')
+    expect(html).not.toContain('点项目卡进入项目画布')
+
+    const cardHtml = renderToStaticMarkup(React.createElement(ProjectSummaryCard, {
+      view: normalViews[0],
+      onOpen: vi.fn(),
+      onOpenOrchestrator: vi.fn(),
+    }))
+    expect(cardHtml).toContain('<h2 class="twb-ac-project-title">项目一</h2>')
+    expect(cardHtml.split('打开项目画布').length - 1).toBe(2) // aria-label + visible label on one button
+    expect(cardHtml.split('<button').length - 1).toBe(2)
+  })
+
+  it('keeps loaded content during refresh and preserves empty and error states when not loading', () => {
+    const refreshingHtml = renderToStaticMarkup(React.createElement(Overview, {
+      views: normalViews,
+      health: loadedHealth,
+      loading: true,
+      ...overviewHandlers,
+    }))
+    expect(refreshingHtml).toContain('项目一')
+    expect(refreshingHtml).toContain('正在刷新…')
+    expect(refreshingHtml).not.toContain('twb-ac-project-skeleton')
+
+    const emptyHtml = renderToStaticMarkup(React.createElement(Overview, {
+      views: [],
+      health: emptyHealth,
+      loading: false,
+      ...overviewHandlers,
+    }))
+    expect(emptyHtml).toContain('工作区还没有项目')
+    expect(emptyHtml).not.toContain('aria-busy="true"')
+    expect(emptyHtml).not.toContain('role="alert"')
+
+    const errorHtml = renderToStaticMarkup(React.createElement(Overview, {
+      views: [],
+      health: emptyHealth,
+      loading: false,
+      error: 'Host 不可达',
+      ...overviewHandlers,
+    }))
+    expect(errorHtml).toContain('role="alert"')
+    expect(errorHtml).toContain('工作区运行状态读取失败')
+    expect(errorHtml).toContain('Host 不可达')
+    expect(errorHtml).toContain('重新读取')
+    expect(errorHtml).toContain('还没有可展示的项目')
+  })
 })

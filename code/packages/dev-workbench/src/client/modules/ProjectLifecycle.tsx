@@ -206,10 +206,13 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
               {!repo.error && repo.merged && repo.branch !== repo.baseline && <Badge tone="green">已合并到基线</Badge>}
               {!repo.error && !!repo.ahead && <Badge tone="blue">领先 {repo.ahead}</Badge>}
               {!repo.error && !!repo.behind && <Badge tone="amber">落后 {repo.behind}</Badge>}
+              {!repo.error && repo.kinds.includes('assets') && <button className="twb-link" onClick={() => setPrStatusOpen(true)}>PR 状态</button>}
+              {!repo.error && repo.kinds.includes('assets') && <details className="twb-more"><summary>远端操作</summary>
+                <div className="twb-more-menu"><p>当前分支 {repo.branch || '待确认'} · 基线 {repo.baseline || '待确认'}</p>
               {!repo.error && repo.kinds.includes('assets') && <button className="twb-link" onClick={() => setPushRepo(repo)}>推送分支</button>}
               {!repo.error && repo.kinds.includes('assets') && <button className="twb-link" onClick={() => setPrRepo(repo)}>创建 PR</button>}
-              {!repo.error && repo.kinds.includes('assets') && <button className="twb-link" onClick={() => setPrStatusOpen(true)}>PR 状态</button>}
               {!repo.error && repo.kinds.includes('assets') && <button className="twb-link" onClick={() => setSyncOpen(true)}>同步基线</button>}
+                </div></details>}
             </div>
           </div>
           {repo.error ? <p className="twb-tone-red" role="alert">{repo.error}</p> : null}

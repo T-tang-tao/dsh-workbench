@@ -116,8 +116,10 @@ function ReleaseDetail({ release, requirements, productModules, baseline, feedba
     icon={<GitBranch size={16} />}
     description={`${release.releaseId} · 目标分支 ${release.targetBranch} · 基线 ${release.baselineBranch}${release.owner ? ` · 负责人 ${release.owner}` : ''}`}
     actions={<>
-      <button onClick={() => onEdit(release)}>编辑版本与需求</button>
+      <details className="twb-more"><summary>维护版本</summary><div className="twb-more-menu">
+        <button onClick={() => onEdit(release)}>编辑版本与需求</button>
       <button onClick={() => onIntake(release)}>导入需求文档</button>
+      </div></details>
       <button className="twb-primary" onClick={() => onAgent(requirementTask({ mode: 'create', releaseId: release.releaseId, releaseName: release.name, title: `在版本 ${release.name} 录入需求` }))}>在本版本录入需求</button>
     </>}
   >
@@ -137,7 +139,7 @@ function ReleaseDetail({ release, requirements, productModules, baseline, feedba
         </div>
         : <p className="twb-muted">这个版本还没有需求，进度从加入需求后开始计算。</p>}
       <div className="twb-release-toolbar">
-        <span className="twb-muted">状态推进需人工确认；页面不写入 Git。</span>
+        <span className="twb-muted">下一步 · {nextStatuses.length ? '核对证据后选择目标状态' : '暂无可推进状态'}。状态推进需人工确认；页面不写入 Git。</span>
         <div className="twb-inline-actions">
           {nextStatuses.map(status => <button key={status} onClick={() => onAdvance(release, status)}>推进为{releaseStatusLabel(status)}</button>)}
         </div>

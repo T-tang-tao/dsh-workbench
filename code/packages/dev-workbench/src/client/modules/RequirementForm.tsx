@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { dialogKeys, useDialogFocus, useDraftClose } from '../ui.js'
+import React, { useEffect, useMemo, useState } from 'react'
 import { FilePlus2, X } from 'lucide-react'
 import type { ModuleRow, ProductDocsModule, ProductDocsView, RequirementRow } from '../../shared/api.js'
 import { REQUIREMENT_INTENT_MIN, matchDuplicateRequirements, requirementTask, type RequirementMode } from '../requirementTasks.js'
@@ -71,17 +72,11 @@ export function RequirementForm({ state, store, onAgent, onClose, initial }: Pic
   const [newVersion, setNewVersion] = useState<ReleaseDraft>(() => emptyReleaseDraft())
   const [creatingVersion, setCreatingVersion] = useState(false)
   const [versionError, setVersionError] = useState('')
-  const element = useRef<HTMLDivElement>(null)
+  const element = useDialogFocus<HTMLDivElement>()
   const frozen = draft.mode === 'review'
   useEffect(() => {
     if (draft.mode === 'create' && !releaseView) void store.loadReleases()
   }, [store, releaseView, draft.mode])
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null
-    const node = element.current
-    ;(node?.querySelector<HTMLElement>('select, textarea, input') || node?.querySelector<HTMLElement>('button'))?.focus()
-    return () => previous?.focus()
-  }, [])
   const moduleOptions = useMemo(() => declarations.map(row => row.id), [declarations])
   // 修订/变更模式的目标需求本身不算重复：否则「完善此需求」会把自己列进「可能重复」。
   const scopedIds = useMemo(() => new Set(initial.requirementIds || []), [initial.requirementIds])
@@ -129,16 +124,9 @@ export function RequirementForm({ state, store, onAgent, onClose, initial }: Pic
     onAgent(buildTask())
     onClose()
   }
-  return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><div ref={element} className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label={title} onKeyDown={event => {
-    if (event.key === 'Escape') { event.stopPropagation(); onClose() }
-    if (event.key === 'Tab') {
-      const focusable = element.current?.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea:not(:disabled)')
-      const first = focusable?.[0]; const last = focusable?.[focusable.length - 1]
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
-      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
-    }
-  }}>
-    <div className="twb-project-heading"><div><h2><FilePlus2 size={18} />{title}</h2><p>{frozen ? '已启用的需求正文不可修改；本次准备评审材料与变更建议，不修改正文。' : draft.mode === 'refine' ? `针对 ${(initial.requirementIds || []).join('、') || '已选需求'} 发起修订建议：写清要改什么、期望与边界；不会新建需求，落库前需人工确认。` : '填写一句话意图；目标模块可留空，由 Agent 按模块索引判断归属。其余字段也可留空，由 Agent 澄清。'}</p></div><button aria-label="关闭需求录入" onClick={onClose}><X size={17} /></button></div>
+  const { close, markChanged, confirmPrompt } = useDraftClose(onClose, creatingVersion)
+  return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close() }}><div ref={element} onChangeCapture={markChanged} className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label={title} onKeyDown={dialogKeys(element, close)}>
+    <div className="twb-project-heading"><div><h2><FilePlus2 size={18} />{title}</h2><p>{frozen ? '已启用的需求正文不可修改；本次准备评审材料与变更建议，不修改正文。' : draft.mode === 'refine' ? `针对 ${(initial.requirementIds || []).join('、') || '已选需求'} 发起修订建议：写清要改什么、期望与边界；不会新建需求，落库前需人工确认。` : '填写一句话意图；目标模块可留空，由 Agent 按模块索引判断归属。其余字段也可留空，由 Agent 澄清。'}</p></div><button aria-label="关闭需求录入" onClick={close}><X size={17} /></button></div>
     <div className="twb-req-fields">
       {draft.mode === 'create' && <Field title="版本（可选）">
         <select
@@ -176,7 +164,7 @@ export function RequirementForm({ state, store, onAgent, onClose, initial }: Pic
         <ModuleSelect modules={declarations} value={draft.moduleIsNew ? NEW_MODULE : draft.moduleId} onChange={value => setDraft(current => ({ ...current, moduleId: value === NEW_MODULE ? '' : value, moduleIsNew: value === NEW_MODULE }))} ariaLabel="目标模块" emptyLabel="不指定，由 Agent 判断归属" allowNew />
       </Field>
       {draft.moduleIsNew && <Field title="新模块名称"><input aria-label="新模块名称" autoFocus value={newModule} placeholder="中文业务名，例如：结算对账 或 项目管理/结算对账" onChange={event => setNewModule(event.target.value)} /></Field>}
-      {!!gate.reason && <div className={gate.blocked ? 'twb-alert' : 'twb-req-duplicate'} role={gate.blocked ? 'alert' : 'status'}><strong>{gate.blocked ? '先写产品文档' : '产品文档门槛提示'}</strong><p>{gate.reason}</p>{gate.doc && <button type="button" onClick={() => { onAgent(productDocHandoff(gate.doc as ProductDocsModule, requirements)); onClose() }}>{gate.blocked ? '先写该模块产品文档' : '更新/评审产品文档'}</button>}</div>}
+      {!!gate.reason && <div className={gate.blocked ? 'twb-alert' : 'twb-req-duplicate'} role={gate.blocked ? 'alert' : 'status'}><strong>{gate.blocked ? '先写产品文档' : '产品文档门槛提示'}</strong><p>{gate.reason}</p>{gate.doc && <button type="button" onClick={() => { onAgent(productDocHandoff(gate.doc as ProductDocsModule, requirements)); close() }}>{gate.blocked ? '先写该模块产品文档' : '更新/评审产品文档'}</button>}</div>}
       <Field title="一句话意图（必填，至少 10 字）">
         <textarea aria-label="一句话意图" rows={3} maxLength={2000} value={draft.intent} placeholder={draft.mode === 'refine' ? '现状是什么、要改成什么、怎么算做对了' : '谁，在什么条件下，要做什么，怎么算做对了'} onChange={event => { const intent = event.target.value; setDraft(current => ({ ...current, intent })) }} /><small className="twb-muted" role="status">{draft.intent.length}/2000{!intentReady ? ` · 还差 ${Math.max(0, REQUIREMENT_INTENT_MIN - draft.intent.trim().length)} 字` : ''}</small>
       </Field>
@@ -187,6 +175,7 @@ export function RequirementForm({ state, store, onAgent, onClose, initial }: Pic
       {!!duplicates.length && <div className="twb-req-duplicate" role="status"><strong>可能重复</strong>{duplicates.map(row => <p key={row.id}><code>{row.id}</code> {row.title}</p>)}<small>先确认是否需要合并；确需新建时也请在意图里说明区别。</small></div>}
       <details className="twb-req-preview"><summary>查看任务说明</summary><p className="twb-muted">提交后可在任务对话框中修改并发送；下面是本次要发送的目标与期望。</p><p className="twb-preserve">{buildTask().objective}</p>{!!buildTask().expected?.length && <ul>{buildTask().expected?.map((line, index) => <li key={index}>{line}</li>)}</ul>}</details>
     </div>
-    <div className="twb-project-actions"><span className="twb-muted">{draft.mode === 'create' ? draft.releaseId && draft.releaseId !== NEW_VERSION ? `将保存为 Draft · 加入版本「${selectedRelease?.name || draft.releaseId}」` : '将保存为 Draft · 不关联版本' : ''}</span><button onClick={onClose}>返回</button><button className="twb-primary" disabled={!ready} title={!ready ? (gate.blocked ? gate.reason : !intentReady ? `一句话意图至少 ${REQUIREMENT_INTENT_MIN} 个字，当前 ${draft.intent.trim().length} 个` : draft.releaseId === NEW_VERSION ? '先创建并选中版本，或改选不关联' : '先填写新模块名称') : undefined} onClick={submit}>{draft.mode === 'refine' ? '交给需求 Agent 修订' : '交给需求 Agent'}</button></div>
+    {confirmPrompt}
+    <div className="twb-project-actions"><span className="twb-muted">{draft.mode === 'create' ? draft.releaseId && draft.releaseId !== NEW_VERSION ? `将保存为 Draft · 加入版本「${selectedRelease?.name || draft.releaseId}」` : '将保存为 Draft · 不关联版本' : ''}</span><button onClick={close}>返回</button><button className="twb-primary" disabled={!ready} title={!ready ? (gate.blocked ? gate.reason : !intentReady ? `一句话意图至少 ${REQUIREMENT_INTENT_MIN} 个字，当前 ${draft.intent.trim().length} 个` : draft.releaseId === NEW_VERSION ? '先创建并选中版本，或改选不关联' : '先填写新模块名称') : undefined} onClick={submit}>{draft.mode === 'refine' ? '交给需求 Agent 修订' : '交给需求 Agent'}</button></div>
   </div></div>
 }

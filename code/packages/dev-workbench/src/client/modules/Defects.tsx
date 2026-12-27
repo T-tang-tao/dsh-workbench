@@ -4,7 +4,7 @@ import type { DefectRow, FunctionalCase, ModuleRow } from '../../shared/api.js'
 import { filterDefects } from '../projections.js'
 import { ModuleSelect } from './ModuleSelect.js'
 import { ContinueWorkButton } from './ContinueWorkButton.js'
-import { DefectStatus, Priority, SEVERITY_LABELS, defectStatusLabel, dialogKeys, distinct, Empty, Field, Filters, IdListField, Loading, Pagination, Source, useAnchorReveal, useDialogFocus, type ModuleProps } from '../ui.js'
+import { DefectStatus, Priority, SEVERITY_LABELS, defectStatusLabel, dialogKeys, useDraftClose, distinct, Empty, Field, Filters, IdListField, Loading, Pagination, Source, useAnchorReveal, useDialogFocus, type ModuleProps } from '../ui.js'
 
 /** 缺陷只能沿状态机前进一步；resolved 是历史兼容值，等价 fixed。 */
 const NEXT_STATUS: Record<string, { value: string; label: string }> = {
@@ -67,7 +67,7 @@ export function DefectItem({ detailGroup, item, collecting, cases, store, onAgen
       if (saved) { store.notify(`缺陷状态已更新为「${defectStatusLabel(pending)}」。`); setPendingStatus(''); setRegressionError('') }
     } finally { setUpdating(false) }
   }
-  return <details name={detailGroup} className="twb-object" data-anchor-id={item.id} tabIndex={-1}><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}</small></div><div className="twb-flags"><Priority value={item.severity} /><DefectStatus value={item.status} /></div></summary><div className="twb-object-body"><details className="twb-identity"><summary>缺陷信息</summary><code>{item.id}</code><p>关联需求：{item.requirementIds?.length ? item.requirementIds.join('、') : '未关联'}</p><p>关联用例：{item.caseIds.length ? item.caseIds.join('、') : '未关联'}</p><p>关联运行：{runId || '未关联'}</p>{!item.requirementIds?.length && <p className="twb-muted">要做的事可在「问题」页交给主控转需求后回填。</p>}</details><div className="twb-comparison"><div><h3>期望结果</h3><p className="twb-preserve">{item.expected || '未填写'}</p></div><div><h3>实际结果</h3><p className="twb-preserve">{item.actual || '未填写'}</p></div></div><Source value={item.source} /><h3>证据</h3>{item.evidence.length ? item.evidence.map((value, index) => <code className="twb-source" key={index}>{value}</code>) : <p className="twb-muted">尚未记录证据来源。</p>}<h3>回归用例</h3><p>{regressionIds.length ? `${regressionIds.join('、')}（已选择 ${regressionIds.length} 条回归用例）` : '尚未关联回归用例。'}</p>
+  return <details name={detailGroup} className="twb-object" data-anchor-id={item.id} tabIndex={-1}><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}</small></div><div className="twb-flags"><Priority value={item.severity} /><DefectStatus value={item.status} /></div></summary><div className="twb-object-body"><details className="twb-identity"><summary>缺陷信息</summary><code>{item.id}</code><p>关联需求：{item.requirementIds?.length ? item.requirementIds.join('、') : '未关联'}</p><p>关联运行：{runId || '未关联'}</p>{!item.requirementIds?.length && <p className="twb-muted">要做的事可在「问题」页交给主控转需求后回填。</p>}</details><div className="twb-comparison"><div><h3>期望结果</h3><p className="twb-preserve">{item.expected || '未填写'}</p></div><div><h3>实际结果</h3><p className="twb-preserve">{item.actual || '未填写'}</p></div></div><Source value={item.source} /><h3>证据</h3>{item.evidence.length ? item.evidence.map((value, index) => <code className="twb-source" key={index}>{value}</code>) : <p className="twb-muted">尚未记录证据来源。</p>}<h3>关联用例</h3><p>{item.caseIds.join('、') || '暂无关联用例'}</p><h3>回归用例</h3><p>{regressionIds.length ? `${regressionIds.join('、')}（已选择 ${regressionIds.length} 条回归用例）` : '尚未关联回归用例。'}</p>
     <div className="twb-object-actions">
       <select aria-label={`选择缺陷 ${item.id} 的新状态`} disabled={updating || !next} value={pending || item.status} onChange={event => setPendingStatus(event.target.value)}><option value={item.status}>{defectStatusLabel(item.status)}</option>{next && <option value={next.value}>{next.label}</option>}</select>
       {pending && <><button className="twb-primary" disabled={updating} aria-label={`保存缺陷 ${item.id} 状态`} onClick={() => { void save() }}>保存状态</button><button disabled={updating} aria-label={`取消缺陷 ${item.id} 状态修改`} onClick={() => { setPendingStatus(''); setRegressionError('') }}>取消</button></>}
@@ -82,13 +82,16 @@ export function DefectItem({ detailGroup, item, collecting, cases, store, onAgen
 
 /** 回归用例选择面板：列出项目功能用例，勾选后再写进「回归用例」输入，供关闭缺陷前确认。 */
 export function RegressionPicker({ itemId, cases, selected, onClose, onConfirm }: { itemId: string; cases: readonly FunctionalCase[]; selected: readonly string[]; onClose: () => void; onConfirm: (ids: string[]) => void }) {
+  const [search, setSearch] = useState('')
+  const matching = cases.filter(row => [row.caseId, row.title].join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
   const [ids, setIds] = useState<string[]>([...selected])
   const element = useDialogFocus<HTMLDivElement>()
   const toggle = (caseId: string) => setIds(prev => prev.includes(caseId) ? prev.filter(value => value !== caseId) : [...prev, caseId])
   return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><div ref={element} tabIndex={-1} className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label={`为缺陷 ${itemId} 选择回归用例`} onKeyDown={dialogKeys(element, onClose)}>
     <div className="twb-project-heading"><div><h2><RotateCcw size={18} />准备精确回归</h2><p>勾选关闭缺陷前需要复核的功能用例。</p></div><button aria-label="关闭回归用例选择" onClick={onClose}><X size={17} /></button></div>
-    <p role="status">已选择 {ids.length} 条回归用例</p>
-    <div className="twb-req-fields">{cases.map(item => <label className="twb-check" key={item.caseId}><input type="checkbox" checked={ids.includes(item.caseId)} onChange={() => toggle(item.caseId)} />{item.title || item.caseId}<code>{item.caseId}</code></label>)}</div>
+    <p role="status">缺陷 {itemId} · 已选择 {ids.length} 条回归用例 · 当前显示 {matching.length} / {cases.length}</p>
+    <input type="search" aria-label="筛选回归用例" placeholder="按编号或标题筛选" value={search} onChange={event => setSearch(event.target.value)} />
+    <div className="twb-req-fields">{matching.map(item => <label className="twb-check" key={item.caseId}><input type="checkbox" checked={ids.includes(item.caseId)} onChange={() => toggle(item.caseId)} />{item.title || item.caseId}<code>{item.caseId}</code></label>)}</div>
     <div className="twb-project-actions"><button onClick={onClose}>取消</button><button className="twb-primary" onClick={() => onConfirm(ids)}>确定选择</button></div>
   </div></div>
 }
@@ -113,8 +116,9 @@ export function DefectForm({ modules, onClose, onSubmit }: { modules: readonly M
   const actualMissing = !actual.trim()
   const ready = !titleTooShort && !expectedMissing && !actualMissing
   const submit = async () => { setAttempted(true); if (!ready || busy) return; setBusy(true); try { await onSubmit({ title: title.trim(), severity, expected: expected.trim(), actual: actual.trim(), moduleId: moduleId || undefined, evidence: splitEvidence(evidence), caseIds, requirementIds, runId: runId.trim() || undefined }) } finally { setBusy(false) } }
-  return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><div ref={element} tabIndex={-1} className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label="登记缺陷" onKeyDown={dialogKeys(element, onClose)}>
-    <div className="twb-project-heading"><div><h2><Bug size={18} />登记缺陷</h2><p>标题、严重程度、期望与实际为必填项。</p></div><button aria-label="关闭缺陷录入" onClick={onClose}><X size={17} /></button></div>
+  const { close, markChanged, confirmPrompt } = useDraftClose(onClose, busy)
+  return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close() }}><div ref={element} onChangeCapture={markChanged} tabIndex={-1} className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label="登记缺陷" onKeyDown={dialogKeys(element, close)}>
+    <div className="twb-project-heading"><div><h2><Bug size={18} />登记缺陷</h2><p>标题、严重程度、期望与实际为必填项。</p></div><button aria-label="关闭缺陷录入" onClick={close}><X size={17} /></button></div>
     <div className="twb-req-fields">
       <Field title="标题（必填，至少 4 字）"><input autoFocus aria-label="缺陷标题" aria-invalid={attempted && titleTooShort || undefined} aria-describedby={attempted && titleTooShort ? 'defect-title-error' : undefined} value={title} placeholder="一句话说清哪里不符合预期" onChange={event => setTitle(event.target.value)} />{attempted && titleTooShort && <p className="twb-tone-amber" role="alert" id="defect-title-error">标题至少 4 个字，当前 {title.trim().length} 个字。</p>}</Field>
       <div className="twb-form-grid">
@@ -127,6 +131,7 @@ export function DefectForm({ modules, onClose, onSubmit }: { modules: readonly M
       <Field title="关联运行编号（可选）"><input aria-label="关联运行编号" value={runId} placeholder="发现该缺陷的正式运行 ID" onChange={event => setRunId(event.target.value)} /></Field>
       <div className="twb-form-grid"><IdListField title="关联功能用例编号（可选）" values={caseIds} onChange={setCaseIds} /><IdListField title="关联需求编号（可选）" values={requirementIds} onChange={setRequirementIds} /></div>
     </div>
-    <div className="twb-project-actions"><button onClick={onClose}>取消</button><button className="twb-primary" disabled={busy} onClick={submit}>{busy ? '正在保存…' : '保存缺陷'}</button></div>
+    {confirmPrompt}
+    <div className="twb-project-actions"><button onClick={close}>取消</button><button className="twb-primary" disabled={busy} onClick={submit}>{busy ? '正在保存…' : '保存缺陷'}</button></div>
   </div></div>
 }

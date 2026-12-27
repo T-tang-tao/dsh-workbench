@@ -46,20 +46,27 @@ export function WorkEntry(props: WorkEntryProps) {
     }
   }
 
+  const [choice, setChoice] = useState('')
+  const chosen = entries.find(item => choice === JSON.stringify([projectId, item.id]))
   const scenarioEntries = projectId && composition?.available && <section className="twb-home-intents" aria-label="项目场景">
     <div className="twb-section-head"><h2>项目场景</h2></div>
     {composition.error ? <p role="alert">{composition.error} <button type="button" onClick={() => { void composition.reload() }}>重新读取</button></p>
       : !composition.view ? <p className="twb-muted">正在读取项目场景…</p>
         : !entries.length ? <p className="twb-muted">当前没有可显示的场景。<button type="button" onClick={() => props.navigate('config')}>查看配置</button></p>
           : <div className="twb-home-intent-grid">{entries.map(item => <button type="button" key={item.id} className="twb-home-intent"
-            disabled={!!opening || composition.phase !== 'idle'} onClick={() => { void open(item.id) }}>
+            aria-pressed={item.id === chosen?.id} disabled={!!opening || composition.phase !== 'idle'}
+            onClick={() => setChoice(chosen === item ? '' : JSON.stringify([projectId, item.id]))}>
             <strong>{item.label}</strong>
-            {item.launch ? <>
-              <span>目标 · {item.launch.title}</span>
-              <span>前置与边界 · {item.launch.boundary}</span>
-              <span>预期产物 · {item.launch.expected.join('；')}</span>
-            </> : <span>{item.description}</span>}
+            <span>{item.launch?.title || item.description}</span>
+            {item.launch && <span hidden={chosen?.id !== item.id}>
+              前置与边界 · {item.launch.boundary}<br />预期产物 · {item.launch.expected.join('；')}
+            </span>}
           </button>)}</div>}
+    {chosen && !composition.error && <section className="twb-scenario-choice" aria-label="场景确认">
+      <h3>{chosen.label}</h3>
+      <button type="button" className="twb-primary" disabled={!props.onOpenScenario || !!opening || composition.phase !== 'idle'}
+        onClick={() => { void open(chosen.id) }}>{opening ? '正在打开…' : '进入' + chosen.label}</button>
+    </section>}
     <ScenarioVisibilityPreferences {...personal} />
     {failed === projectId && <p role="alert">未能切换到该项目，请重试。</p>}
   </section>

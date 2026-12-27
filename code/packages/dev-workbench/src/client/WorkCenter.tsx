@@ -13,7 +13,7 @@ import { WorkPlanSection } from './WorkPlanSection.js'
 import { WorkRunSection } from './WorkRunSection.js'
 import { WorkArtifactSection } from './WorkArtifactSection.js'
 import { WorkUiDesignSection } from './WorkUiDesignSection.js'
-import { WORK_STATUS_LABELS, WORK_PRIORITY_LABELS, Status, Badge, Card, Empty, Hint, Loading, formatTime, statusName, dialogKeys, useDialogFocus, WorkReasonDialog, type Tone } from './ui.js'
+import { WORK_STATUS_LABELS, WORK_PRIORITY_LABELS, Status, Badge, Card, Empty, Hint, Loading, formatTime, statusName, dialogKeys, useDialogFocus, useDraftClose, WorkReasonDialog, type Tone } from './ui.js'
 import { ticketStageLabel, ticketStatusLabel, ticketWaitingLabel } from '../shared/task-labels.js'
 
 const statusLabels = WORK_STATUS_LABELS
@@ -438,16 +438,23 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
     setDetailError('')
   }
 
+  const createClose = useDraftClose(
+    () => setCreateOpen(false),
+    creating,
+    { dirty: Boolean(createTitle.trim() || createGoal.trim() || createDescription.trim()), active: createOpen },
+  )
+  const dismissCreate = createClose.close
   const dialogs = <>
-    {createOpen && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !creating) setCreateOpen(false) }}>
-      <form className="twb-work-dialog" ref={createDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="twb-work-create-title" onSubmit={event => { event.preventDefault(); void createWork() }} onKeyDown={dialogKeys(createDialog, () => { if (!creating) setCreateOpen(false) })}>
-        <header><div><h2 id="twb-work-create-title">新建工作任务<Hint text="先写清目标和完成标准，创建后可以补计划和关联项目。" /></h2></div><button type="button" aria-label="关闭新建窗口" disabled={creating} onClick={() => setCreateOpen(false)}><X size={17} /></button></header>
+    {createOpen && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) dismissCreate() }}>
+      <form className="twb-work-dialog" ref={createDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="twb-work-create-title" onSubmit={event => { event.preventDefault(); void createWork() }} onKeyDown={dialogKeys(createDialog, dismissCreate)}>
+        <header><div><h2 id="twb-work-create-title">新建工作任务<Hint text="先写清目标和完成标准，创建后可以补计划和关联项目。" /></h2></div><button type="button" aria-label="关闭新建窗口" disabled={creating} onClick={dismissCreate}><X size={17} /></button></header>
         <label className="twb-work-form-field"><span>工作标题 <i>必填</i></span><input data-dialog-initial-focus required maxLength={200} value={createTitle} disabled={creating} placeholder="例如：完成订单服务重构" onChange={event => setCreateTitle(event.target.value)} /></label>
         <label className="twb-work-form-field"><span>目标描述 <i>必填</i></span><textarea required maxLength={5000} rows={5} value={createGoal} disabled={creating} placeholder="描述预期结果、边界和完成标准。" onChange={event => setCreateGoal(event.target.value)} /></label>
         <label className="twb-work-form-field"><span>补充说明</span><textarea maxLength={10000} rows={3} value={createDescription} disabled={creating} placeholder="可选：背景、限制或相关信息。" onChange={event => setCreateDescription(event.target.value)} /></label>
         <label className="twb-work-form-field"><span>优先级</span><select value={createPriority} disabled={creating} onChange={event => setCreatePriority(event.target.value as WorkPriority)}>{priorityOptions.map(priority => <option key={priority} value={priority}>{priorityLabels[priority]}</option>)}</select></label>
         {createError && <div className="twb-alert" role="alert"><strong>创建失败</strong><span>{createError}</span></div>}
-        <footer><button type="button" disabled={creating} onClick={() => setCreateOpen(false)}>取消</button><button type="submit" className="twb-primary" disabled={creating || !createTitle.trim() || !createGoal.trim()}>{creating ? '正在创建…' : '创建工作任务'}</button></footer>
+        {createClose.confirmPrompt}
+        <footer><button type="button" disabled={creating} onClick={dismissCreate}>取消</button><button type="submit" className="twb-primary" disabled={creating || !createTitle.trim() || !createGoal.trim()}>{creating ? '正在创建…' : '创建工作任务'}</button></footer>
       </form>
     </div>}
     {archiveTarget && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !archiveBusy) setArchiveTarget(undefined) }}>

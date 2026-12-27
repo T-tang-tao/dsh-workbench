@@ -54,7 +54,8 @@ export function ProjectConfig({ store, state, navigate, form, scenarioSettings }
           const target = document.getElementById('twb-config-' + id)
           if (target instanceof HTMLDetailsElement) target.open = true
           target?.scrollIntoView({ block: 'start' })
-          ;(target?.querySelector('summary') ?? target)?.focus({ preventScroll: true })
+          const heading = target instanceof HTMLDetailsElement ? target.querySelector('summary') : target
+          heading?.focus({ preventScroll: true })
         }}>{name}</button>)}
     </nav>
     {missingConventions && <section className="twb-card twb-conventions-hint" aria-label="项目约定未初始化">
