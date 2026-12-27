@@ -190,6 +190,7 @@ describe('Issues 页（FB-059 / FB-060 / FB-069）', () => {
     } as unknown as ModuleProps))
     expect(empty).toContain('尚无问题')
     expect(empty).toContain('记录第一条问题')
+    expect(empty).not.toContain('>记录问题</button>')
     const noMatch = renderToStaticMarkup(React.createElement(Feedback, {
       store: fakeStore({ ...blankFilter, query: 'zzz' }), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [] }), navigate: () => {}, onAgent: () => {},
     } as unknown as ModuleProps))
@@ -314,7 +315,7 @@ describe('需求列表页（FB-026 / FB-028 / FB-063 / FB-069）', () => {
     expect(text).toContain('项目尚无需求')
     expect(text).toContain('直接写第一条需求，或从已有文档导入。')
     expect(text).not.toContain('继续完善已有需求')
-    expect(text.split('>写需求<').length - 1).toBe(2)
+    expect(text.split('>写需求<').length - 1).toBe(1)
   })
   it('卡头描述只给数字，不重复页头目的', () => {
     const source = readFileSync(new URL('../../src/client/modules/Requirements.tsx', import.meta.url), 'utf8')

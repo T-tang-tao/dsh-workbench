@@ -534,7 +534,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
       body={false}
       actions={<div className="twb-inline-actions">
         <button disabled={refreshing || loading} onClick={() => { void loadWorks(true) }}><RefreshCw size={14} className={refreshing ? 'twb-spin' : ''} />{refreshing ? '正在刷新…' : '刷新'}</button>
-        <button className="twb-primary" onClick={() => { resetCreate(); setCreateOpen(true) }}><Plus size={14} />新建工作任务</button>
+        {(hasFilters || visibleWorks.length > 0 || !!listError) && <button className="twb-primary" onClick={() => { resetCreate(); setCreateOpen(true) }}><Plus size={14} />新建工作任务</button>}
       </div>}
     >
       <div className="twb-work-list-toolbar">

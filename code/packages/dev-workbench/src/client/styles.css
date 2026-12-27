@@ -3073,3 +3073,23 @@ html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; i
 .twb-requirement-trace .twb-inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .twb-requirement-trace .twb-inline-actions > button { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 .twb-requirement-trace code { white-space: normal; overflow-wrap: anywhere; }
+
+/* 待办只保留一个明确入口。窄容器给长项目名与操作各自一行。 */
+.twb-project-overview > .twb-overview { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.twb-cockpit .twb-overview-tools { width: 100%; gap: 12px; align-items: center; }
+.twb-cockpit .twb-overview-refresh { margin-inline-end: auto; }
+.twb-cockpit .twb-action-list li { padding: 14px 16px; }
+.twb-action-title strong, .twb-action-meta span, .twb-run-review { overflow-wrap: anywhere; }
+.twb-todo-action { display: grid; gap: 4px; flex: none; min-width: 104px; }
+.twb-todo-action small { color: var(--twb-muted); }
+.twb-agent-dialog.twb-run-review { width: min(520px, calc(100vw - 32px)); box-sizing: border-box; }
+.twb-run-review details { margin-block: 12px; }
+.twb-run-review ul { max-height: 28vh; overflow: auto; }
+.twb-run-review .twb-inline-actions { justify-content: flex-end; margin-top: 18px; }
+@container workbench (max-width: 540px) {
+  .twb-project-overview > .twb-overview { grid-template-columns: minmax(0, 1fr); }
+  .twb-cockpit .twb-action-list li { flex-wrap: wrap; }
+  .twb-todo-action { margin-inline-start: auto; }
+  .twb-todo-action button, .twb-run-review button { min-height: 44px; }
+  .twb-execution-scope { grid-template-columns: minmax(0, 1fr); }
+}

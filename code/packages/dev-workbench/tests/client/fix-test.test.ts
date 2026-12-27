@@ -60,7 +60,8 @@ describe('desktop execution and defect page states', () => {
     const html = renderToStaticMarkup(React.createElement(Execution, base as unknown as ModuleProps))
     expect(html.match(/开始运行/g)).toHaveLength(1)
     expect(html.indexOf('开始运行')).toBeLessThan(html.indexOf('执行范围'))
-    expect(html).toContain('环境：test · 已选 0 项')
+    expect(html).toContain('环境：test · 未收集')
+    expect(html).not.toContain('twb-primary twb-start')
     expect(html).toContain('先收集当前环境与筛选范围')
   })
   it('does not present an unhealthy or stale environment as ready to run', () => {
@@ -71,7 +72,8 @@ describe('desktop execution and defect page states', () => {
     } as unknown as ModuleProps))
     const failed = render(health)
     expect(failed).toContain('环境异常，重新检测通过后才会启动运行。')
-    expect(failed).toContain('重新检测并运行')
+    expect(failed).toContain('核对运行范围')
+    expect(failed).not.toContain('确认运行')
     expect(failed).not.toContain('参数已准备，可以预览命令或开始运行。')
     const stale = render({ ...health, passed: true, stale: true, checks: [] })
     expect(stale).toContain('环境检测已过期')
@@ -86,6 +88,8 @@ describe('desktop execution and defect page states', () => {
       ...base, state: { ...base.state, assets: assets ? { defects: [], modules: [], errors } : undefined },
     } as unknown as ModuleProps))
     expect(view([])).toContain('尚未登记缺陷')
+    expect(view([])).not.toContain('>登记缺陷</button>')
+    expect(view([])).toContain('登记第一条缺陷')
     expect(view(['defects.yaml: invalid YAML'])).toContain('缺陷记录未能读取')
     expect(view([], false)).toContain('重新读取')
     expect(view(['unrelated requirements.yaml'])).toContain('尚未登记缺陷')

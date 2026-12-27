@@ -160,11 +160,13 @@ describe('REQ-006 待决纳入判定', () => {
     expect(rows[0].sourceLabel).toBe('任务')
     expect(rows[0].status).toBe('REVIEW')
     expect(rows[0].module).toBe('等你验收')
+    expect(rows[0].actionLabel).toBe('查看验收')
   })
   it('projects lifecycle status separately from wait reason', () => {
     const row = pendingTodos([{ ...base, status: 'PAUSED', waitingOn: 'human' }], 0, () => 'P1')[0]
     expect(row.status).toBe('PAUSED')
     expect(row.module).toBe('等你恢复')
+    expect(row.actionLabel).toBe('查看恢复条件')
     expect(pendingTodos([{ ...base, waitingOn: 'human' }], 0, () => 'P1')[0].status).toBe('')
   })
   it('AC-002 worker 不纳入', () => {

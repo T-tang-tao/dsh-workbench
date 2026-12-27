@@ -237,7 +237,7 @@ describe('cockpit readability of counts, buttons and loading state', () => {
     expect(overview).toContain('aria-label="进入项目：示例"')
     const mine = renderToStaticMarkup(React.createElement(Cockpit, { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }))
     // 待办动作在「我的工作」，按钮名带上记录标题，避免一屏多个同名「去处理」。
-    expect(mine).toContain('aria-label="处理：登录失败缺少业务提示"')
+    expect(mine).toContain('aria-label="查看问题：登录失败缺少业务提示"')
     // 2026-11-05：驾驶舱收敛为「我的工作 + 项目总览」，不再有同屏范围切换。
     expect(mine).not.toContain('总览范围')
   })

@@ -20,10 +20,12 @@ describe('REQ-003~008 客户端接线', () => {
     expect(source).toContain('coverageText(card.coverage)')
   })
 
-  it('AC-006-004 项目不可访问时「去处理」禁用并给出原因', async () => {
+  it('AC-006-004 项目不可访问时禁用待办操作并给出原因', async () => {
     const source = await readFile(join(packageRoot, 'src/client/modules/Cockpit.tsx'), 'utf8')
     const projection = await readFile(join(packageRoot, 'src/client/modules/collab.ts'), 'utf8')
-    expect(source).toContain('disabled={!accessible(todo.projectId)}')
+    expect(source).toContain('accessible={accessible(todo.projectId)}')
+    expect(source).toContain('disabled={!accessible}')
+    expect(source).toContain('所属项目不可访问')
     expect(source).toContain('该任务所属项目当前不可访问')
     expect(projection).toContain('按最近更新时间')
   })
