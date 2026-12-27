@@ -218,3 +218,304 @@ it.skipIf(!existsSync(browser))('never renders a released A1 reference during an
     })
   } finally { await rm(home,{recursive:true,force:true,maxRetries:3}) }
 },25000)
+
+it.skipIf(!existsSync(browser))('clears and releases old worker on immersive task switch, returns to Work controller, keeps single project selector, and rejects stale/invalid sources', async () => {
+  const scratch = join(root, '..', 'tmp', 'workbench-optimization-d2a-immersive', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'task-switch-'))
+  try {
+    const bundle = await build({ stdin: { loader: 'jsx', resolveDir: join(root, 'packages/dev-workbench'), contents: `
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { ImmersiveProgress } from './src/superagent/client/ImmersiveProgress.tsx'
+      import { SuperagentBoard } from './src/superagent/client/BoardPanel.tsx'
+      import { controlBoardScope, resolveImmersiveConversationTarget } from './src/superagent/client/controlBoardScope.ts'
+
+      const uncaught = []
+      window.addEventListener('error', event => { uncaught.push(String(event.error ?? event.message)) })
+      window.addEventListener('unhandledrejection', event => { uncaught.push(String(event.reason)) })
+
+      const W = 'a1b2c3d4-1111-4222-8333-444455556666'
+      const CTRL = 'sa-work-' + W
+      const ORCH = 'sa-orchestrator-P'
+      const W1 = 'exec-worker-1'
+      const W2 = 'exec-worker-2'
+      const makeTask = (ticketId, title, sessionId) => ({
+        ticket: {
+          ticketId,
+          projectId: 'P',
+          projectRoot: '/repo',
+          title,
+          goal: 'Goal ' + title,
+          kind: 'feature',
+          sourceKind: 'text',
+          status: 'IN_PROGRESS',
+          stage: 'development',
+          stages: [{ name: 'development', status: 'RUNNING' }],
+          acceptance: [],
+          plan: [],
+          autonomy: 'confirm',
+          priority: 'P1',
+          mode: 'async',
+          attempt: 1,
+          maxAttempts: 3,
+          dependsOn: [],
+          waitingOn: 'none',
+          revision: 1,
+          createdBy: 'orchestrator',
+          createdAt: '2026-12-28T00:00:00Z',
+          updatedAt: '2026-12-28T00:00:00Z',
+          links: [{ kind: 'work', id: W }],
+          importedStages: [],
+          contextStatus: 'complete',
+          contextMissing: [],
+        },
+        nodes: [{
+          nodeId: 'node-' + ticketId,
+          kind: 'stage',
+          role: 'developer',
+          roleLabel: '开发',
+          stage: 'development',
+          status: 'RUNNING',
+          title: 'Dev ' + ticketId,
+          summary: 'Implementing ' + title,
+          agentId: 'dev-agent',
+          agentName: 'Developer',
+          sessionId,
+          attempt: 1,
+          attempts: [{
+            assignmentId: 'asgn-' + ticketId,
+            role: 'execute',
+            roleLabel: '开发',
+            agentId: 'dev-agent',
+            agentName: 'Developer',
+            sessionId,
+            status: 'RUNNING',
+            attempt: 1,
+            startedAt: '2026-12-28T00:00:00Z',
+          }],
+          artifacts: [],
+          canOpenSession: true,
+        }],
+        edges: [],
+        currentStage: 'development',
+        currentStageLabel: '开发',
+        flowLabel: '标准流程',
+        nextAction: { kind: 'wait', label: '等待执行' },
+        context: {
+          status: 'complete',
+          importedStages: [],
+          requirements: [],
+          items: [],
+          missing: [],
+          stale: [],
+          canContinue: true,
+        },
+        progress: { passed: 0, total: 1, percent: 0 },
+        stats: { stagesPassed: 0, stagesTotal: 1, participantAgents: 1, runningWorkers: 1 },
+        pendingApprovals: 0,
+        updatedAt: '2026-12-28T00:00:00Z',
+      })
+      let taskList = [makeTask('T-1', 'Task One', W1), makeTask('T-2', 'Task Two', W2)]
+      const listeners = new Set()
+      let selectedTicketId = 'T-1'
+      let pendingSelectResolve = null
+      let holdSelect = false
+      const makeSnap = () => ({
+        projectId: 'P',
+        selectedTicketId,
+        realtime: 'polling',
+        loading: false,
+        creating: false,
+        tickets: taskList.map(task => task.ticket),
+        contextItems: [],
+        workspace: { projects: [{ id: 'P', name: 'Project P' }, { id: 'Q', name: 'Project Q' }], selectedProjectId: 'P', agents: [], workspaceRoot: '/repo' },
+        workflow: { project: { id: 'P', name: 'Project P' }, orchestratorSessionId: ORCH, autonomy: 'confirm', tasks: taskList, revision: 1, updatedAt: '2026-12-28T00:00:00Z' },
+        board: { project: { id: 'P', name: 'Project P' }, autonomy: 'confirm', tasks: taskList },
+      })
+      let snap = makeSnap()
+      const emit = () => { snap = makeSnap(); listeners.forEach(fn => fn()) }
+      const store = {
+        subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn) },
+        snapshot: () => snap,
+        connect: () => Promise.resolve(),
+        refresh: () => Promise.resolve(),
+        selectProject: () => Promise.resolve(),
+        select: id => new Promise(resolve => {
+          const finish = () => { selectedTicketId = id; emit(); resolve() }
+          if (holdSelect) pendingSelectResolve = finish
+          else finish()
+        }),
+        selectionGeneration: () => 1,
+        projectGuard: () => () => true,
+        canCreateScenarioTicket: () => false,
+        notify: () => {},
+      }
+      const retained = [], released = []
+      const sessions = {
+        retain: id => {
+          retained.push(id)
+          return { sessionId: id, ready: Promise.resolve(), release: () => released.push(id) }
+        },
+      }
+      let activeImmersiveBoard
+      let selectedImmersiveTask
+      let capturedOpenConversation = null
+      const workItem = { workId: W, title: 'Work W', status: 'in_progress', projectLinks: [{ projectId: 'P', isPrimary: true }], mainControl: { sessionId: CTRL, projectId: 'P' } }
+      const api = { listWorkPage: () => Promise.resolve({ ok: true, value: { items: [workItem], total: 1, hasMore: false } }) }
+      const props = {
+        api,
+        readWorkspace: () => Promise.resolve({ projects: [{ id: 'P', name: 'Project P' }, { id: 'Q', name: 'Project Q' }], selectedProjectId: 'P' }),
+        readTickets: () => Promise.resolve([{ status: 'IN_PROGRESS', links: [{ kind: 'work', id: W }] }]),
+        sessions,
+        bindController: (_, sessionId) => Promise.resolve(sessionId),
+        SessionProvider: ({ session, children }) => <section data-session={session.sessionId}>{children}</section>,
+        renderConversation: () => <span>native conversation</span>,
+        preferredProject: () => 'P',
+        rememberProject: () => {},
+        preferredWork: () => W,
+        rememberWork: () => {},
+        manageWork: () => {},
+        renderBoard: (sessionId, open, onSelectTask) => {
+          const scope = controlBoardScope(sessionId)
+          if (!scope || scope.kind !== 'work') {
+            activeImmersiveBoard = undefined
+            selectedImmersiveTask = undefined
+            return null
+          }
+          activeImmersiveBoard = { sessionId, workId: scope.workId }
+          if (selectedImmersiveTask && (selectedImmersiveTask.sessionId !== sessionId || selectedImmersiveTask.workId !== scope.workId)) {
+            selectedImmersiveTask = undefined
+          }
+          const isCurrentBoard = () =>
+            activeImmersiveBoard?.sessionId === sessionId && activeImmersiveBoard?.workId === scope.workId
+          const openScopedConversation = target => {
+            if (!isCurrentBoard()) return
+            const activeTicketId = selectedImmersiveTask?.sessionId === sessionId && selectedImmersiveTask.workId === scope.workId
+              ? selectedImmersiveTask.ticketId
+              : undefined
+            const allowed = resolveImmersiveConversationTarget({
+              controllerSessionId: sessionId,
+              targetSessionId: target,
+              snapshot: store.snapshot(),
+              activeTicketId,
+            })
+            if (allowed) open(allowed)
+          }
+          capturedOpenConversation = openScopedConversation
+          return <SuperagentBoard
+            key={sessionId}
+            store={store}
+            services={{ openConversation: openScopedConversation, openBoardTab: () => { if (isCurrentBoard()) open(sessionId) } }}
+            sessionId={sessionId}
+            workId={scope.workId}
+            readWorkProject={() => Promise.resolve('P')}
+            immersive={true}
+            onSelectTask={ticketId => {
+              if (!isCurrentBoard()) return
+              selectedImmersiveTask = { sessionId, workId: scope.workId, ticketId }
+              onSelectTask?.(ticketId)
+            }}
+          />
+        },
+      }
+      const root = createRoot(document.querySelector('main'))
+      root.render(<ImmersiveProgress {...props} />)
+      const pause = ms => new Promise(r => setTimeout(r, ms))
+      let currentPhase = 'init'
+      const until = async (phase, fn) => {
+        currentPhase = phase
+        for (let i = 0; i < 100; i++) {
+          const v = fn()
+          if (v) return v
+          await pause(25)
+        }
+        throw Error('fixture timeout [' + phase + ']' + (uncaught.length ? ': ' + uncaught.join('; ') : ''))
+      }
+      const visible = () => document.querySelector('[data-session]')?.getAttribute('data-session') ?? null
+      const taskBtn = title => [...document.querySelectorAll('.sa-taskcard')].find(el => el.textContent?.includes(title))
+      const execBtn = () => [...document.querySelectorAll('button')].find(el => el.textContent?.trim() === '看执行会话')
+      const returnBtn = () => document.querySelector('button[aria-label="回到主控会话"]')
+
+      async function run() {
+        await until('initial-render', () => visible() === CTRL && taskBtn('Task Two') && execBtn())
+        const singleProjectSelector = document.querySelectorAll('select[aria-label="当前项目"]').length === 1
+          && document.querySelectorAll('.sa-project-select, select[aria-label="切换项目"]').length === 0
+        execBtn().click()
+        await until('open-worker-1', () => visible() === W1)
+        const openedW1 = visible() === W1
+        holdSelect = true
+        taskBtn('Task Two').click()
+        await until('switch-task-clears-worker-1', () => visible() === CTRL && released.includes(W1))
+        const releasedBeforeStoreResolve = released.includes(W1) && visible() === CTRL && store.snapshot().selectedTicketId === 'T-1'
+        capturedOpenConversation(W1)
+        capturedOpenConversation(ORCH)
+        await pause(60)
+        const staleRejectedWhilePending = visible() === CTRL && !retained.includes(ORCH)
+        pendingSelectResolve?.()
+        holdSelect = false
+        await until('select-task-2-resolved', () => store.snapshot().selectedTicketId === 'T-2')
+        capturedOpenConversation(W1)
+        await pause(60)
+        const staleRejectedAfterResolve = visible() === CTRL
+        execBtn().click()
+        await until('open-worker-2', () => visible() === W2)
+        returnBtn().click()
+        await until('return-to-controller', () => visible() === CTRL && released.includes(W2))
+        const innerReturnWorkController = visible() === CTRL && released.includes(W2) && !retained.includes(ORCH)
+        execBtn().click()
+        await until('reopen-worker-2', () => visible() === W2)
+        taskList = [makeTask('T-1', 'Task One', W1)]
+        emit()
+        await until('disappeared-task-clears-worker', () => visible() === CTRL && released.filter(id => id === W2).length >= 2 && document.querySelector('.sa-main [role="alert"]'))
+        const alertEl = document.querySelector('.sa-main [role="alert"]')
+        capturedOpenConversation(W1)
+        await pause(60)
+        const invalidNoSubstitute = !document.querySelector('.sa-main h1')
+          && Boolean(alertEl?.querySelector('button'))
+          && !alertEl.textContent.includes('T-2')
+          && visible() === CTRL
+        taskList = [makeTask('T-1', 'Task One', W1), makeTask('T-2', 'Task Two', W2)]
+        emit()
+        await until('restore-tasks', () => taskBtn('Task One'))
+        taskBtn('Task One').click()
+        await until('select-task-1-synced', () => store.snapshot().selectedTicketId === 'T-1' && document.querySelector('.sa-main h1')?.textContent === 'Task One')
+        execBtn().click()
+        await until('reopen-worker-1', () => visible() === W1)
+        selectedTicketId = 'T-2'
+        emit()
+        await until('remote-ticket-change-clears-worker', () => visible() === CTRL && document.querySelector('.sa-main h1')?.textContent === 'Task Two')
+        const remoteSwitchClearedWorker = visible() === CTRL && released.filter(id => id === W1).length >= 2
+        root.unmount()
+        document.querySelector('#result').textContent = JSON.stringify({
+          singleProjectSelector,
+          openedW1,
+          releasedBeforeStoreResolve,
+          staleRejectedWhilePending,
+          staleRejectedAfterResolve,
+          innerReturnWorkController,
+          invalidNoSubstitute,
+          remoteSwitchClearedWorker,
+          uncaughtCount: uncaught.length,
+        })
+      }
+      run().catch(e => { document.querySelector('#result').textContent = JSON.stringify({ phase: currentPhase, error: String(e), uncaught }) })
+    ` }, bundle: true, platform: 'browser', format: 'iife', write: false })
+    const html = join(home, 'fixture.html')
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><main></main><pre id="result"></pre><script>' + bundle.outputFiles[0].text + '</script>', 'utf8')
+    const { stdout } = await promisify(execFile)(browser, ['--headless', '--disable-gpu', '--disable-logging', '--disable-extensions', '--disable-background-networking', '--virtual-time-budget=12000', '--user-data-dir=' + join(home, 'profile'), '--dump-dom', pathToFileURL(html).href], { encoding: 'utf8', timeout: 30000, maxBuffer: 4_000_000, windowsHide: true })
+    const raw = stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1]
+    expect(raw).toBeTruthy()
+    expect(JSON.parse(raw!)).toEqual({
+      singleProjectSelector: true,
+      openedW1: true,
+      releasedBeforeStoreResolve: true,
+      staleRejectedWhilePending: true,
+      staleRejectedAfterResolve: true,
+      innerReturnWorkController: true,
+      invalidNoSubstitute: true,
+      remoteSwitchClearedWorker: true,
+      uncaughtCount: 0,
+    })
+  } finally { await rm(home, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 }) }
+}, 40_000)

@@ -32,7 +32,7 @@ import { PulseTasks } from './fleet/PulseTasks.tsx'
 import { DeliveryCards, NarrativeBar } from './collabView.tsx'
 
 /** Right-side SuperAgent workspace: task list, current workflow and live context. */
-export function SuperagentBoard({ store, services, sessionId, workId, readWorkProject, workDraftService, immersive = false }: {
+export function SuperagentBoard({ store, services, sessionId, workId, readWorkProject, workDraftService, immersive = false, onSelectTask }: {
   store: SuperagentStore
   services: SuperagentServices
   sessionId: string
@@ -40,6 +40,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
   workId?: string
   readWorkProject?: (sessionId: string) => Promise<string | undefined>
   workDraftService?: { scenarioDraft(workId: string): Promise<WorkScenarioDraft | null>; confirmScenarioDraft(workId: string, draftId: string): Promise<{ ticketId: string }> }
+  onSelectTask?: (ticketId: string) => void
 }) {
   const snap = useSyncExternalStore(store.subscribe, () => store.snapshot())
   const [modal, setModal] = useState<string>()
@@ -96,13 +97,33 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
     return () => window.clearInterval(timer)
   }, [store])
 
+  const activeScopeProjectId = workId ? boundProject : snap.projectId
+  const scopeKey = `${workId ?? ''}:${sessionId}:${activeScopeProjectId ?? ''}`
+  const [explicitSelection, setExplicitSelection] = useState<{ scopeKey: string; ticketId: string; synced: boolean }>()
   const workflow = snap.workflow
   const projectTasks = workflow?.tasks ?? snap.board?.tasks ?? []
   const tasks = workId ? projectTasks.filter(item => item.ticket.links.some(link => link.kind === 'work' && link.id === workId)) : projectTasks
-  const selectedId = snap.selectedTicketId ?? tasks[0]?.ticket.ticketId
-  const task = tasks.find(item => item.ticket.ticketId === selectedId) ?? tasks[0]
+  const scopedExplicit = immersive && explicitSelection?.scopeKey === scopeKey ? explicitSelection : undefined
+  const explicitStillPresent = Boolean(scopedExplicit && tasks.some(item => item.ticket.ticketId === scopedExplicit.ticketId))
+  const remoteChangedAfterSync = Boolean(
+    scopedExplicit?.synced
+    && explicitStillPresent
+    && snap.selectedTicketId
+    && snap.selectedTicketId !== scopedExplicit.ticketId
+    && tasks.some(item => item.ticket.ticketId === snap.selectedTicketId),
+  )
+  const explicitTicketId = scopedExplicit && !remoteChangedAfterSync ? scopedExplicit.ticketId : undefined
+  const selectedId = explicitTicketId ?? snap.selectedTicketId ?? tasks[0]?.ticket.ticketId
+  const task = explicitTicketId
+    ? tasks.find(item => item.ticket.ticketId === explicitTicketId)
+    : (tasks.find(item => item.ticket.ticketId === selectedId) ?? tasks[0])
+  const invalidExplicitTask = Boolean(immersive && explicitTicketId && !task)
   const project = workflow?.project ?? snap.board?.project
     ?? snap.workspace?.projects.find(item => item.id === snap.projectId)
+  const boardReady = Boolean(project && (!workId || (workRouteState === 'ready' && project.id === boundProject)) && snap.projectId === project.id)
+  const onSelectTaskRef = useRef(onSelectTask)
+  onSelectTaskRef.current = onSelectTask
+  const lastObservedTaskRef = useRef<{ scopeKey: string; ticketId: string | undefined } | undefined>(undefined)
   const recent = task ? recentItems(task) : []
   const [traceOpen, setTraceOpen] = useState(true)
   const [recheckingReport, setRecheckingReport] = useState(false)
@@ -132,9 +153,37 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
     }
   }, [dialog, activeDialog])
   useEffect(() => {
+    if (!scopedExplicit) return
+    if (remoteChangedAfterSync) {
+      setExplicitSelection(current => current === scopedExplicit ? undefined : current)
+      return
+    }
+    if (!scopedExplicit.synced && snap.selectedTicketId === scopedExplicit.ticketId) {
+      setExplicitSelection(current => current === scopedExplicit ? { ...current, synced: true } : current)
+    }
+  }, [scopedExplicit, remoteChangedAfterSync, snap.selectedTicketId])
+  useEffect(() => {
+    if (!immersive || !boardReady) {
+      lastObservedTaskRef.current = undefined
+      return
+    }
+    const previous = lastObservedTaskRef.current
+    if (!previous || previous.scopeKey !== scopeKey) {
+      lastObservedTaskRef.current = { scopeKey, ticketId: activeTicketId }
+      return
+    }
+    if (previous.ticketId !== activeTicketId) {
+      lastObservedTaskRef.current = { scopeKey, ticketId: activeTicketId }
+      if (previous.ticketId !== undefined) {
+        onSelectTaskRef.current?.(activeTicketId ?? '')
+      }
+    }
+  }, [immersive, boardReady, scopeKey, activeTicketId])
+  useEffect(() => {
     if (!workId || workRouteState !== 'ready' || project?.id !== boundProject || !activeTicketId || snap.selectedTicketId === activeTicketId) return
+    if (scopedExplicit && !scopedExplicit.synced) return
     void store.select(activeTicketId)
-  }, [workId, workRouteState, project?.id, boundProject, activeTicketId, snap.selectedTicketId, store])
+  }, [workId, workRouteState, project?.id, boundProject, activeTicketId, snap.selectedTicketId, scopedExplicit, store])
   // 每次 Work、会话或项目身份切换都使用独立草稿作用域，不能复用同名草稿或晚到回执。
   const projectGeneration = store.selectionGeneration()
   const draftScope = useMemo(() => ({ workId, sessionId, boundProject, workRouteState, store, workDraftService,
@@ -200,7 +249,14 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
       setDraft(null)
       await store.refresh()
       if (!current()) return
-      if (store.snapshot().selectedTicketId === previousTicket) await store.select(ticketId)
+      if (store.snapshot().selectedTicketId === previousTicket) {
+        if (immersive && boardReady && store.snapshot().projectId === boundProject) {
+          setExplicitSelection({ scopeKey, ticketId, synced: false })
+          lastObservedTaskRef.current = { scopeKey, ticketId }
+          onSelectTaskRef.current?.(ticketId)
+        }
+        await store.select(ticketId)
+      }
       if (current()) setDraftNotice('已建单，尚未启动。请查看任务的下一步。')
     } catch (error) {
       if (current()) setDraftNotice(error instanceof Error ? error.message : String(error))
@@ -241,17 +297,32 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
     )
   }
 
-  const openTask = (item: TaskWorkflow): void => { if (visibleDraft) setDraftClosed(visibleDraft.draftId); void store.select(item.ticket.ticketId) }
+  const selectImmersiveTask = (ticketId: string): void => {
+    if (!immersive || !boardReady || store.snapshot().projectId !== project.id) return
+    setExplicitSelection({ scopeKey, ticketId, synced: snap.selectedTicketId === ticketId })
+    lastObservedTaskRef.current = { scopeKey, ticketId }
+    onSelectTaskRef.current?.(ticketId)
+  }
+
+  const openTask = (item: TaskWorkflow): void => {
+    if (visibleDraft) setDraftClosed(visibleDraft.draftId)
+    selectImmersiveTask(item.ticket.ticketId)
+    void store.select(item.ticket.ticketId)
+  }
   /**
    * 两类会话入口不能混：主控会话回答「谁在安排」，执行会话回答「谁在干活」。
    * 之前「打开主控会话」按钮实际优先跳到运行中的 Worker 会话，标签与行为不一致。
    */
-  const orchestratorSession = workflow?.orchestratorSessionId
+  const controllerSession = immersive ? sessionId : workflow?.orchestratorSessionId
   const openOrchestrator = (): void => {
-    if (orchestratorSession) void reopenOrchestrator(store, services, project.id, orchestratorSession)
+    if (immersive) {
+      if (sessionId) services.openConversation(sessionId)
+      return
+    }
+    if (controllerSession) void reopenOrchestrator(store, services, project.id, controllerSession)
   }
   const openExecution = (item?: TaskWorkflow): void => {
-    const targetTask = item ?? task ?? tasks[0]
+    const targetTask = item ?? task ?? (immersive ? undefined : tasks[0])
     const active = targetTask?.nodes.find(node => node.sessionId && ['RUNNING', 'STARTING'].includes(node.status))
     const target = active?.sessionId ?? targetTask?.nodes.find(node => node.sessionId)?.sessionId
     if (!target) return
@@ -264,7 +335,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
   const projects = snap.workspace?.projects ?? []
   const projectOptions = projects.some(item => item.id === project.id) ? projects : [project, ...projects]
   const switchToProject = (nextProjectId: string): void => {
-    if (nextProjectId === project.id || switching) return
+    if (immersive || nextProjectId === project.id || switching) return
     setSwitching(true)
     void switchProject(store, services, nextProjectId)
       .catch((reason: unknown) => {
@@ -350,13 +421,18 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
           {tasks.length > 0 && (
             <select
               className="sa-select sa-task-select"
-              value={selectedId ?? ''}
+              value={task?.ticket.ticketId ?? ''}
               onChange={event => {
-                const item = tasks.find(task => task.ticket.ticketId === event.target.value)
+                const nextTicketId = event.target.value
+                const item = tasks.find(candidate => candidate.ticket.ticketId === nextTicketId)
                 if (item) openTask(item)
+                else if (immersive && nextTicketId) {
+                  selectImmersiveTask(nextTicketId)
+                }
               }}
               aria-label="切换任务"
             >
+              {!task && <option value="">请选择任务</option>}
               {tasks.map(item => (
                 <option key={item.ticket.ticketId} value={item.ticket.ticketId}>
                   {taskTypeLabel(item)} · {item.ticket.title}
@@ -364,18 +440,20 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
               ))}
             </select>
           )}
-          <select
-            className="sa-select sa-project-select"
-            value={project.id}
-            onChange={event => switchToProject(event.target.value)}
-            aria-label="切换项目"
-            title={switching ? '正在切换项目…' : `当前项目：${project.name}`}
-            disabled={switching}
-          >
-            {projectOptions.map(item => (
-              <option key={item.id} value={item.id}>{item.name}</option>
-            ))}
-          </select>
+          {!immersive && (
+            <select
+              className="sa-select sa-project-select"
+              value={project.id}
+              onChange={event => switchToProject(event.target.value)}
+              aria-label="切换项目"
+              title={switching ? '正在切换项目…' : `当前项目：${project.name}`}
+              disabled={switching}
+            >
+              {projectOptions.map(item => (
+                <option key={item.id} value={item.id}>{item.name}</option>
+              ))}
+            </select>
+          )}
           <button className="sa-btn" onClick={() => openDialog('audit', project.id)}>只读审计</button>
           {store.canCreateScenarioTicket() && <button className="sa-btn" onClick={() => openDialog('scenario', project.id)}>新建场景任务</button>}
           <button className="sa-btn sa-run-center-btn" onClick={() => setRunCenterOpen(true)} title="查看项目所有执行、日志事件、资源和恢复状态">运行中心</button>
@@ -391,7 +469,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
           <button className="sa-btn sa-write-btn" onClick={() => openDialog('composer', project.id)}>＋ 写需求</button>
           <button className="sa-icon-btn" onClick={() => void store.refresh()} title="刷新" aria-label="刷新任务">↻</button>
           <button className="sa-icon-btn" onClick={() => { try { window.localStorage.removeItem(GUIDE_KEY) } catch { /* 隐私模式忽略 */ } setGuideKey(key => key + 1) }} title="查看使用引导" aria-label="查看使用引导">?</button>
-          <button className="sa-icon-btn" onClick={openOrchestrator} title="回到主控会话" aria-label="回到主控会话" disabled={!orchestratorSession}>◫</button>
+          <button className="sa-icon-btn" onClick={openOrchestrator} title="回到主控会话" aria-label="回到主控会话" disabled={!controllerSession}>◫</button>
         </div>
       </header>
 
@@ -449,11 +527,13 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
             {visibleDraft.acceptance.length ? <ul>{visibleDraft.acceptance.map((text, i) => <li key={i}>{text}</li>)}</ul> : <p className="sa-muted">尚未填写验收条件。</p>}
           </section>}
           {!showingDraft && !task && (
-            <div className="sa-app-empty">
-              <strong>{workId ? '这条工作还没有执行单' : '这个项目还没有任务'}</strong>
-              <p>在左侧主控会话里说清目标，SuperAgent 会判断是直接回答、建单，还是拆成多个任务。</p>
-              <p className="sa-muted">建单后，这里会显示当前状态、下一步和阶段轨道。</p>
-              <button className="sa-btn" onClick={openOrchestrator} disabled={!orchestratorSession}>回到主控会话</button>
+            <div className="sa-app-empty" role={invalidExplicitTask ? 'alert' : undefined}>
+              <strong>{invalidExplicitTask ? '当前任务已不可用' : workId ? '这条工作还没有执行单' : '这个项目还没有任务'}</strong>
+              <p>{invalidExplicitTask ? '所选任务已不在当前工作范围内，请刷新重试或从任务列表重新选择。' : '在左侧主控会话里说清目标，SuperAgent 会判断是直接回答、建单，还是拆成多个任务。'}</p>
+              {!invalidExplicitTask && <p className="sa-muted">建单后，这里会显示当前状态、下一步和阶段轨道。</p>}
+              {invalidExplicitTask
+                ? <button className="sa-btn" onClick={() => void store.refresh()}>重试</button>
+                : <button className="sa-btn" onClick={openOrchestrator} disabled={!controllerSession}>回到主控会话</button>}
             </div>
           )}
 
@@ -626,6 +706,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
       {activeDialog === 'audit' && <TechnicalAuditDialog key={project.id} projectId={project.id} store={store} onClose={closeDialog} onCreated={ticketId => {
         if (!currentDialog()) return
         closeDialog()
+        selectImmersiveTask(ticketId)
         void store.select(ticketId)
         store.notify('只读审计已建单，确认后可从看板启动。')
       }} />}

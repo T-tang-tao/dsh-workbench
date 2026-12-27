@@ -110,16 +110,26 @@ export interface SuperagentSnapshot {
   notice?: string
 }
 
+export interface SuperagentStoreOptions {
+  /**
+   * 独立作用域模式：不读写工作台 localStorage 项目记忆、connect 不自动选默认项目、
+   * 只接受当前工作区已知的精确项目，并在工作区/项目根变化时失败关闭不回退。
+   */
+  isolated?: boolean
+}
+
 export class SuperagentStore {
   private snapshotValue: SuperagentSnapshot = {
     tickets: [], projectId: '', loading: false, creating: false, realtime: 'connecting',
   }
   private readonly listeners = new Set<() => void>()
+  private readonly isolated: boolean
   private refreshTimer?: ReturnType<typeof setTimeout>
   private noticeTimer?: ReturnType<typeof setTimeout>
   /** 选择代次：真实的工作区或项目身份变化才自增，同项目刷新不使当前操作失效。 */
   private projectEpoch = 0
   private connectEpoch = 0
+  private selectProjectEpoch = 0
   private contextReadEpoch = 0
   private contextWriteEpoch = 0
 
@@ -144,7 +154,22 @@ export class SuperagentStore {
   /** 当前在途刷新。用对象身份比较而不是布尔值：切项目后旧刷新的清理不能清掉新刷新的标记。 */
   private refreshInFlight?: { projectId: string; epoch: number }
 
-  constructor(private readonly api: SuperagentApi) {}
+  constructor(private readonly api: SuperagentApi, options: SuperagentStoreOptions = {}) {
+    this.isolated = Boolean(options.isolated)
+  }
+
+  /** 清理当前 store 拥有的定时器和在途响应；组件卸载时调用，不影响其他 store。 */
+  dispose(): void {
+    this.projectEpoch += 1
+    this.connectEpoch += 1
+    this.selectProjectEpoch += 1
+    this.selectEpoch += 1
+    this.contextReadEpoch += 1
+    this.contextWriteEpoch += 1
+    this.refreshInFlight = undefined
+    if (this.refreshTimer !== undefined) { clearTimeout(this.refreshTimer); this.refreshTimer = undefined }
+    if (this.noticeTimer !== undefined) { clearTimeout(this.noticeTimer); this.noticeTimer = undefined }
+  }
 
   snapshot(): SuperagentSnapshot { return this.snapshotValue }
 
@@ -171,6 +196,7 @@ export class SuperagentStore {
   }
 
   lastProjectId(): string {
+    if (this.isolated) return ''
     return readWorkbenchProject(this.snapshotValue.workspace?.workspaceRoot)
   }
 
@@ -189,6 +215,15 @@ export class SuperagentStore {
       const previous = this.snapshotValue.workspace
       const current = this.snapshotValue.projectId
       const workspaceChanged = !!previous && previous.workspaceRoot !== workspace.workspaceRoot
+      if (this.isolated) {
+        const previousProject = previous?.projects.find(project => project.id === current)
+        const nextProject = workspace.projects.find(project => project.id === current)
+        const rootChanged = !!previous && !!current && !!nextProject && previousProject?.projectRoot !== nextProject.projectRoot
+        const projectId = !workspaceChanged && !rootChanged && current && nextProject ? current : ''
+        if (workspaceChanged || rootChanged || (current && current !== projectId)) this.resetProject(projectId, workspace)
+        this.update({ workspace, projectId, loading: false })
+        return
+      }
       const projectId = !workspaceChanged && current && workspace.projects.some(project => project.id === current)
         ? current : preferredProject(workspace)
       const rootChanged = !!previous && current === projectId && previous.projects.find(project => project.id === current)?.projectRoot
@@ -202,7 +237,23 @@ export class SuperagentStore {
   }
 
   async selectProject(projectId: string): Promise<void> {
-    if (!projectId) return
+    if (!projectId) {
+      if (this.isolated && this.snapshotValue.projectId) this.resetProject('')
+      return
+    }
+    if (this.isolated) {
+      const request = ++this.selectProjectEpoch
+      if (!this.snapshotValue.workspace) await this.connect()
+      if (request !== this.selectProjectEpoch) return
+      const workspace = this.snapshotValue.workspace
+      if (!workspace || !workspace.projects.some(project => project.id === projectId)) {
+        if (this.snapshotValue.projectId) this.resetProject('')
+        return
+      }
+      if (this.snapshotValue.projectId !== projectId) this.resetProject(projectId)
+      await this.refresh()
+      return
+    }
     // 面板里换项目等于工作台里换项目：写回同一个记忆键，刷新后两边都停在同一处。
     writeWorkbenchProject(this.snapshotValue.workspace?.workspaceRoot, projectId)
     if (this.snapshotValue.projectId !== projectId) this.resetProject(projectId)
@@ -238,11 +289,13 @@ export class SuperagentStore {
       const workspace = this.snapshotValue.workspace ?? await unwrap(this.api.workspace())
       if (!stillCurrent()) return
       // 工作台侧切换项目会更新同一个记忆键；面板在下一轮刷新时跟随，避免两处项目各说各话。
-      const followed = readWorkbenchProject(workspace.workspaceRoot)
-      if (followed && followed !== projectId && workspace.projects.some(project => project.id === followed)) {
-        this.update({ workspace })
-        await this.selectProject(followed)
-        return
+      if (!this.isolated) {
+        const followed = readWorkbenchProject(workspace.workspaceRoot)
+        if (followed && followed !== projectId && workspace.projects.some(project => project.id === followed)) {
+          this.update({ workspace })
+          await this.selectProject(followed)
+          return
+        }
       }
       const [board, workflow, policyResult] = await Promise.all([
         unwrap(this.api.board(projectId, undefined)),
@@ -275,12 +328,13 @@ export class SuperagentStore {
   async loadRunCenter(): Promise<RunCenterView | undefined> {
     const projectId = this.snapshotValue.projectId
     if (!projectId) return undefined
+    const current = this.projectGuard()
     try {
       const view = await unwrap(this.api.runCenter(projectId))
-      if (this.snapshotValue.projectId === projectId) this.update({ runCenter: view, error: undefined })
+      if (current()) this.update({ runCenter: view, error: undefined })
       return view
     } catch (error) {
-      if (this.snapshotValue.projectId === projectId) this.update({ error: errorText(error) })
+      if (current()) this.update({ error: errorText(error) })
       return undefined
     }
   }
@@ -365,8 +419,10 @@ export class SuperagentStore {
         }
       } catch { if (stale()) return /* 试下一个项目 */ }
     }
-    const fallback = workspace.projects[0]?.id
-    if (fallback && !stale()) await this.selectProject(fallback)
+    if (!this.isolated) {
+      const fallback = workspace.projects[0]?.id
+      if (fallback && !stale()) await this.selectProject(fallback)
+    }
   }
 
   /** Coalesces host change notifications so one burst of writes results in one read. */

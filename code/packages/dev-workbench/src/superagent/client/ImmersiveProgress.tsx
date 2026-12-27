@@ -29,7 +29,7 @@ type Props = {
   bindController: (workId: string, sessionId: string) => Promise<string>
   SessionProvider: (props: SessionAreaProps) => ReactNode
   renderConversation: () => ReactNode
-  renderBoard: (sessionId: string, open: (id: string) => void) => ReactNode
+  renderBoard: (sessionId: string, open: (id: string) => void, onSelectTask?: (ticketId: string) => void) => ReactNode
   preferredProject: () => string
   rememberProject: (id: string) => void
   preferredWork: () => string
@@ -230,9 +230,12 @@ export function ImmersiveProgress(props: Props) {
         {controller && draftChat !== selected && <button type="button" onClick={() => { setDraftChat(selected); setMobileChat(true) }}>查看草稿对话</button>}
       </p>}
       {current && !current.work || ticketsReady && !tickets ? <p role="alert">{current && !current.work ? '工作详情读取失败。' : '执行状态读取失败。'}<button type="button" onClick={retryCurrent}>重试</button></p> : controller ? props.renderBoard(controller, sessionId => {
+        if (!sessionId) return
         if (isDraft) setDraftChat(selected)
         setMobileChat(true)
-        setWorker(sessionId === controller || !sessionId.startsWith('sa-worker-') ? null : { workId: selected, sessionId })
+        setWorker(sessionId === controller ? null : { workId: selected, sessionId })
+      }, () => {
+        setWorker(null)
       }) : <p role="status">{!workId ? '选择工作，查看流程与主控对话。' : !current || !ticketsReady ? '正在读取当前工作…' : selectedState === 'history' ? '历史工作，可在「管理工作」查看结果。' : '未绑定主控，可在「管理工作」中交给主控。'}</p>}
     </div>
     {conversation && <aside className="twb-progress-chat" aria-label={viewingWorker ? '执行会话' : '当前工作主控对话'}>
