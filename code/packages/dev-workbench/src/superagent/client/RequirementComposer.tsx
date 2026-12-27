@@ -159,7 +159,10 @@ export function RequirementComposer({ store, services, onClose, onSent }: {
         <fieldset className="sa-field sa-refs">
           <legend>引用上下文 <em>可选</em></legend>
           {snap.contextLoading && <p className="sa-muted">正在读取工作台资产…</p>}
-          {!snap.contextLoading && contextItems.length === 0 && <p className="sa-muted">当前项目没有可引用的需求或方案。</p>}
+          {snap.contextError && <p className="sa-app-error" role="alert">{snap.contextError}
+            <button type="button" className="sa-btn" onClick={() => void store.loadContext(true)}>重新读取资产</button>
+          </p>}
+          {!snap.contextLoading && !snap.contextError && contextItems.length === 0 && <p className="sa-muted">当前项目没有可引用的需求或方案。</p>}
           {contextItems.slice(0, 12).map(item => {
             const key = `${item.kind}:${item.id}`
             return (

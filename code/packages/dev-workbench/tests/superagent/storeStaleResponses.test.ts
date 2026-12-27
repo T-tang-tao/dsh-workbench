@@ -101,6 +101,93 @@ function api(overrides: Partial<SuperagentApi> = {}): SuperagentApi {
 }
 
 describe('stale responses do not overwrite the current context', () => {
+  it.each(['refreshContext', 'attachContext'] as const)('ignores late %s after selecting another task', async method => {
+    const pending = deferred<RemoteResult<TicketDetailView>>()
+    const store = new SuperagentStore(api({ [method]: () => pending.promise }))
+    await store.connect()
+    await store.select('A')
+    const result = method === 'refreshContext'
+      ? store.refreshContext('A')
+      : store.attachContext({ ticketId: 'A', source: { kind: 'text', id: 'note', title: 'note' }, text: 'test' })
+    await store.select('B')
+    pending.resolve(ok(detail('A')))
+    expect(await result).toBe(false)
+    expect(store.snapshot().selectedTicketId).toBe('B')
+    expect(store.snapshot().detail?.ticket.ticketId).toBe('B')
+  })
+
+  it('ignores old errors after switching tasks and returning, but accepts a same-task poll', async () => {
+    const pending = deferred<RemoteResult<TicketDetailView>>()
+    const store = new SuperagentStore(api({ refreshContext: () => pending.promise }))
+    await store.connect()
+    await store.select('A')
+    const result = store.refreshContext('A')
+    await store.select('B')
+    await store.select('A')
+    pending.resolve(fail('stale error'))
+    expect(await result).toBe(false)
+    expect(store.snapshot().error).toBeUndefined()
+
+    const same = deferred<RemoteResult<TicketDetailView>>()
+    const current = new SuperagentStore(api({ refreshContext: () => same.promise }))
+    await current.connect()
+    await current.select('A')
+    const refresh = current.refreshContext('A')
+    await current.refresh()
+    same.resolve(ok(detail('A')))
+    expect(await refresh).toBe(true)
+  })
+
+  it('keeps only the latest asset list and resets loading on a project change', async () => {
+    const pending = deferred<Awaited<ReturnType<SuperagentApi['workbenchContext']>>>()
+    let reads = 0
+    const store = new SuperagentStore(api({ workbenchContext: async () =>
+      ++reads === 1 ? pending.promise : ok([{ kind: 'requirement' as const, id: 'new', title: 'new', summary: '' }]),
+    }))
+    await store.connect()
+    const first = store.loadContext(true)
+    await store.selectProject('p2')
+    expect(store.snapshot().contextLoading).toBe(false)
+    await store.selectProject('p1')
+    await store.loadContext(true)
+    pending.resolve(ok([]))
+    await first
+    expect(store.snapshot().contextItems?.[0]?.id).toBe('new')
+  })
+
+  it('distinguishes an unavailable context list from a successful empty retry', async () => {
+    let reads = 0
+    const store = new SuperagentStore(api({ workbenchContext: async () => ++reads === 1 ? fail('offline') : ok([]) }))
+    await store.connect()
+    await store.loadContext()
+    expect(store.snapshot().contextError).toBe('offline')
+    expect(store.snapshot().contextItems).toBeUndefined()
+    await store.loadContext(true)
+    expect(store.snapshot().contextError).toBeUndefined()
+    expect(store.snapshot().contextItems).toEqual([])
+  })
+
+  it.each(['load', 'save', 'autonomy'] as const)('isolates a delayed policy %s across projects', async mode => {
+    const read = deferred<RemoteResult<ProjectPolicy>>()
+    const write = deferred<RemoteResult<BoardView>>()
+    const store = new SuperagentStore(api({
+      projectPolicy: async id => id === 'p2' ? ok({ ...policy, revision: 12 }) : mode === 'load' ? read.promise : ok(policy),
+      setProjectPolicy: () => write.promise,
+      setProjectAutonomy: () => write.promise,
+    }))
+    await store.connect()
+    if (mode !== 'load') await store.loadPolicy()
+    const pending = mode === 'save' ? store.savePolicy({ autoRetry: false })
+      : mode === 'autonomy' ? store.setAutonomy('auto') : store.loadPolicy()
+    await store.selectProject('p2')
+    read.resolve(ok(policy))
+    write.resolve(ok(board('p1')))
+    await pending
+    expect(store.snapshot().board?.project.id).toBe('p2')
+    expect(store.snapshot().policy?.revision).toBe(12)
+    expect(store.snapshot().notice).toBeUndefined()
+  })
+
   it('keeps the newest task selection when an older detail resolves later', async () => {
     const slowA = deferred<RemoteResult<TicketDetailView>>()
     const fastB = deferred<RemoteResult<TicketDetailView>>()

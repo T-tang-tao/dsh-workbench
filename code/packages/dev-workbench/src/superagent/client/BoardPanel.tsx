@@ -43,11 +43,11 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
 }) {
   const snap = useSyncExternalStore(store.subscribe, () => store.snapshot())
   const [modal, setModal] = useState<string>()
-  const [drawer, setDrawer] = useState(false)
-  const [composer, setComposer] = useState(false)
-  const [auditOpen, setAuditOpen] = useState(false)
-  const [scenarioProject, setScenarioProject] = useState<string>()
-  const [policyOpen, setPolicyOpen] = useState(false)
+  const [dialog, setDialog] = useState<{
+    kind: 'context' | 'composer' | 'audit' | 'policy' | 'scenario'
+    projectId: string
+    ticketId?: string
+  }>()
   const [runCenterOpen, setRunCenterOpen] = useState(false)
   const runCenterDialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -104,6 +104,13 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
   const [guideKey, setGuideKey] = useState(0)
   const mainRef = useRef<HTMLElement | null>(null)
   const activeTicketId = task?.ticket.ticketId
+  const openDrawer = () => setDialog({ kind: 'context', projectId: snap.projectId, ticketId: activeTicketId })
+  const closeDialog = () => setDialog(current => current === dialog ? undefined : current)
+  const activeDialog = dialog && dialog.projectId === snap.projectId
+    && (dialog.kind !== 'context' || dialog.ticketId === activeTicketId) ? dialog.kind : undefined
+  useEffect(() => {
+    if (dialog && !activeDialog) setDialog(undefined)
+  }, [dialog, activeDialog])
   useEffect(() => {
     if (!workId || workRouteState !== 'ready' || project?.id !== boundProject || !activeTicketId || snap.selectedTicketId === activeTicketId) return
     void store.select(activeTicketId)
@@ -223,7 +230,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
     void store.setAutonomy(next)
   }
   const openPolicy = (): void => {
-    setPolicyOpen(true)
+    setDialog({ kind: 'policy', projectId: project.id })
     void store.loadPolicy()
   }
   /**
@@ -232,7 +239,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
    */
   const act = (action: NextAction['kind']): Promise<string | undefined> => {
     if (!task) return Promise.resolve(undefined)
-    if (action === 'provide-context') { setDrawer(true); return Promise.resolve(undefined) }
+    if (action === 'provide-context') { openDrawer(); return Promise.resolve(undefined) }
     if (action === 'review' || action === 'approve') { setModal(task.ticket.ticketId); return Promise.resolve(undefined) }
     if (action === 'start-review') {
       const targetKind = task.nextAction.targetKind
@@ -262,7 +269,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
     selectedNodeId, focus, onFocus: setSelectedNodeId,
     onOpenConversation: (id: string) => services.openConversation(id),
     onOpenRecord: () => setModal(task.ticket.ticketId),
-    onProvide: () => setDrawer(true),
+    onProvide: openDrawer,
   } : undefined
   const taskActions = task ? (<TaskActions
       task={task}
@@ -275,7 +282,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
         card?.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' })
         card?.querySelector<HTMLElement>('.sa-node-cta button')?.focus()
       }}
-      onProvide={() => setDrawer(true)}
+      onProvide={openDrawer}
       onOpenConversation={() => openExecution(task)}
       onOpenRecord={() => setModal(task.ticket.ticketId)}
     />) : null
@@ -318,8 +325,8 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
               <option key={item.id} value={item.id}>{item.name}</option>
             ))}
           </select>
-          <button className="sa-btn" onClick={() => setAuditOpen(true)}>只读审计</button>
-          {store.canCreateScenarioTicket() && <button className="sa-btn" onClick={() => setScenarioProject(project.id)}>新建场景任务</button>}
+          <button className="sa-btn" onClick={() => setDialog({ kind: 'audit', projectId: project.id })}>只读审计</button>
+          {store.canCreateScenarioTicket() && <button className="sa-btn" onClick={() => setDialog({ kind: 'scenario', projectId: project.id })}>新建场景任务</button>}
           <button className="sa-btn sa-run-center-btn" onClick={() => setRunCenterOpen(true)} title="查看项目所有执行、日志事件、资源和恢复状态">运行中心</button>
           <button
             className="sa-btn sa-policy-head-btn"
@@ -330,7 +337,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
             <span aria-hidden="true">⚙</span>
             <span>运行设置</span>
           </button>
-          <button className="sa-btn sa-write-btn" onClick={() => setComposer(true)}>＋ 写需求</button>
+          <button className="sa-btn sa-write-btn" onClick={() => setDialog({ kind: 'composer', projectId: project.id })}>＋ 写需求</button>
           <button className="sa-icon-btn" onClick={() => void store.refresh()} title="刷新" aria-label="刷新任务">↻</button>
           <button className="sa-icon-btn" onClick={() => { try { window.localStorage.removeItem(GUIDE_KEY) } catch { /* 隐私模式忽略 */ } setGuideKey(key => key + 1) }} title="查看使用引导" aria-label="查看使用引导">?</button>
           <button className="sa-icon-btn" onClick={openOrchestrator} title="回到主控会话" aria-label="回到主控会话" disabled={!orchestratorSession}>◫</button>
@@ -348,7 +355,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
         </p>
       )}
 
-      <BoardGuide key={guideKey} onOpenSession={openOrchestrator} onCompose={() => setComposer(true)} />
+      <BoardGuide key={guideKey} onOpenSession={openOrchestrator} onCompose={() => setDialog({ kind: 'composer', projectId: project.id })} />
 
       <div className="sa-app-body">
         <aside className="sa-side">
@@ -475,7 +482,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
                     }}
                     onSelect={() => setModal(task.ticket.ticketId)}
                     onAct={kind => act(kind)}
-                    onProvide={() => setDrawer(true)}
+                    onProvide={openDrawer}
                   />
                 )}
 
@@ -505,7 +512,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
               {/* 任务看板：协作任务 Kanban，紧凑化保留。 */}
               {fleetProps && <PulseTasks {...fleetProps} />}
 
-<ContextStrip task={task} onProvide={() => setDrawer(true)} onRefresh={() => void store.refreshContext(task.ticket.ticketId)} />
+<ContextStrip task={task} onProvide={openDrawer} onRefresh={() => void store.refreshContext(task.ticket.ticketId)} />
 
               <section className="sa-recent">
                 <header className="sa-section-head">
@@ -529,7 +536,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
                   <p className="sa-muted">还没有执行事件。启动任务后，这里合并显示事件、汇报与审批。</p>
                 )}
                 <div className="sa-recent-actions">
-                  <button className="sa-text-btn" onClick={() => setDrawer(true)}>补充或调整上下文</button>
+                  <button className="sa-text-btn" onClick={openDrawer}>补充或调整上下文</button>
                   <button className="sa-text-btn" onClick={() => openExecution(task)}>查看执行会话</button>
                   <button className="sa-text-btn" onClick={() => setModal(task.ticket.ticketId)}>完整记录</button>
                 </div>
@@ -547,9 +554,9 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
           <RunCenter store={store} onOpenRecord={ticketId => { setRunCenterOpen(false); setModal(ticketId) }} onClose={() => setRunCenterOpen(false)} />
         </dialog>
       )}
-      {drawer && task && <ContextDrawer store={store} task={task} onClose={() => setDrawer(false)} />}
+      {activeDialog === 'context' && task && <ContextDrawer store={store} task={task} onClose={closeDialog} />}
       {modal && <TicketModal store={store} services={services} ticketId={modal} onClose={() => setModal(undefined)} />}
-      {policyOpen && (
+      {activeDialog === 'policy' && (
         <PolicyDialog
           policy={snap.policy}
           loading={Boolean(snap.policyLoading)}
@@ -562,25 +569,28 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
           agents={snap.workspace?.agents ?? []}
           onReload={() => void store.loadPolicy()}
           onSave={(patch, expectedRevision) => store.savePolicy(patch, expectedRevision)}
-          onClose={() => setPolicyOpen(false)}
+          onClose={closeDialog}
         />
       )}
-      {auditOpen && <TechnicalAuditDialog key={project.id} projectId={project.id} store={store} onClose={() => setAuditOpen(false)} onCreated={ticketId => {
-        setAuditOpen(false)
+      {activeDialog === 'audit' && <TechnicalAuditDialog key={project.id} projectId={project.id} store={store} onClose={closeDialog} onCreated={ticketId => {
+        if (store.snapshot().projectId !== project.id) return
+        closeDialog()
         void store.select(ticketId)
         store.notify('只读审计已建单，确认后可从看板启动。')
       }} />}
-      {scenarioProject === project.id && <ScenarioTicketDialog key={project.id} projectId={project.id} projectName={project.name} store={store} onClose={() => setScenarioProject(undefined)} onCreated={ticketId => {
-        setScenarioProject(undefined)
+      {activeDialog === 'scenario' && <ScenarioTicketDialog key={project.id} projectId={project.id} projectName={project.name} store={store} onClose={closeDialog} onCreated={ticketId => {
+        if (store.snapshot().projectId !== project.id) return
+        closeDialog()
         setModal(ticketId)
       }} />}
-      {composer && (
+      {activeDialog === 'composer' && (
         <RequirementComposer
           store={store}
           services={services}
-          onClose={() => setComposer(false)}
+          onClose={closeDialog}
           onSent={() => {
-            setComposer(false)
+            if (store.snapshot().projectId !== project.id) return
+            closeDialog()
             store.notify('已把需求交给主控 Agent，接下来由它判断是否建单和如何下发。')
           }}
         />
@@ -1545,6 +1555,7 @@ function ContextDrawer({ store, task, onClose }: {
   const [busy, setBusy] = useState(false)
 
   useEffect(() => { void store.loadContext(true) }, [store])
+  const [saveError, setSaveError] = useState('')
   const drawer = useDialogFocus<HTMLElement>()
   const requestClose = () => { if (!busy) onClose() }
 
@@ -1572,10 +1583,17 @@ function ContextDrawer({ store, task, onClose }: {
       }
     }
     if (!input) return
+    const payload = input
+    await save(() => store.attachContext(payload))
+  }
+
+  const save = async (action: () => Promise<boolean>) => {
     setBusy(true)
-    const ok = await store.attachContext(input)
+    setSaveError('')
+    const ok = await action()
     setBusy(false)
     if (ok) onClose()
+    else setSaveError(store.snapshot().error || '无法确认上下文保存结果，请刷新任务后核对')
   }
 
   return (
@@ -1602,7 +1620,10 @@ function ContextDrawer({ store, task, onClose }: {
         {tab === 'asset' && (
           <div className="sa-drawer-list">
             {snap.contextLoading && <p className="sa-muted">读取工作台资产…</p>}
-            {!snap.contextLoading && items.length === 0 && <p className="sa-muted">工作台没有可导入的需求或方案。</p>}
+            {snap.contextError && <p className="sa-app-error" role="alert">{snap.contextError}
+              <button type="button" className="sa-btn" onClick={() => void store.loadContext(true)}>重新读取资产</button>
+            </p>}
+            {!snap.contextLoading && !snap.contextError && items.length === 0 && <p className="sa-muted">工作台没有可导入的需求或方案。</p>}
             {items.map(item => (
               <button
                 key={`${item.kind}:${item.id}`}
@@ -1637,12 +1658,12 @@ function ContextDrawer({ store, task, onClose }: {
           </section>
         )}
 
+        {saveError && <p className="sa-app-error" role="alert">{saveError}</p>}
         <footer>
           <button className="sa-btn" disabled={busy} onClick={requestClose}>取消</button>
           {(task.context.stale.length > 0 || (task.context.status === 'complete' && task.ticket.status === 'BLOCKED')) && (
             <button className="sa-btn" disabled={busy} onClick={() => {
-              setBusy(true)
-              void store.refreshContext(task.ticket.ticketId).then(ok => { setBusy(false); if (ok) onClose() })
+              void save(() => store.refreshContext(task.ticket.ticketId))
             }}>重新导入并继续</button>
           )}
           <button className="sa-btn primary" disabled={busy || (tab === 'asset' ? !picked : !body.trim())} onClick={() => void submit()}>

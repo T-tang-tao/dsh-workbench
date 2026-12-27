@@ -97,6 +97,7 @@ export interface SuperagentSnapshot {
   workflow?: ProjectWorkflow
   contextItems?: WorkbenchContextItem[]
   contextLoading?: boolean
+  contextError?: string
   tickets: TicketView[]
   detail?: TicketDetailView
   selectedTicketId?: string
@@ -118,6 +119,16 @@ export class SuperagentStore {
   private noticeTimer?: ReturnType<typeof setTimeout>
   /** 项目代次：每次 selectProject 自增。异步响应只有代次与项目都仍匹配时才能提交。 */
   private projectEpoch = 0
+  private contextReadEpoch = 0
+  private contextWriteEpoch = 0
+
+  /** 捕获当前项目选择代次；切走再切回也不能恢复过期操作。 */
+  projectGuard(): () => boolean {
+    const { projectId } = this.snapshotValue
+    const epoch = this.projectEpoch
+    return () => this.projectEpoch === epoch && this.snapshotValue.projectId === projectId
+  }
+
   /** 任务选择代次：只有最后一次 select 的详情可以落地，避免乱序响应覆盖用户的新选择。 */
   private selectEpoch = 0
   /** 当前在途刷新。用对象身份比较而不是布尔值：切项目后旧刷新的清理不能清掉新刷新的标记。 */
@@ -164,6 +175,7 @@ export class SuperagentStore {
       const workspace = await unwrap(this.api.workspace())
       const current = this.snapshotValue.projectId
       const projectId = current && workspace.projects.some(project => project.id === current) ? current : preferredProject(workspace)
+      if (current && current !== projectId) this.resetProject(projectId)
       this.update({ workspace, projectId, loading: false })
     } catch (error) {
       this.update({ loading: false, error: errorText(error) })
@@ -174,6 +186,11 @@ export class SuperagentStore {
     if (!projectId) return
     // 面板里换项目等于工作台里换项目：写回同一个记忆键，刷新后两边都停在同一处。
     writeWorkbenchProject(this.snapshotValue.workspace?.workspaceRoot, projectId)
+    this.resetProject(projectId)
+    await this.refresh()
+  }
+
+  private resetProject(projectId: string): void {
     // 新选择让此前所有在途读取失效：旧项目的 board/detail 与旧任务详情都不再属于当前上下文。
     this.projectEpoch += 1
     this.selectEpoch += 1
@@ -182,8 +199,8 @@ export class SuperagentStore {
       projectId, detail: undefined, selectedTicketId: undefined, board: undefined, policy: undefined, runCenter: undefined,
       policyLoading: true, policyError: undefined,
       workflow: undefined, tickets: [], contextItems: undefined, error: undefined,
+      contextLoading: false, contextError: undefined, notice: undefined,
     })
-    await this.refresh()
   }
 
   async refresh(): Promise<void> {
@@ -256,45 +273,46 @@ export class SuperagentStore {
     const projectId = this.snapshotValue.projectId
     if (!projectId) return
     if (this.snapshotValue.contextItems && !force) return
-    this.update({ contextLoading: true })
+    const sameProject = this.projectGuard()
+    const epoch = ++this.contextReadEpoch
+    const current = () => sameProject() && epoch === this.contextReadEpoch
+    this.update({ contextLoading: true, contextItems: undefined, contextError: undefined })
     try {
       const contextItems = await unwrap(this.api.workbenchContext(projectId))
-      if (this.snapshotValue.projectId !== projectId) return
-      this.update({ contextItems, contextLoading: false })
+      if (current()) this.update({ contextItems, contextLoading: false })
     } catch (error) {
-      if (this.snapshotValue.projectId !== projectId) return
-      this.update({ contextLoading: false, error: errorText(error) })
+      if (current()) this.update({ contextLoading: false, contextError: errorText(error) })
     }
   }
 
-  async attachContext(input: AttachContextInput): Promise<boolean> {
-    const projectId = this.snapshotValue.projectId
-    try {
-      const detail = await unwrap(this.api.attachContext(input))
-      if (this.snapshotValue.projectId !== projectId) return false
-      this.update({ detail, selectedTicketId: input.ticketId, error: undefined })
-      await this.refresh()
-      await this.selectIfSelected(input.ticketId)
-      return true
-    } catch (error) {
-      if (this.snapshotValue.projectId !== projectId) return false
-      this.update({ error: errorText(error) })
-      return false
-    }
+  attachContext(input: AttachContextInput): Promise<boolean> {
+    return this.commitContext(input.ticketId, () => this.api.attachContext(input))
   }
 
-  async refreshContext(ticketId: string): Promise<boolean> {
-    const projectId = this.snapshotValue.projectId
+  refreshContext(ticketId: string): Promise<boolean> {
+    return this.commitContext(ticketId, () => this.api.refreshContext(ticketId))
+  }
+
+  private async commitContext(ticketId: string, save: () => Promise<RemoteResult<TicketDetailView>>): Promise<boolean> {
+    const { projectId, selectedTicketId } = this.snapshotValue
+    if (!projectId || (selectedTicketId && selectedTicketId !== ticketId)) return false
+    const sameProject = this.projectGuard()
+    const epoch = ++this.contextWriteEpoch
+    const current = () => sameProject() && epoch === this.contextWriteEpoch
+      && (!this.snapshotValue.selectedTicketId || this.snapshotValue.selectedTicketId === ticketId)
     try {
-      const detail = await unwrap(this.api.refreshContext(ticketId))
-      if (this.snapshotValue.projectId !== projectId) return false
+      const detail = await unwrap(save())
+      if (!current()) return false
+      if (detail.ticket.ticketId !== ticketId || (detail.ticket.projectId && detail.ticket.projectId !== projectId)) {
+        throw new Error('上下文回执与当前任务不匹配，请刷新任务后核对')
+      }
       this.update({ detail, selectedTicketId: ticketId, error: undefined })
       await this.refresh()
+      if (!current()) return false
       await this.selectIfSelected(ticketId)
-      return true
+      return current()
     } catch (error) {
-      if (this.snapshotValue.projectId !== projectId) return false
-      this.update({ error: errorText(error) })
+      if (current()) this.update({ error: errorText(error) })
       return false
     }
   }
@@ -344,7 +362,10 @@ export class SuperagentStore {
     const epoch = ++this.selectEpoch
     const projectId = this.snapshotValue.projectId
     const current = (): boolean => epoch === this.selectEpoch && this.snapshotValue.projectId === projectId
-    if (notify) this.update({ selectedTicketId: ticketId })
+    if (notify && this.snapshotValue.selectedTicketId !== ticketId) {
+      ++this.contextWriteEpoch
+      this.update({ selectedTicketId: ticketId, detail: undefined })
+    }
     try {
       const detail = await unwrap(this.api.ticket(ticketId))
       if (!current()) return
@@ -365,12 +386,15 @@ export class SuperagentStore {
   async loadPolicy(): Promise<ProjectPolicy | undefined> {
     const projectId = this.snapshotValue.projectId
     if (!projectId) return undefined
+    const current = this.projectGuard()
     this.update({ policyLoading: true, policyError: undefined })
     try {
       const policy = await unwrap(this.api.projectPolicy(projectId))
+      if (!current()) return undefined
       this.update({ policy, policyLoading: false, error: undefined })
       return policy
     } catch (error) {
+      if (!current()) return undefined
       const text = errorText(error)
       this.update({ policyLoading: false, policyError: text, error: text })
       return undefined
@@ -383,16 +407,21 @@ export class SuperagentStore {
   ): Promise<PolicySaveResult> {
     const projectId = this.snapshotValue.projectId
     if (!projectId) return { ok: false, error: '没有当前项目，无法保存策略' }
+    const current = this.projectGuard()
+    const changed = { ok: false as const, error: '项目已切换，请返回原项目核对策略' }
     const { revision: _readOnlyRevision, ...editablePatch } = patch
     if (Object.keys(editablePatch).length === 0) return { ok: false, error: '没有需要保存的策略修改' }
     try {
       const board = await unwrap(this.api.setProjectPolicy(projectId, editablePatch, expectedRevision))
+      if (!current()) return changed
       const policy = await unwrap(this.api.projectPolicy(projectId)).catch(() => this.snapshotValue.policy)
+      if (!current()) return changed
       this.update({ board, policy, tickets: board.tickets.map(item => item.ticket), error: undefined })
       this.notify('项目策略已保存')
       if (this.snapshotValue.selectedTicketId) await this.selectIfSelected(this.snapshotValue.selectedTicketId)
-      return { ok: true, revision: policy?.revision }
+      return current() ? { ok: true, revision: policy?.revision } : changed
     } catch (error) {
+      if (!current()) return changed
       const text = errorText(error)
       this.update({ error: text })
       return { ok: false, error: text }
@@ -402,11 +431,13 @@ export class SuperagentStore {
   async setAutonomy(autonomy: Autonomy): Promise<void> {
     const projectId = this.snapshotValue.projectId
     if (!projectId) return
+    const current = this.projectGuard()
     // 快捷开关也走 CAS：用当前快照里的策略 revision，避免静默覆盖弹窗/其他会话刚保存的策略。
     // policy 还没加载时不猜测 revision，先加载再保存，失败则把原因交回上层。
     const expectedRevision = this.snapshotValue.policy?.revision
     if (expectedRevision === undefined) {
       await this.loadPolicy()
+      if (!current()) return
     }
     const revision = this.snapshotValue.policy?.revision
     if (revision === undefined) {
@@ -415,10 +446,11 @@ export class SuperagentStore {
     }
     try {
       const board = await unwrap(this.api.setProjectAutonomy(projectId, autonomy, revision))
+      if (!current()) return
       this.update({ board, tickets: board.tickets.map(item => item.ticket), error: undefined })
       if (this.snapshotValue.selectedTicketId) await this.selectIfSelected(this.snapshotValue.selectedTicketId)
     } catch (error) {
-      this.update({ error: errorText(error) })
+      if (current()) this.update({ error: errorText(error) })
     }
   }
 
