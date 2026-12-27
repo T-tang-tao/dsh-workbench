@@ -23,7 +23,7 @@ import { createProjectService, type SuperagentProjectService } from './project.j
 import { createAgentCenterService, type AgentCenterService } from './agentCenter.ts'
 import { taskHandoffMessage } from './draft.js'
 import { createWorkControlKickoff } from './workControlKickoff.js'
-import { controlBoardScope, workProjectForSession } from './controlBoardScope.js'
+import { controlBoardScope, resolveImmersiveConversationTarget, workProjectForSession } from './controlBoardScope.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
@@ -497,6 +497,69 @@ export function apply(ctx: Context): void {
         const bound = await workbenchValue(progress.remote.superagent.bindWorkControl(workId, sessionId))
         return bound.sessionId
       }
+      type ImmersiveWorkBoardProps = {
+        sessionId: string
+        workId: string
+        open: (id: string) => void
+        onSelectTask?: (ticketId: string) => void
+      }
+      const ImmersiveWorkBoard = ({ sessionId, workId, open, onSelectTask }: ImmersiveWorkBoardProps): React.ReactNode => {
+        const [isolatedStore] = React.useState(() => {
+          const created = new SuperagentStore(scoped.remote.superagent, { isolated: true })
+          created.setRealtime('polling')
+          return created
+        })
+        const activeRef = React.useRef(true)
+        const selectedTicketRef = React.useRef<string | undefined>(undefined)
+        const openRef = React.useRef(open)
+        openRef.current = open
+        const onSelectTaskRef = React.useRef(onSelectTask)
+        onSelectTaskRef.current = onSelectTask
+
+        React.useLayoutEffect(() => {
+          activeRef.current = true
+          return () => {
+            activeRef.current = false
+            selectedTicketRef.current = undefined
+            isolatedStore.dispose()
+          }
+        }, [isolatedStore])
+
+        const boardServices = React.useMemo<SuperagentServices>(() => ({
+          ...services,
+          openConversation: (target: string): void => {
+            if (!activeRef.current) return
+            const allowed = resolveImmersiveConversationTarget({
+              controllerSessionId: sessionId,
+              targetSessionId: target,
+              snapshot: isolatedStore.snapshot(),
+              activeTicketId: selectedTicketRef.current,
+            })
+            if (allowed) openRef.current(allowed)
+          },
+          openBoardTab: (): void => {
+            if (!activeRef.current) return
+            openRef.current(sessionId)
+          },
+        }), [isolatedStore, sessionId])
+
+        const handleSelectTask = React.useCallback((ticketId: string): void => {
+          if (!activeRef.current) return
+          selectedTicketRef.current = ticketId
+          onSelectTaskRef.current?.(ticketId)
+        }, [])
+
+        return React.createElement(SuperagentBoard, {
+          store: isolatedStore,
+          services: boardServices,
+          sessionId,
+          workId,
+          readWorkProject,
+          workDraftService: workControl,
+          immersive: true,
+          onSelectTask: handleSelectTask,
+        })
+      }
       progress.slots.inject('workbench.mode.progress', () => progress.slots.register({
         name: 'workbench.mode.progress',
         children: { 'workbench.mode.session': { kind: 'single', scope: 'session' } },
@@ -506,19 +569,16 @@ export function apply(ctx: Context): void {
         preferredProject: () => preferredProject, rememberProject: projectId => { preferredProject = projectId },
         preferredWork: () => preferredWork, rememberWork: workId => { preferredWork = workId },
         renderConversation: () => renderSlot('workbench.mode.session', {}),
-        renderBoard: (sessionId, open) => {
+        renderBoard: (sessionId, open, onSelectTask) => {
           const scope = controlBoardScope(sessionId)
-          return scope?.kind === 'work' ? React.createElement(SuperagentBoard, {
-            key: sessionId, store, services: { ...services, openConversation: target => {
-              if (target === sessionId) { open(target); return }
-              const current = store.snapshot()
-              const owned = current.workflow?.tasks.some(task =>
-                task.ticket.links.some(link => link.kind === 'work' && link.id === scope.workId)
-                && task.nodes.some(node => node.sessionId === target || node.attempts?.some(attempt => attempt.sessionId === target)))
-              if (owned) open(target)
-            }, openBoardTab: () => open(sessionId) },
-            sessionId, workId: scope.workId, readWorkProject, workDraftService: workControl, immersive: true,
-          }) : null
+          if (!scope || scope.kind !== 'work') return null
+          return React.createElement(ImmersiveWorkBoard, {
+            key: sessionId,
+            sessionId,
+            workId: scope.workId,
+            open,
+            onSelectTask,
+          })
         },
       })))
       progress.slots.inject('workbench.mode.session', () => progress.slots.register({
