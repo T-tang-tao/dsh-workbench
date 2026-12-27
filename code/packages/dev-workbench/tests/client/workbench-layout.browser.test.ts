@@ -195,15 +195,15 @@ it.skipIf(!browser)('never syncs Issues with an unsaved repository selection', a
       stdin: { loader: 'jsx', resolveDir: work, contents: [
         "import React from 'react'; import {createRoot} from 'react-dom/client';",
         "import {Feedback} from './src/client/modules/Feedback.tsx';",
-        "let settings={mode:'manual',intervalMinutes:30,labels:[],repository:'qa/old'}, calls=[];",
+        "let settings={mode:'manual',intervalMinutes:30,labels:[],repository:'qa/old'}, calls=[], reads=0, saves=0, protectedOnError=false;",
         "const view=()=>({ok:true,value:{settings,repositorySource:'configured',imported:0,skipped:0}});",
-        "const store={viewFilter:()=>({query:'',module:'',status:'',priority:''}),loadAssets:async()=>{},api:{issuesSettings:async()=>view(),setIssuesSettings:async({projectId,...next})=>{settings=next;return view()},syncIssues:async(id)=>{calls.push([id,settings.repository]);return view()}}};",
+        "const store={viewFilter:()=>({query:'',module:'',status:'',priority:''}),loadAssets:async()=>{},api:{issuesSettings:async()=>{if(++reads===1)throw Error('offline');return view()},setIssuesSettings:async({projectId,...next})=>{saves++;settings=next;return view()},syncIssues:async(id)=>{calls.push([id,settings.repository]);return view()}}};",
         "createRoot(document.querySelector('main')).render(<Feedback store={store} state={{filters:{projectId:'qa-project'},loading:[]}} onAgent={()=>{throw Error('unexpected dispatch')}}/>);",
         "const action=label=>[...document.querySelectorAll('.twb-issues-github button')].find(b=>b.textContent===label);",
         "const field=()=>document.querySelector('[aria-label=\"GitHub 仓库\"]');",
-        "const ready=()=>{if(field()?.value!=='qa/old'){setTimeout(ready,25);return}document.querySelector('details.twb-issues-github').open=true;",
+        "const ready=()=>{const retry=action('重新读取设置');if(retry&&reads===1){protectedOnError=field().disabled&&action('保存设置').disabled&&action('立即同步').disabled&&!document.querySelector('.twb-issues-github-meta');action('保存设置').click();action('立即同步').click();retry.click()}if(field()?.value!=='qa/old'){setTimeout(ready,25);return}document.querySelector('details.twb-issues-github').open=true;",
         "const initial=!action('立即同步').disabled;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field(),'qa/new');field().dispatchEvent(new Event('input',{bubbles:true}));",
-        "setTimeout(()=>{const blocked=action('立即同步').disabled;action('立即同步').click();setTimeout(()=>{action('保存设置').click();setTimeout(()=>{const savedEnabled=!action('立即同步').disabled;action('立即同步').click();setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({initial,blocked,savedEnabled,calls});},50)},85)},65)},60);};setTimeout(ready,30);",
+        "setTimeout(()=>{const blocked=action('立即同步').disabled;action('立即同步').click();setTimeout(()=>{action('保存设置').click();setTimeout(()=>{const savedEnabled=!action('立即同步').disabled;action('立即同步').click();setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({initial,blocked,savedEnabled,calls,protectedOnError,reads,saves});},50)},85)},65)},60);};setTimeout(ready,30);",
       ].join('\n') },
       platform: 'browser', bundle: true, format: 'iife', write: false,
     })
@@ -211,7 +211,7 @@ it.skipIf(!browser)('never syncs Issues with an unsaved repository selection', a
     const { stdout } = await renderFile(browser!, ['--headless', '--disable-gpu', '--disable-background-networking', '--disable-extensions', '--virtual-time-budget=2000', '--user-data-dir=' + join(home, 'profile'), '--dump-dom', pathToFileURL(target).href], { encoding: 'utf8', timeout: 20_000, maxBuffer: 4_000_000, windowsHide: true })
     const measured = stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1]
     expect(measured, 'Chromium should report the simulated save and sync attempts').toBeTruthy()
-    expect(JSON.parse(measured!)).toEqual({ initial: true, blocked: true, savedEnabled: true, calls: [['qa-project', 'qa/new']] })
+    expect(JSON.parse(measured!)).toEqual({ initial: true, blocked: true, savedEnabled: true, protectedOnError: true, reads: 2, saves: 1, calls: [['qa-project', 'qa/new']] })
   } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
 }, 25_000)
 

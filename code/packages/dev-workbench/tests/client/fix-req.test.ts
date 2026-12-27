@@ -240,9 +240,9 @@ describe('Issues 页（FB-059 / FB-060 / FB-069）', () => {
     expect(text).toContain('value="off"')
     expect(text).toContain('value="manual"')
     expect(text).toContain('value="auto"')
-    // 关闭同步时「立即同步」不可点，原因写在 title 里而不是静默失败。
-    expect(text).toMatch(/<button[^>]*disabled=""[^>]*title="同步已关闭[^"]*"[^>]*>.*立即同步/s)
-    expect(text).toContain('上次同步：从未同步')
+    expect(text).toMatch(/<button[^>]*disabled=""[^>]*title="尚未读取[^"]*"[^>]*>.*立即同步/s)
+    expect(text).toMatch(/<button[^>]*disabled=""[^>]*>保存设置/)
+    expect(text).not.toContain('上次同步：从未同步')
   })
   it('GitHub Issues 同步设置默认折叠成 details，不再占住标题与筛选器之间的首屏', () => {
     const text = renderToStaticMarkup(React.createElement(Feedback, {
