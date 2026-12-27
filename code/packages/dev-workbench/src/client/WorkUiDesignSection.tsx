@@ -11,11 +11,59 @@ const levelTones: Record<string, Tone> = {
   none: 'gray', minor: 'blue', major: 'amber', new: 'blue', unknown: 'red',
 }
 
-/** 证据图有效尺寸过小（1×1 占位）时空白边框看起来像加载失败；换成明确的占位说明。 */
-function EvidenceImage({ src, alt }: { src: string; alt: string }) {
-  const [placeholder, setPlaceholder] = useState(false)
-  if (placeholder) return <div className="twb-ui-design-shot-placeholder"><FileText size={18} />占位截图（无有效画面）</div>
-  return <img src={src} alt={alt} onLoad={event => { const image = event.currentTarget; if (image.naturalWidth <= 1 && image.naturalHeight <= 1) setPlaceholder(true) }} />
+/** 证据图统一尺寸图框：未加载/加载中/1×1 占位/错误与正常图片共用同一图框，切换 src 不保留旧状态。 */
+export function EvidenceImage({
+  src,
+  alt,
+  loading = false,
+  error,
+  emptyLabel = '未加载',
+  className = '',
+}: {
+  src?: string
+  alt: string
+  loading?: boolean
+  error?: string
+  emptyLabel?: string
+  className?: string
+}) {
+  const [failedSrc, setFailedSrc] = useState<string>()
+  const [placeholderSrc, setPlaceholderSrc] = useState<string>()
+  const isPlaceholder = !!src && placeholderSrc === src
+  const isError = !!error || (!!src && failedSrc === src)
+  const frameClass = `twb-ui-design-shot-frame ${className}`.trim()
+
+  if (loading) {
+    return <div className={frameClass} data-shot-state="loading" role="status">
+      <div className="twb-ui-design-shot-placeholder"><FileText size={18} aria-hidden="true" /><span>{emptyLabel}</span></div>
+    </div>
+  }
+  if (isError) {
+    return <div className={frameClass} data-shot-state="error" role="alert">
+      <div className="twb-ui-design-shot-placeholder"><FileText size={18} aria-hidden="true" /><span>{error || '截图无法加载（无有效证据）'}</span></div>
+    </div>
+  }
+  if (!src) {
+    return <div className={frameClass} data-shot-state="empty">
+      <div className="twb-ui-design-shot-placeholder"><FileText size={18} aria-hidden="true" /><span>{emptyLabel}</span></div>
+    </div>
+  }
+  if (isPlaceholder) {
+    return <div className={frameClass} data-shot-state="placeholder" role="status">
+      <div className="twb-ui-design-shot-placeholder"><FileText size={18} aria-hidden="true" /><span>占位截图（无有效证据）</span></div>
+    </div>
+  }
+  return <div className={frameClass} data-shot-state="image">
+    <img
+      src={src}
+      alt={alt}
+      onLoad={event => {
+        const image = event.currentTarget
+        if (image.naturalWidth <= 1 && image.naturalHeight <= 1) setPlaceholderSrc(src)
+      }}
+      onError={() => setFailedSrc(src)}
+    />
+  </div>
 }
 const versionStatusLabels: Record<string, string> = {
   generated: '已生成', submitted: '待评审', under_review: '评审中', accepted: '已批准',
@@ -69,7 +117,7 @@ export function WorkUiDesignSection({ api, work, readOnly = false, onWorkUpdated
   const [versions, setVersions] = useState<UiDesignVersionSummary[]>([])
   const [selected, setSelected] = useState<{ designId: string; version: number } | null>(null)
   const [detail, setDetail] = useState<UiDesignVersionView | null>(null)
-  const [shots, setShots] = useState<Record<string, string>>({})
+  const [shots, setShots] = useState<Record<string, { status: 'ready'; src: string } | { status: 'error' }>>({})
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [detailLoading, setDetailLoading] = useState(false)
@@ -177,14 +225,14 @@ export function WorkUiDesignSection({ api, work, readOnly = false, onWorkUpdated
           workId: work.workId, projectId, designId: manifest.designId, version: manifest.version,
           path: item.path, encoding: 'base64',
         }))
-        return [item.path, `data:${item.mediaType};base64,${file.content}`] as const
+        return [item.path, { status: 'ready', src: `data:${item.mediaType};base64,${file.content}` }] as const
       } catch {
-        return null
+        return [item.path, { status: 'error' }] as const
       }
     })).then(entries => {
       if (!active) return
-      const output: Record<string, string> = {}
-      for (const entry of entries) if (entry) output[entry[0]] = entry[1]
+      const output: Record<string, { status: 'ready'; src: string } | { status: 'error' }> = {}
+      for (const [path, state] of entries) output[path] = state
       setShots(output)
     })
     return () => { active = false }
@@ -532,10 +580,19 @@ export function WorkUiDesignSection({ api, work, readOnly = false, onWorkUpdated
                     <div className="twb-ui-design-evidence-head"><strong><Camera size={14} /> 截图证据</strong><span>{detail.manifest.evidence.length ? `${detail.manifest.evidence.length} 张` : '未提供'}</span></div>
                     {detail.manifest.evidence.length === 0
                       ? <p className="twb-muted">没有截图证据；验收时必须标记 <code>unverified</code>，不能用通过色。</p>
-                      : <div className="twb-ui-design-shots">{detail.manifest.evidence.slice(0, 4).map(item => <figure key={item.path}>
-                        {shots[item.path] ? <EvidenceImage src={shots[item.path]} alt={`${item.screenId} ${item.viewport} ${item.scenario}`} /> : <div className="twb-ui-design-shot-placeholder"><FileText size={18} />未加载</div>}
-                        <figcaption>{item.screenId} · {item.viewport} · {item.scenario}</figcaption>
-                      </figure>)}</div>}
+                      : <div className="twb-ui-design-shots">{detail.manifest.evidence.slice(0, 4).map(item => {
+                        const shot = shots[item.path]
+                        return <figure key={item.path}>
+                          <EvidenceImage
+                            src={shot?.status === 'ready' ? shot.src : undefined}
+                            alt={`${item.screenId} ${item.viewport} ${item.scenario}`}
+                            loading={!shot}
+                            error={shot?.status === 'error' ? '截图读取失败（无有效证据）' : undefined}
+                            emptyLabel="未加载"
+                          />
+                          <figcaption>{item.screenId} · {item.viewport} · {item.scenario}</figcaption>
+                        </figure>
+                      })}</div>}
                   </div>
                 </> : <p className="twb-muted">Manifest 暂不可读；版本记录仍保留。修复 store 文件后可重新刷新。</p>}
                 {detail.summary.status === 'superseded' && <p className="twb-muted">此版本已被后继版本替代，仅供查看。</p>}

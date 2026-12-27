@@ -25,7 +25,7 @@ export function ProjectSummaryCard({ view, onOpen, onOpenOrchestrator, onRetry, 
   const failed = Boolean(view.error) && !counts
   return <article className={`twb-ac-project${failed ? ' twb-ac-project-failed' : ''}`} aria-label={`项目 ${name} 的运行摘要`}>
     <header className="twb-ac-project-head">
-      <button type="button" className="twb-ac-project-title" disabled={busy} onClick={onOpen} aria-label={`打开项目画布：${name}`}>{name}</button>
+      <h2 className="twb-ac-project-title">{name}</h2>
       {onToggleFavorite && <button
         type="button"
         className={`twb-ac-star${favorite ? ' is-favorite' : ''}`}
@@ -83,8 +83,8 @@ export function ProjectSummaryCard({ view, onOpen, onOpenOrchestrator, onRetry, 
     <footer className="twb-ac-project-foot">
       <span className="twb-ac-muted">{counts && view.updatedAt ? `更新于 ${relativeTime(view.updatedAt)}` : '更新时间未知'}</span>
       <div className="twb-ac-inline">
-        <button type="button" className="twb-primary" disabled={busy} onClick={onOpen}><FolderKanban size={14} />打开项目画布</button>
-        <button type="button" disabled={busy} onClick={onOpenOrchestrator}><Bot size={14} />主控会话</button>
+        <button type="button" className="twb-primary" disabled={busy} onClick={onOpen} aria-label={`打开项目画布：${name}`}><FolderKanban size={14} aria-hidden="true" />打开项目画布</button>
+        <button type="button" disabled={busy} onClick={onOpenOrchestrator} aria-label={`打开主控会话：${name}`}><Bot size={14} aria-hidden="true" />主控会话</button>
       </div>
     </footer>
   </article>

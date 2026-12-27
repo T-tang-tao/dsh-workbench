@@ -43,9 +43,17 @@ export function presentStatus(value: string, namespace: StatusNamespace): Status
   const key = (value || '').trim().toLowerCase()
   return Object.hasOwn(table,key) ? table[key] : s('未知状态','gray')
 }
+const QUIET_AMBER_STATUSES = new Set(['queued', 'draft', 'planning', 'assigned', 'stopping', 'cancelling'])
+export function isActionableStatus(value: string, resolvedTone: Tone): boolean {
+  if (resolvedTone === 'red') return true
+  if (resolvedTone !== 'amber') return false
+  return !QUIET_AMBER_STATUSES.has((value || '').trim().toLowerCase())
+}
 export function Status({ value, tone, namespace }: { value: string; tone?: Tone; namespace?: StatusNamespace }) {
   const presentation = namespace ? presentStatus(value,namespace) : {label:names[value.trim().toLowerCase()] || value || '未知',tone:statusTone(value)}
-  return <Badge tone={tone || presentation.tone}>{presentation.label}</Badge>
+  const resolvedTone = tone || presentation.tone
+  const emphasis = isActionableStatus(value, resolvedTone) ? 'attention' : 'quiet'
+  return <span data-status-emphasis={emphasis} className={`twb-badge twb-status twb-status-${emphasis} twb-tone-${resolvedTone}`}>{presentation.label}</span>
 }
 /** 宿主回报的状态与消息常常是裸英文枚举（如 `completed`），表格里要按同一张表翻成中文。 */
 export function statusName(value: string): string { return names[(value || '').trim().toLowerCase()] || '' }
@@ -208,6 +216,79 @@ export function trapDialogTab(element: HTMLElement, event: Pick<KeyboardEvent, '
     event.preventDefault()
     ;(event.shiftKey ? last : first).focus({ preventScroll: true })
   }
+}
+
+export function useDraftClose(
+  onClose: () => void,
+  busy: boolean,
+  options?: { dirty?: boolean; active?: boolean },
+) {
+  const changed = useRef(false)
+  const [confirming, setConfirming] = useState(false)
+  const continueRef = useRef<HTMLButtonElement>(null)
+  const previousFocus = useRef<HTMLElement | null>(null)
+  const wasConfirming = useRef(false)
+  const active = options?.active ?? true
+
+  useEffect(() => {
+    if (!active) {
+      previousFocus.current = null
+      wasConfirming.current = false
+      setConfirming(false)
+    }
+  }, [active])
+
+  useEffect(() => {
+    if (confirming) {
+      wasConfirming.current = true
+      continueRef.current?.focus({ preventScroll: true })
+      return
+    }
+    if (wasConfirming.current) {
+      wasConfirming.current = false
+      const target = previousFocus.current
+      previousFocus.current = null
+      if (target && target !== document.body && target.isConnected && !target.matches(':disabled')) {
+        target.focus({ preventScroll: true })
+      }
+    }
+  }, [confirming])
+
+  const markChanged = () => { changed.current = true }
+  const cancelConfirm = () => { setConfirming(false) }
+  const discard = () => {
+    if (busy) return
+    previousFocus.current = null
+    wasConfirming.current = false
+    changed.current = false
+    setConfirming(false)
+    onClose()
+  }
+  const close = () => {
+    if (busy) return
+    if (confirming) {
+      cancelConfirm()
+      return
+    }
+    const isDirty = options?.dirty !== undefined ? options.dirty : changed.current
+    if (isDirty) {
+      previousFocus.current = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
+      setConfirming(true)
+      return
+    }
+    changed.current = false
+    onClose()
+  }
+  const confirmPrompt = confirming ? (
+    <div className="twb-alert" role="alert">
+      <span>有未保存的修改。</span>
+      <div className="twb-inline-actions">
+        <button type="button" ref={continueRef} onClick={cancelConfirm}>继续编辑</button>
+        <button type="button" className="twb-danger" disabled={busy} onClick={discard}>放弃修改</button>
+      </div>
+    </div>
+  ) : null
+  return { markChanged, close, confirming, cancelConfirm, discard, confirmPrompt }
 }
 
 /** Escape closes the nearest dialog; Tab cycles through its visible enabled controls. */

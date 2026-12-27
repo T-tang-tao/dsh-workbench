@@ -5,8 +5,13 @@ import type { UiEvidenceSummary, UiScreenSummary, UiSourceRef } from '../../shar
 import { compareStudioScreens, studioEvidenceImage, studioPrototypeHtml, studioReviewHtml, studioScreenStates, type StudioScreenChange } from './designStudioMetadata.js'
 import { errorText, value } from '../api.js'
 import { Badge, Empty, Loading, formatTime, type ModuleProps, type Tone } from '../ui.js'
+import { EvidenceImage } from '../WorkUiDesignSection.js'
 
 type StudioComparison = { version: number; changes?: StudioScreenChange[]; message?: string; checksum?: string; evidence?: UiEvidenceSummary[] }
+type PendingDraftAction =
+  | { kind: 'close-draft'; projectId: string; designKey: string }
+  | { kind: 'close-inspection'; projectId: string; designKey: string }
+  | { kind: 'open-asset'; projectId: string; designKey: string; asset: UiDesignAssetSummary }
 
 const qaTones: Record<string, Tone> = { pass: 'green', fail: 'red', blocked: 'amber', unverified: 'gray' }
 const qaLabels: Record<string, string> = { pass: '通过', fail: '不通过', blocked: '已阻塞', unverified: '未验证' }
@@ -58,10 +63,36 @@ export function UiDesignAssets({ store, state, navigate }: ModuleProps) {
   const [draftNotice, setDraftNotice] = useState('')
   const [draftBusy, setDraftBusy] = useState(false)
   const draftLock = useRef(false)
+  const [pendingDraftAction, setPendingDraftAction] = useState<PendingDraftAction | null>(null)
+  const continueEditRef = useRef<HTMLButtonElement>(null)
+  const confirmTriggerRef = useRef<HTMLElement | null>(null)
+  const wasConfirmingDraft = useRef(false)
   const [visualDiff, setVisualDiff] = useState<{ loading?: boolean; error?: string; previous?: string; current?: string }>()
   const compareToken = useRef(0)
   const [inspection, setInspection] = useState<{ projectId: string; designId: string; version: number; message?: string; states?: { name: string; label: string }[]; sourceRefs?: UiSourceRef[]; screens?: UiScreenSummary[]; evidence?: UiEvidenceSummary[]; prototypePaths?: string[]; materials?: UiEvidenceSummary[]; asset?: UiDesignAssetSummary; comparison?: StudioComparison }>()
+  const currentDesignKey = inspection ? `${inspection.projectId}:${inspection.designId}:${inspection.version}` : ''
+  const draftDirty = !!draft && draft.original !== draft.html
   useEffect(() => () => { inspectionToken.current += 1; evidenceToken.current += 1; compareToken.current += 1 }, [projectId])
+  useEffect(() => {
+    confirmTriggerRef.current = null
+    wasConfirmingDraft.current = false
+    setPendingDraftAction(null)
+  }, [projectId, currentDesignKey, draftDirty])
+  useEffect(() => {
+    if (pendingDraftAction) {
+      wasConfirmingDraft.current = true
+      continueEditRef.current?.focus({ preventScroll: true })
+      return
+    }
+    if (wasConfirmingDraft.current) {
+      wasConfirmingDraft.current = false
+      const trigger = confirmTriggerRef.current
+      confirmTriggerRef.current = null
+      if (trigger && trigger !== document.body && trigger.isConnected && !trigger.matches(':disabled')) {
+        trigger.focus({ preventScroll: true })
+      }
+    }
+  }, [pendingDraftAction])
   const showEvidence = async (asset: UiDesignAssetSummary, evidence: UiEvidenceSummary): Promise<void> => {
     if (!asset.checksum) return
     const token = ++evidenceToken.current
@@ -187,6 +218,9 @@ export function UiDesignAssets({ store, state, navigate }: ModuleProps) {
     const token = inspectionToken.current
     const current = () => token === inspectionToken.current && store.getSnapshot().filters.projectId === projectId
     draftLock.current = true
+    confirmTriggerRef.current = null
+    wasConfirmingDraft.current = false
+    setPendingDraftAction(null)
     setDraftBusy(true); setDraftNotice('')
     try {
       const result = await value(store.api.registerUiDesignVersion({ workId: asset.workId, projectId, designId: asset.designId,
@@ -199,6 +233,51 @@ export function UiDesignAssets({ store, state, navigate }: ModuleProps) {
       }
     } catch (cause) { if (current()) setDraftNotice(errorText(cause)) }
     finally { draftLock.current = false; setDraftBusy(false) }
+  }
+  const executeDraftAction = (action: PendingDraftAction) => {
+    if (action.kind === 'close-draft') {
+      setDraft(undefined)
+      return
+    }
+    if (action.kind === 'close-inspection') {
+      inspectionToken.current += 1
+      evidenceToken.current += 1
+      compareToken.current += 1
+      setEvidenceView(undefined)
+      setVisualDiff(undefined)
+      setInspection(undefined)
+      setDraft(undefined)
+      return
+    }
+    void inspectStudio(action.asset)
+  }
+  const requestDraftAction = (action: PendingDraftAction) => {
+    if (draftBusy || draftLock.current) return
+    if (action.projectId !== projectId || store.getSnapshot().filters.projectId !== projectId) return
+    if (!draft || draft.original === draft.html) {
+      confirmTriggerRef.current = null
+      wasConfirmingDraft.current = false
+      setPendingDraftAction(null)
+      executeDraftAction(action)
+      return
+    }
+    confirmTriggerRef.current = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
+    setPendingDraftAction(action)
+  }
+  const cancelDraftAction = () => { setPendingDraftAction(null) }
+  const confirmDraftAction = () => {
+    if (!pendingDraftAction || draftBusy || draftLock.current) return
+    if (pendingDraftAction.projectId !== projectId || store.getSnapshot().filters.projectId !== projectId || pendingDraftAction.designKey !== currentDesignKey) {
+      confirmTriggerRef.current = null
+      wasConfirmingDraft.current = false
+      setPendingDraftAction(null)
+      return
+    }
+    const action = pendingDraftAction
+    confirmTriggerRef.current = null
+    wasConfirmingDraft.current = false
+    setPendingDraftAction(null)
+    executeDraftAction(action)
   }
   const compareImages = async (asset: UiDesignAssetSummary, comparison: StudioComparison, oldImage: UiEvidenceSummary, newImage: UiEvidenceSummary) => {
     if (!asset.checksum || !comparison.checksum) return
@@ -220,6 +299,7 @@ export function UiDesignAssets({ store, state, navigate }: ModuleProps) {
   const inspectStudio = async (asset: UiDesignAssetSummary): Promise<void> => {
     const token = ++inspectionToken.current
     evidenceToken.current += 1
+    confirmTriggerRef.current = null; wasConfirmingDraft.current = false; setPendingDraftAction(null)
     setEvidenceView(undefined); setPrototype(undefined); setDraft(undefined); setDraftNotice(''); setReviewHtml(undefined); compareToken.current += 1; setVisualDiff(undefined)
     setSelectedScreen(''); setNode(''); setInstruction(''); setNote(''); setExportNotice('')
     const base = { projectId, designId: asset.designId, version: asset.designVersion }
@@ -342,8 +422,16 @@ export function UiDesignAssets({ store, state, navigate }: ModuleProps) {
           aria-pressed={evidenceView?.path === entry.path} onClick={() => { if (inspection.asset) void showEvidence(inspection.asset, entry) }}>
           {inspection.screens?.find(screen => screen.screenId === entry.screenId)?.name ?? entry.screenId} · {entry.viewport} · {entry.scenario}
         </button>)}</div>
-        {evidenceView && inspection.evidence.some(entry => entry.path === evidenceView.path) && (evidenceView.url ? <img src={evidenceView.url} alt={evidenceView.path} />
-          : <p role="status">{evidenceView.error ?? '正在读取确认版截图…'}</p>)}
+        {evidenceView && inspection.evidence.some(entry => entry.path === evidenceView.path) && (
+          <EvidenceImage
+            className="twb-studio-media-frame"
+            src={evidenceView.url}
+            alt={evidenceView.path}
+            loading={!evidenceView.url && !evidenceView.error}
+            error={evidenceView.error}
+            emptyLabel="正在读取确认版截图…"
+          />
+        )}
       </section>}
       {inspection.asset && <details className="twb-studio-evidence">
         <summary>本地设计素材 · {inspection.materials?.length ?? 0}</summary>
@@ -351,8 +439,16 @@ export function UiDesignAssets({ store, state, navigate }: ModuleProps) {
         {inspection.materials?.length ? <div className="twb-inline-actions">{inspection.materials.map(entry => <button type="button" key={entry.path}
           aria-pressed={evidenceView?.path === entry.path} onClick={() => { if (inspection.asset) void showEvidence(inspection.asset, entry) }}>{entry.path}</button>)}</div>
           : <p>这一版没有登记本地 PNG / JPEG 素材。</p>}
-        {evidenceView && inspection.materials?.some(entry => entry.path === evidenceView.path) &&
-          (evidenceView.url ? <img src={evidenceView.url} alt={evidenceView.path} /> : <p role="status">{evidenceView.error ?? '正在读取素材…'}</p>)}
+        {evidenceView && inspection.materials?.some(entry => entry.path === evidenceView.path) && (
+          <EvidenceImage
+            className="twb-studio-media-frame"
+            src={evidenceView.url}
+            alt={evidenceView.path}
+            loading={!evidenceView.url && !evidenceView.error}
+            error={evidenceView.error}
+            emptyLabel="正在读取素材…"
+          />
+        )}
       </details>}
       {inspection.comparison && <section aria-label="页面结构版本对比">
         <h3>页面结构对比 · v{inspection.comparison.version} → v{inspection.version}</h3>
@@ -363,9 +459,30 @@ export function UiDesignAssets({ store, state, navigate }: ModuleProps) {
         {!!comparable.length && inspection.comparison.checksum && inspection.asset && <details className="twb-studio-evidence">
           <summary>并排比较确认版截图</summary>
           <div className="twb-inline-actions">{comparable.map(({ previous, current }, index) => <button key={current.path + index} type="button" onClick={() => { if (inspection.asset && inspection.comparison) void compareImages(inspection.asset, inspection.comparison, previous, current) }}>{current.screenId} · {current.viewport} · {current.scenario}</button>)}</div>
-          {visualDiff?.loading && <p role="status">正在读取两个确认版…</p>}
-          {visualDiff?.error && <p role="alert">{visualDiff.error}</p>}
-          {visualDiff?.previous && visualDiff.current && <div className="twb-studio-visual-diff"><figure><figcaption>v{inspection.comparison.version}</figcaption><img src={visualDiff.previous} alt="上一确认版截图" /></figure><figure><figcaption>v{inspection.version}</figcaption><img src={visualDiff.current} alt="当前确认版截图" /></figure></div>}
+          {visualDiff && <div className="twb-studio-visual-diff">
+            <figure>
+              <figcaption>上一确认版 · v{inspection.comparison.version}</figcaption>
+              <EvidenceImage
+                className="twb-studio-diff-frame"
+                src={visualDiff.previous}
+                alt="上一确认版截图"
+                loading={visualDiff.loading}
+                error={visualDiff.error}
+                emptyLabel="正在读取上一确认版截图…"
+              />
+            </figure>
+            <figure>
+              <figcaption>当前确认版 · v{inspection.version}</figcaption>
+              <EvidenceImage
+                className="twb-studio-diff-frame"
+                src={visualDiff.current}
+                alt="当前确认版截图"
+                loading={visualDiff.loading}
+                error={visualDiff.error}
+                emptyLabel="正在读取当前确认版截图…"
+              />
+            </figure>
+          </div>}
         </details>}
       </section>}
       {!!inspection.states?.length && <ul>{inspection.states.map(item => <li key={item.name}>{item.label} · {item.name}</li>)}</ul>}
@@ -404,16 +521,33 @@ export function UiDesignAssets({ store, state, navigate }: ModuleProps) {
             }}>预览草稿</button>
             <button type="submit" disabled={draftBusy || draft.html === draft.original || !draft.html.trim()}>另存待评审版</button>
             <button type="button" disabled={draftBusy} onClick={() => { setDraft({ ...draft, html: draft.original, preview: undefined }); setDraftNotice('') }}>重置本次编辑</button>
-            <button type="button" disabled={draftBusy} onClick={() => { if (draft.original === draft.html || window.confirm('放弃未保存的草稿编辑？')) setDraft(undefined) }}>关闭草稿</button>
+            <button type="button" disabled={draftBusy} onClick={() => { requestDraftAction({ kind: 'close-draft', projectId, designKey: currentDesignKey }) }}>关闭草稿</button>
           </div>
-          {draft.preview && <iframe sandbox="" title="草稿预览" className="twb-studio-prototype" srcDoc={draft.preview} />}
+          {pendingDraftAction && pendingDraftAction.projectId === projectId && pendingDraftAction.designKey === currentDesignKey && (
+            <div className="twb-alert" role="alert" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); cancelDraftAction() } }}>
+              <span>{pendingDraftAction.kind === 'close-draft'
+                ? '当前草稿有未保存修改，关闭草稿将放弃这些改动。'
+                : pendingDraftAction.kind === 'close-inspection'
+                  ? '当前草稿有未保存修改，关闭设计将放弃这些改动。'
+                  : `当前草稿有未保存修改，打开 ${pendingDraftAction.asset.designId} · v${pendingDraftAction.asset.designVersion} 将放弃这些改动。`}</span>
+              <div className="twb-inline-actions">
+                <button type="button" ref={continueEditRef} disabled={draftBusy} onClick={cancelDraftAction}>继续编辑</button>
+                <button type="button" className="twb-danger" disabled={draftBusy} onClick={confirmDraftAction}>{pendingDraftAction.kind === 'close-draft'
+                  ? '放弃并关闭草稿'
+                  : pendingDraftAction.kind === 'close-inspection'
+                    ? '放弃并关闭设计'
+                    : '放弃并打开所选设计'}</button>
+              </div>
+            </div>
+          )}
+          {draft.preview && <iframe sandbox="" title="草稿预览" aria-label="未批准草稿预览" className="twb-studio-prototype" srcDoc={draft.preview} />}
         </form>}
         {draftNotice && <p role="status">{draftNotice}</p>}
       </section>}
       {inspection.asset && !!inspection.screens?.length && <button type="button" disabled={exporting} onClick={() => { void exportReview() }}>准备离线审阅文件</button>}
       {reviewUrl && <div><a className="twb-button" href={reviewUrl} download={inspection.designId + '-v' + inspection.version + '-review.html'}>下载离线审阅</a></div>}
       {exportNotice && <p role="status">{exportNotice}</p>}
-      <div><button type="button" onClick={() => { if (draft && draft.original !== draft.html && !window.confirm('放弃未保存的草稿编辑？')) return; inspectionToken.current += 1; evidenceToken.current += 1; setEvidenceView(undefined); setInspection(undefined); setDraft(undefined) }}>关闭</button></div>
+      <div><button type="button" disabled={draftBusy} onClick={() => { requestDraftAction({ kind: 'close-inspection', projectId, designKey: currentDesignKey }) }}>关闭</button></div>
     </div>}
     {error && <div className="twb-alert" role="alert"><strong>设计资产读取失败</strong><span>{error}</span>
       {assets && <span>显示上次成功读取的设计基线。</span>}
@@ -436,7 +570,7 @@ export function UiDesignAssets({ store, state, navigate }: ModuleProps) {
                 <thead><tr><th>设计 / 版本</th><th>工作任务</th><th>状态</th><th>Manifest</th><th>UI 验收</th><th>项目索引</th><th>更新于</th></tr></thead>
                 <tbody>{rows.map(asset => <tr key={asset.artifactId}>
                   <td><strong>{asset.designId}</strong><small>v{asset.designVersion} · Artifact v{asset.artifactVersion}</small>
-                    <button type="button" onClick={() => { if (!draft || draft.original === draft.html || window.confirm('放弃未保存的草稿编辑？')) void inspectStudio(asset) }}>打开确认版设计</button></td>
+                    <button type="button" disabled={draftBusy} onClick={() => { requestDraftAction({ kind: 'open-asset', projectId, designKey: currentDesignKey, asset }) }}>打开确认版设计</button></td>
                   <td><button type="button" onClick={() => { store.setViewFilter('work-center', { query: asset.workId }); navigate('work-center') }}>{asset.workTitle || '打开工作'}</button><small>{asset.workId}</small></td>
                   <td>{asset.integrity === 'stale' ? <Badge tone="red">基线待复审</Badge> : <Badge tone="green">已批准</Badge>}</td>
                   <td><code>{asset.manifestChecksum ? asset.manifestChecksum.slice(0, 12) : '未记录'}</code></td>

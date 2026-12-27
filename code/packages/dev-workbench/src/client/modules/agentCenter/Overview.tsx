@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react'
-import { ArrowRight, FolderKanban, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
+import { FolderKanban, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
 import { overviewSort, projectNeedsHuman, type OverviewSort, type ProjectSummaryView, type WorkspaceHealthView } from './agentCenterView.js'
 import { WorkspaceHealthBar } from './WorkspaceHealthBar.js'
 import { ProjectSummaryCard } from './ProjectSummaryCard.js'
-import { Banner, EmptyBlock, LoadingBlock } from './AgentCenterCommon.js'
+import { Banner, EmptyBlock } from './AgentCenterCommon.js'
 
 /** 健康过滤与「只看待人工处理」；保持为纯本地视图条件，不进 Host 查询。 */
 export type OverviewHealthFilter = 'all' | 'attention' | 'bad' | 'ok'
@@ -22,7 +22,7 @@ function matchesQuery(view: ProjectSummaryView, keyword: string): boolean {
 
 /**
  * Agent Center 总览：工作区健康摘要 + 项目卡网格。
- * 默认不自动进入任何项目；打开画布由用户点卡片触发。
+ * 默认不自动进入任何项目；打开画布由用户点击明确动作触发。
  */
 export function Overview({ views, health, loading, error, query, onQuery, filter, onFilter, sort, onSort, favorites = [], onToggleFavorite, onOpenProject, onOpenOrchestrator, onRefresh, onOpenProjects, onOpenConfig }: {
   views: ProjectSummaryView[]
@@ -55,10 +55,57 @@ export function Overview({ views, health, loading, error, query, onQuery, filter
 
   if (!views.length) {
     if (loading) {
-      return <section className="twb-ac-overview" aria-busy="true">
-        <LoadingBlock text="正在读取各项目的运行状态…" />
+      return <section className="twb-ac-overview twb-ac-overview-loading" aria-label="运行总览" aria-busy="true">
+        <p className="twb-sr-only" role="status">正在读取各项目的运行状态…</p>
+        <div className="twb-ac-health twb-ac-health-skeleton" aria-hidden="true">
+          <div className="twb-ac-health-metrics">
+            {Array.from({ length: 7 }, (_, index) => <div className="twb-ac-health-item" key={index}>
+              <span className="twb-ac-skel-line twb-ac-skel-health-label" />
+              <span className="twb-ac-skel-line twb-ac-skel-health-value" />
+              <span className="twb-ac-skel-line twb-ac-skel-health-note" />
+            </div>)}
+          </div>
+          <div className="twb-ac-health-notes">
+            <span className="twb-ac-skel-line twb-ac-skel-note-wide" />
+            <span className="twb-ac-skel-line twb-ac-skel-note-short" />
+          </div>
+        </div>
+        <div className="twb-ac-toolbar twb-ac-toolbar-skeleton" aria-hidden="true">
+          <div className="twb-ac-skel-slot twb-ac-skel-search" />
+          <div className="twb-ac-skel-slot twb-ac-skel-select" />
+          <div className="twb-ac-skel-slot twb-ac-skel-check" />
+          <div className="twb-ac-skel-slot twb-ac-skel-select" />
+          <div className="twb-ac-skel-slot twb-ac-skel-button" />
+        </div>
         <div className="twb-ac-grid twb-ac-skeleton-grid" aria-hidden="true">
-          <div className="twb-ac-skeleton" /><div className="twb-ac-skeleton" /><div className="twb-ac-skeleton" />
+          {Array.from({ length: 3 }, (_, cardIndex) => <div className="twb-ac-project twb-ac-project-skeleton" key={cardIndex}>
+            <div className="twb-ac-project-head">
+              <span className="twb-ac-skel-line twb-ac-skel-title" />
+              <span className="twb-ac-skel-pill" />
+            </div>
+            <div className="twb-ac-project-root"><span className="twb-ac-skel-line twb-ac-skel-root" /></div>
+            <div className="twb-ac-project-reasons"><span className="twb-ac-skel-line twb-ac-skel-reason" /></div>
+            <div className="twb-ac-project-counts">
+              {Array.from({ length: 7 }, (_, countIndex) => <div key={countIndex}>
+                <span className="twb-ac-skel-line twb-ac-skel-count-label" />
+                <span className="twb-ac-skel-line twb-ac-skel-count-val" />
+              </div>)}
+            </div>
+            <div className="twb-ac-project-current">
+              <span className="twb-ac-skel-line twb-ac-skel-subhead" />
+              <div className="twb-ac-project-current-body">
+                <span className="twb-ac-skel-line twb-ac-skel-work-title" />
+                <span className="twb-ac-skel-line twb-ac-skel-work-meta" />
+              </div>
+            </div>
+            <div className="twb-ac-project-foot">
+              <span className="twb-ac-skel-line twb-ac-skel-time" />
+              <div className="twb-ac-inline">
+                <span className="twb-ac-skel-btn twb-ac-skel-btn-primary" />
+                <span className="twb-ac-skel-btn" />
+              </div>
+            </div>
+          </div>)}
         </div>
       </section>
     }
@@ -134,7 +181,6 @@ export function Overview({ views, health, loading, error, query, onQuery, filter
       />}
     {filtered.length > 0 && <p className="twb-ac-overview-foot">
       <span>共 {views.length} 个项目{filtered.length !== views.length ? `，当前显示 ${filtered.length} 个` : ''}。</span>
-      <span>点项目卡进入项目画布；主控会话只打开该项目真实的 orchestrator 会话。<ArrowRight size={13} aria-hidden="true" /></span>
     </p>}
   </section>
 }

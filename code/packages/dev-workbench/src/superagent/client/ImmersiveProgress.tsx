@@ -191,7 +191,18 @@ export function ImmersiveProgress(props: Props) {
     setWorkId(id)
     props.rememberWork(id)
   }
-  return <section className="twb-progress" aria-label="项目推进">
+  const [mobileChat, setMobileChat] = useState(false)
+  useEffect(() => { if (!conversation) setMobileChat(false) }, [conversation])
+  return <section className="twb-progress" aria-label="项目推进" data-pane={mobileChat && conversation ? 'chat' : 'board'}>
+    <div className="twb-progress-context">
+      <strong>{workspace?.projects.find(project => project.id === projectId)?.name || projectId || '未选择项目'}</strong>
+      {selected && <span>{rows.find(item => item.workId === selected)?.title || selected}</span>}
+      {conversation && <><code>{conversation}</code>
+        <div className="twb-switcher" role="group" aria-label="推进视图">
+          <button type="button" aria-pressed={!mobileChat} onClick={() => setMobileChat(false)}>流程看板</button>
+          <button type="button" aria-pressed={mobileChat} onClick={() => setMobileChat(true)}>{viewingWorker ? '执行会话' : '主控对话'}</button>
+        </div></>}
+    </div>
     <aside className="twb-progress-list" aria-label="按项目查看工作">
       <header><h2>项目推进</h2><button type="button" onClick={props.manageWork}>管理工作</button></header>
       {props.initializations}
@@ -216,10 +227,11 @@ export function ImmersiveProgress(props: Props) {
     </aside>
     <div className="twb-progress-board" role="region" aria-label="当前工作流程">
       {isDraft && <p role="status">这是工作草稿，尚未创建执行单，也没有派工。
-        {controller && draftChat !== selected && <button type="button" onClick={() => setDraftChat(selected)}>查看草稿对话</button>}
+        {controller && draftChat !== selected && <button type="button" onClick={() => { setDraftChat(selected); setMobileChat(true) }}>查看草稿对话</button>}
       </p>}
       {current && !current.work || ticketsReady && !tickets ? <p role="alert">{current && !current.work ? '工作详情读取失败。' : '执行状态读取失败。'}<button type="button" onClick={retryCurrent}>重试</button></p> : controller ? props.renderBoard(controller, sessionId => {
         if (isDraft) setDraftChat(selected)
+        setMobileChat(true)
         setWorker(sessionId === controller || !sessionId.startsWith('sa-worker-') ? null : { workId: selected, sessionId })
       }) : <p role="status">{!workId ? '选择工作，查看流程与主控对话。' : !current || !ticketsReady ? '正在读取当前工作…' : selectedState === 'history' ? '历史工作，可在「管理工作」查看结果。' : '未绑定主控，可在「管理工作」中交给主控。'}</p>}
     </div>

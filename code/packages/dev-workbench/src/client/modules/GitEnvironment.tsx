@@ -299,6 +299,11 @@ export function GitEnvironment({ store }: ModuleProps) {
   const beforeValue = snapshot.gitProxy.sources.find(item => item.key === PROXY_KEY)?.value || ''
 
   return <>
+    <div className="twb-git-health" aria-label="Git 诊断摘要">
+      <div><strong>本机工具</strong><p>{!snapshot.git.installed ? '未检测到 Git，先检查安装和路径。' : !snapshot.gh.installed ? 'Git 可用，GitHub CLI 未安装。' : 'Git 和 GitHub CLI 均可用。'}</p></div>
+      <div><strong>网络与代理</strong><p>{snapshot.gitProxy.error ? '读取失败，请检查 Git 代理设置。' : snapshot.gitProxy.effective ? '已配置代理，连通性需单独验证。' : '未配置代理，Git 将直连。'}</p><small>全局代理更改会影响其他仓库。</small></div>
+      <div><strong>GitHub 账号</strong><p>{snapshot.login.loggedIn ? '已登录，可查看账号项目。' : '未登录，远程账号功能不可用。'}</p><small>登录不会修改 Git 代理。</small></div>
+    </div>
     <Card
       title="环境总览"
       icon={<Terminal size={16} />}

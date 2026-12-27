@@ -332,7 +332,7 @@ it.skipIf(!browser)('opens Work creation by keyboard, focuses the title and retu
     const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
       "import React from 'react';import {createRoot} from 'react-dom/client';import {WorkCenter} from './src/client/WorkCenter.tsx';import {dialogFocusable} from './src/client/ui.tsx';",
       "const api={listWorkPage:async()=>({ok:true,value:{items:[],total:0,hasMore:false}})};createRoot(document.querySelector('main')).render(<WorkCenter api={api} workspaceRoot='fixture-only'/>);",
-      "const trigger=()=>[...document.querySelectorAll('button')].find(e=>e.textContent==='新建工作任务');const form=()=>document.querySelector('[aria-labelledby=twb-work-create-title]');const key=(k,shiftKey=false)=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:k,shiftKey,bubbles:true,cancelable:true}));",
+      "const trigger=()=>[...document.querySelectorAll('button')].find(e=>e.textContent==='创建第一个工作任务');const form=()=>document.querySelector('[aria-labelledby=twb-work-create-title]');const key=(k,shiftKey=false)=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:k,shiftKey,bubbles:true,cancelable:true}));",
       "const start=()=>{if(!trigger()){setTimeout(start,20);return}trigger().focus();trigger().click();setTimeout(()=>{const initial=document.activeElement===form().querySelector('input');const focusable=dialogFocusable(form());focusable.at(-1).focus();const trapped=!key('Tab')&&document.activeElement===focusable[0];key('Escape');setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({initial,trapped,restored:document.activeElement===trigger(),closed:!form()});},60)},70)};setTimeout(start,30);",
     ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
     const css=await readFile(join(root,'packages/dev-workbench/src/client/styles.css'),'utf8')
@@ -536,13 +536,24 @@ it.skipIf(!browser)('uses current authoritative completion gate and requires exp
       "let n=0,calls=[];const ok=value=>({ok:true,value}),api=new Proxy({getWork:async()=>ok(work),listWorkPage:async()=>ok({items:[],total:0,hasMore:false,executionLinks:[]}),workspace:async()=>ok({projects:[]}),listWorkRunsPage:async()=>ok({items:[],total:0,hasMore:false}),getUiDesignCapabilities:async()=>ok(undefined),getWorkCompletionGate:async()=>{n++;if(n===2)throw Error('fixture offline');return ok({workId:id,workRevision:n===3?4:5,canComplete:n!==1,blockers:n===1?[{code:'WORK_COMPLETION_PLAN_REQUIRED',message:'Work has no Plan to complete'}]:[],evaluatedAt:at})},transitionWork:async req=>{calls.push(req);throw Error('fixture revision conflict')}},{get:(o,k)=>o[k]??(async()=>ok([]))});",
       "createRoot(document.querySelector('main')).render(<WorkCenter api={api} initialWorkId={id} workspaceRoot='completion-fixture'/>);",
       "const sleep=ms=>new Promise(r=>setTimeout(r,ms)),button=label=>[...document.querySelectorAll('.twb-work-lifecycle button')].find(x=>x.textContent.trim()===label),complete=()=>button('完成工作任务'),refresh=()=>button('重新检查完成条件'),section=()=>document.querySelector('.twb-work-lifecycle'),setText=el=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'verified fixture reason');el.dispatchEvent(new Event('input',{bubbles:true}))};",
-      "const run=async()=>{for(let i=0;i<30&&!section();i++)await sleep(40);await sleep(150);const out={found:!!complete(),blocked:complete()?.disabled===true,blocker:section()?.innerText.includes('尚未创建计划')===true};if(!complete()||!refresh()){document.querySelector('#result').textContent=JSON.stringify(out);return}refresh().click();await sleep(120);out.offline=complete().disabled&&section().innerText.includes('fixture offline');refresh().click();await sleep(120);out.stale=complete().disabled&&section().innerText.includes('修订');refresh().click();await sleep(120);out.enabled=!complete().disabled;out.noAuto=calls.length===0;complete().click();await sleep(70);const form=document.querySelector('.twb-work-transition-dialog');out.dialog=!!form;const submit=form.querySelector('button[type=submit]');out.emptyDisabled=submit.disabled;setText(form.querySelector('textarea'));await sleep(70);submit.click();await sleep(120);out.calls=calls;out.failurePreserved=!!document.querySelector('.twb-work-transition-dialog')&&form.querySelector('textarea').value==='verified fixture reason'&&form.innerText.includes('fixture revision conflict');document.querySelector('#result').textContent=JSON.stringify(out)};setTimeout(()=>void run().catch(e=>document.querySelector('#result').textContent=JSON.stringify({error:String(e)})),50);",
+      "async function switchSections() {",
+      "  const buttons = [...document.querySelectorAll('[aria-label=工作详情分区] button')]",
+      "  const plan = document.querySelector('[role=region][aria-label=计划]')",
+      "  if (buttons.map(b=>b.textContent).join('/') !== '计划/运行/成果/设计' || !plan || plan.hidden) return false",
+      "  for (const button of buttons) {",
+      "    button.click(); await sleep(30)",
+      "    const visible = [...document.querySelectorAll('.twb-work-detail > [role=region]')].filter(node=>!node.hidden)",
+      "    if (visible.length !== 1 || visible[0].ariaLabel !== button.textContent || button.ariaPressed !== 'true') return false",
+      "  }",
+      "  buttons[0].click(); await sleep(30); return plan.isConnected && !plan.hidden",
+      "}",
+      "const run=async()=>{for(let i=0;i<30&&!section();i++)await sleep(40);await sleep(150);const out={sections:await switchSections(),found:!!complete(),blocked:complete()?.disabled===true,blocker:section()?.innerText.includes('尚未创建计划')===true};if(!complete()||!refresh()){document.querySelector('#result').textContent=JSON.stringify(out);return}refresh().click();await sleep(120);out.offline=complete().disabled&&section().innerText.includes('fixture offline');refresh().click();await sleep(120);out.stale=complete().disabled&&section().innerText.includes('修订');refresh().click();await sleep(120);out.enabled=!complete().disabled;out.noAuto=calls.length===0;complete().click();await sleep(70);const form=document.querySelector('.twb-work-transition-dialog');out.dialog=!!form;const submit=form.querySelector('button[type=submit]');out.emptyDisabled=submit.disabled;setText(form.querySelector('textarea'));await sleep(70);submit.click();await sleep(120);out.calls=calls;out.failurePreserved=!!document.querySelector('.twb-work-transition-dialog')&&form.querySelector('textarea').value==='verified fixture reason'&&form.innerText.includes('fixture revision conflict');document.querySelector('#result').textContent=JSON.stringify(out)};setTimeout(()=>void run().catch(e=>document.querySelector('#result').textContent=JSON.stringify({error:String(e)})),50);",
     ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
     const css=await readFile(join(root,'packages/dev-workbench/src/client/styles.css'),'utf8')
     await writeFile(target,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><main class="twb twb-page"></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>','utf8')
     const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--window-size=1200,800','--virtual-time-budget=3600','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
     const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy()
-    expect(JSON.parse(raw!)).toEqual({found:true,blocked:true,blocker:true,offline:true,stale:true,enabled:true,noAuto:true,dialog:true,emptyDisabled:true,calls:[{workId:'00000000-0000-4000-8000-000000000001',expectedRevision:5,to:'completed',reason:'verified fixture reason'}],failurePreserved:true})
+    expect(JSON.parse(raw!)).toEqual({sections:true,found:true,blocked:true,blocker:true,offline:true,stale:true,enabled:true,noAuto:true,dialog:true,emptyDisabled:true,calls:[{workId:'00000000-0000-4000-8000-000000000001',expectedRevision:5,to:'completed',reason:'verified fixture reason'}],failurePreserved:true})
   }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
 },25000)
 it.skipIf(!browser)('transitions plans and steps without native window.prompt, with explicit reason and revision', async () => {
@@ -1174,3 +1185,318 @@ it.skipIf(!browser)('keeps GitHub sync scope bound and disables sync after a los
     expect(JSON.parse(stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1]??'{}')).toEqual({stalePreserved:true,uncertainBlocked:true,authoritative:true,forced:[],syncs:['A']})
   }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
 },25000)
+
+it.skipIf(!browser)('confirms unsaved dialog drafts inline without window.confirm, restores focus and blocks close while busy', async () => {
+  const work=join(root,'packages/dev-workbench'),scratch=join(root,'..','tmp','workbench-draft-close-201','scratch')
+  await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'draftclose-'));const target=join(home,'fixture.html')
+  try {
+    const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
+      "import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {useDialogFocus,dialogKeys,useDraftClose} from './src/client/ui.tsx';",
+      "let confirmCalls=0;window.confirm=()=>{confirmCalls++;return true};",
+      "function DraftDialog({onClose}){const [text,setText]=useState('');const [busy,setBusy]=useState(false);const ref=useDialogFocus(true);const {close,markChanged,confirmPrompt}=useDraftClose(onClose,busy);return <div ref={ref} onChangeCapture={markChanged} tabIndex={-1} role='dialog' aria-modal='true' onKeyDown={dialogKeys(ref,close)}><input id='draft' value={text} onChange={e=>setText(e.target.value)}/><button type='button' id='toggle-busy' onClick={()=>setBusy(v=>!v)}>Busy</button>{confirmPrompt}<button type='button' id='cancel' onClick={close}>取消</button></div>}",
+      "function Fixture(){const [open,setOpen]=useState(false);return <><button type='button' id='trigger' onClick={()=>setOpen(true)}>Open</button>{open&&<DraftDialog onClose={()=>setOpen(false)}/>}</>}",
+      "createRoot(document.querySelector('main')).render(<Fixture/>);",
+      "const el=id=>document.getElementById(id);const key=k=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));",
+      "const btn=label=>[...document.querySelectorAll('button')].find(b=>b.textContent===label);",
+      "const setVal=v=>{const input=el('draft');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,v);input.dispatchEvent(new Event('input',{bubbles:true}));};",
+      "const start=()=>{if(!el('trigger')){setTimeout(start,20);return}el('trigger').focus();el('trigger').click();setTimeout(()=>{setVal('未保存草稿');setTimeout(()=>{el('draft').focus();key('Escape');setTimeout(()=>{const alertText=document.querySelector('[role=alert]')?.textContent||'';const singleDialog=document.querySelectorAll('[role=dialog]').length===1;const defaultFocus=document.activeElement?.textContent==='继续编辑';key('Escape');setTimeout(()=>{const escCancelled=!document.querySelector('[role=alert]')&&el('draft')?.value==='未保存草稿'&&document.activeElement===el('draft');key('Escape');setTimeout(()=>{btn('继续编辑').click();setTimeout(()=>{const btnCancelled=!document.querySelector('[role=alert]')&&el('draft')?.value==='未保存草稿'&&document.activeElement===el('draft');el('toggle-busy').click();setTimeout(()=>{el('draft').focus();key('Escape');setTimeout(()=>{const busyBlocked=!!document.querySelector('[role=dialog]')&&!document.querySelector('[role=alert]');el('toggle-busy').click();setTimeout(()=>{el('draft').focus();key('Escape');setTimeout(()=>{btn('放弃修改').click();setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({alertText:alertText.includes('有未保存的修改。'),singleDialog,defaultFocus,escCancelled,btnCancelled,busyBlocked,closed:!document.querySelector('[role=dialog]'),restored:document.activeElement===el('trigger'),confirmCalls});},40)},40)},40)},40)},40)},40)},40)},40)},40)},40)},40)};setTimeout(start,30);",
+    ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
+    const css=await readFile(join(work,'src/client/styles.css'),'utf8')
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><main class="twb twb-page"></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>','utf8')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--virtual-time-budget=2500','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+    const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy()
+    expect(JSON.parse(raw!)).toEqual({alertText:true,singleDialog:true,defaultFocus:true,escCancelled:true,btnCancelled:true,busyBlocked:true,closed:true,restored:true,confirmCalls:0})
+  }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
+},25000)
+
+it.skipIf(!browser)('keeps EvidenceImage media frames and diff slots height-stable across loading, loaded, 1x1 placeholder, error and responsive widths', async () => {
+  const work = join(root, 'packages/dev-workbench')
+  const scratch = join(root, '..', 'tmp', 'workbench-design-assets-201', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'media-frame-'))
+  const target = join(home, 'fixture.html')
+  try {
+    const built = await build({
+      stdin: {
+        loader: 'jsx',
+        resolveDir: work,
+        contents: [
+          "import React, { useState } from 'react';",
+          "import { createRoot } from 'react-dom/client';",
+          "import { EvidenceImage } from './src/client/WorkUiDesignSection.tsx';",
+          "const WIDE_IMG = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"320\" height=\"200\"><rect width=\"320\" height=\"200\" fill=\"#4a90e2\"/></svg>');",
+          "const TALL_IMG = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"180\" height=\"360\"><rect width=\"180\" height=\"360\" fill=\"#27ae60\"/></svg>');",
+          "const ONE_PX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';",
+          "function Fixture() {",
+          "  const [phase, setPhase] = useState('loading');",
+          "  window.setPhase = setPhase;",
+          "  const shotProps = phase === 'loading' ? { loading: true, emptyLabel: '未加载' }",
+          "    : phase === 'loaded' ? { src: WIDE_IMG }",
+          "    : phase === 'placeholder' ? { src: ONE_PX }",
+          "    : phase === 'recovered' ? { src: TALL_IMG }",
+          "    : { error: '截图读取失败（无有效证据）' };",
+          "  const diffLoading = phase === 'loading';",
+          "  const diffError = phase === 'error' ? '对比读取失败' : undefined;",
+          "  return <div id='wrap' style={{ width: '640px' }}>",
+          "    <section className='twb-studio-evidence'>",
+          "      <EvidenceImage className='twb-studio-media-frame' alt='确认版截图' {...shotProps} />",
+          "      <button type='button' id='below-shot'>截图下方按钮</button>",
+          "    </section>",
+          "    <div className='twb-studio-visual-diff'>",
+          "      <figure><figcaption>上一确认版</figcaption><EvidenceImage className='twb-studio-diff-frame' alt='上一确认版' src={phase === 'loaded' ? WIDE_IMG : undefined} loading={diffLoading} error={diffError} emptyLabel='正在读取上一确认版截图…' /></figure>",
+          "      <figure><figcaption>当前确认版</figcaption><EvidenceImage className='twb-studio-diff-frame' alt='当前确认版' src={phase === 'loaded' ? TALL_IMG : undefined} loading={diffLoading} error={diffError} emptyLabel='正在读取当前确认版截图…' /></figure>",
+          "    </div>",
+          "    <button type='button' id='below-diff'>对比下方按钮</button>",
+          "  </div>;",
+          "}",
+          "createRoot(document.querySelector('main')).render(<Fixture />);",
+          "const wait = ms => new Promise(resolve => setTimeout(resolve, ms));",
+          "const until = async fn => { for (let i = 0; i < 40; i++) { if (fn()) return; await wait(30); } throw new Error('timeout'); };",
+          "const measure = () => {",
+          "  const frame = document.querySelector('.twb-studio-media-frame');",
+          "  const diffs = [...document.querySelectorAll('.twb-studio-diff-frame')];",
+          "  const wrap = document.getElementById('wrap');",
+          "  return {",
+          "    state: frame.getAttribute('data-shot-state'),",
+          "    text: frame.textContent,",
+          "    frameW: Math.round(frame.getBoundingClientRect().width),",
+          "    frameH: Math.round(frame.getBoundingClientRect().height),",
+          "    belowShotTop: Math.round(document.getElementById('below-shot').getBoundingClientRect().top),",
+          "    diffHeights: diffs.map(node => Math.round(node.getBoundingClientRect().height)),",
+          "    belowDiffTop: Math.round(document.getElementById('below-diff').getBoundingClientRect().top),",
+          "    fitsWrap: frame.getBoundingClientRect().right <= wrap.getBoundingClientRect().right + 1,",
+          "  };",
+          "};",
+          "(async () => {",
+          "  await until(() => !!document.querySelector('.twb-studio-media-frame'));",
+          "  const loading = measure();",
+          "  window.setPhase('loaded');",
+          "  await until(() => { const img = document.querySelector('.twb-studio-media-frame img'); return !!img && img.complete && img.naturalWidth > 1; });",
+          "  const loaded = measure();",
+          "  window.setPhase('placeholder');",
+          "  await until(() => document.querySelector('.twb-studio-media-frame')?.getAttribute('data-shot-state') === 'placeholder');",
+          "  const placeholder = measure();",
+          "  window.setPhase('recovered');",
+          "  await until(() => { const img = document.querySelector('.twb-studio-media-frame img'); return !!img && img.complete && img.naturalWidth > 1; });",
+          "  const recovered = measure();",
+          "  window.setPhase('error');",
+          "  await until(() => document.querySelector('.twb-studio-media-frame')?.getAttribute('data-shot-state') === 'error');",
+          "  const errored = measure();",
+          "  document.getElementById('wrap').style.width = '320px';",
+          "  await wait(40);",
+          "  const narrow = measure();",
+          "  document.querySelector('#result').textContent = JSON.stringify({ loading, loaded, placeholder, recovered, errored, narrow });",
+          "})().catch(err => { document.querySelector('#result').textContent = JSON.stringify({ error: String(err) }); });",
+        ].join('\n'),
+      },
+      platform: 'browser',
+      bundle: true,
+      format: 'iife',
+      write: false,
+    })
+    const css = await readFile(join(work, 'src/client/styles.css'), 'utf8')
+    await writeFile(target, '<!doctype html><meta charset="utf-8"><style>' + css + '</style><main class="twb twb-page"></main><pre id="result"></pre><script>' + built.outputFiles[0].text + '</script>', 'utf8')
+    const { stdout } = await renderFile(browser!, [
+      '--headless', '--disable-gpu', '--disable-background-networking', '--disable-extensions',
+      '--virtual-time-budget=3000', '--user-data-dir=' + join(home, 'profile'),
+      '--dump-dom', pathToFileURL(target).href,
+    ], { encoding: 'utf8', timeout: 20_000, maxBuffer: 4_000_000, windowsHide: true })
+    const raw = stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1]
+    expect(raw, 'Chromium should report media frame measurements').toBeTruthy()
+    const result = JSON.parse(raw!)
+    expect(result.error).toBeUndefined()
+    expect(result.loading.state).toBe('loading')
+    expect(result.loaded.state).toBe('image')
+    expect(result.placeholder.state).toBe('placeholder')
+    expect(result.placeholder.text).toContain('无有效证据')
+    expect(result.recovered.state).toBe('image')
+    expect(result.errored.state).toBe('error')
+    expect(result.loading.frameH).toBeGreaterThan(100)
+    for (const sample of [result.loaded, result.placeholder, result.recovered, result.errored]) {
+      expect(Math.abs(sample.frameH - result.loading.frameH)).toBeLessThanOrEqual(1)
+      expect(Math.abs(sample.belowShotTop - result.loading.belowShotTop)).toBeLessThanOrEqual(1)
+    }
+    expect(result.loading.diffHeights).toHaveLength(2)
+    expect(result.loading.diffHeights[0]).toBeGreaterThan(100)
+    expect(result.loading.diffHeights[0]).toBe(result.loading.diffHeights[1])
+    expect(Math.abs(result.loaded.diffHeights[0] - result.loading.diffHeights[0])).toBeLessThanOrEqual(1)
+    expect(Math.abs(result.loaded.diffHeights[1] - result.loading.diffHeights[1])).toBeLessThanOrEqual(1)
+    expect(Math.abs(result.loaded.belowDiffTop - result.loading.belowDiffTop)).toBeLessThanOrEqual(1)
+    expect(Math.abs(result.errored.belowDiffTop - result.loading.belowDiffTop)).toBeLessThanOrEqual(1)
+    expect(result.narrow.fitsWrap).toBe(true)
+    expect(result.narrow.frameW).toBeLessThan(result.loaded.frameW)
+    expect(result.narrow.frameH).toBeGreaterThan(0)
+    expect(result.narrow.frameH).toBeLessThan(result.loaded.frameH)
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 3 })
+  }
+}, 25_000)
+
+it.skipIf(!browser)('keeps Agent Center Overview skeleton geometry aligned with loaded layout at desktop and phone widths and avoids duplicate card actions', async () => {
+  const work = join(root, 'packages/dev-workbench')
+  const scratch = join(root, '..', 'tmp', 'workbench-overview-201', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'ac-overview-'))
+  const target = join(home, 'fixture.html')
+  try {
+    const built = await build({
+      stdin: {
+        loader: 'jsx',
+        resolveDir: work,
+        contents: [
+          "import React, { useState } from 'react';",
+          "import { createRoot } from 'react-dom/client';",
+          "import { Overview, EMPTY_OVERVIEW_FILTER } from './src/client/modules/agentCenter/Overview.tsx';",
+          "const makeView = (id, name, workTitle) => ({",
+          "  projectId: id, name, root: 'H:/workspace/' + id, stale: false, updatedAt: '2026-12-28T00:00:00Z', level: 'ok', reasons: [],",
+          "  counts: { total: 2, active: 1, running: 1, queued: 0, review: 0, blocked: 0, paused: 0, ready: 0, failed: 0, completed: 1, cancelled: 0, pendingApprovals: 0, attention: 0 },",
+          "  current: { ticketId: id + '-T1', title: workTitle, statusLabel: '进行中', stageLabel: '开发', agentName: '开发 Agent', updatedAt: '2026-12-28T00:00:00Z' },",
+          "});",
+          "const normalViews = [makeView('p1', '项目甲', '总览骨架对齐'), makeView('p2', '项目乙', '卡片动作收敛'), makeView('p3', '项目丙', '移动端适配')];",
+          "const emptyHealth = { projects: 0, failedProjects: 0, tickets: 0, runningSlots: 0, maxSlots: 0, queue: 0, pendingHuman: 0, pendingApprovals: 0, failed: 0, effectsFailed: 0, stale: false, workerMismatch: false };",
+          "const loadedHealth = { projects: 3, failedProjects: 0, tickets: 6, runningSlots: 1, maxSlots: 2, queue: 1, pendingHuman: 0, pendingApprovals: 0, failed: 0, effectsFailed: 0, updatedAt: '2026-12-28T00:00:00Z', stale: false, workerMismatch: false };",
+          "const openedProjects = []; const openedOrch = []; let refreshCalls = 0;",
+          "function Fixture() {",
+          "  const [phase, setPhase] = useState('loading');",
+          "  const [width, setWidth] = useState(1200);",
+          "  window.setFixture = (nextPhase, nextWidth) => { if (nextWidth !== undefined) setWidth(nextWidth); setPhase(nextPhase); };",
+          "  const views = phase === 'loaded' ? normalViews : [];",
+          "  const health = phase === 'loaded' ? loadedHealth : emptyHealth;",
+          "  const loading = phase === 'loading';",
+          "  const error = phase === 'error' ? '主机连接超时' : undefined;",
+          "  return <div id='vp' className='twb-viewport' style={{ width: width + 'px' }}><main className='twb twb-page'><div className='twb-shell'>",
+          "    <Overview views={views} health={health} loading={loading} error={error} query='' onQuery={() => {}} filter={EMPTY_OVERVIEW_FILTER} onFilter={() => {}} sort='risk' onSort={() => {}} onOpenProject={id => openedProjects.push(id)} onOpenOrchestrator={id => openedOrch.push(id)} onRefresh={() => { refreshCalls += 1; }} onOpenProjects={() => {}} onOpenConfig={() => {}} />",
+          "  </div></main></div>;",
+          "}",
+          "createRoot(document.querySelector('#app')).render(<Fixture />);",
+          "const wait = ms => new Promise(resolve => setTimeout(resolve, ms));",
+          "const until = async fn => { for (let i = 0; i < 40; i++) { if (fn()) return; await wait(30); } throw new Error('timeout'); };",
+          "const uniqueCols = nodes => new Set([...nodes].map(node => Math.round(node.getBoundingClientRect().left))).size;",
+          "const measure = () => {",
+          "  const page = document.querySelector('.twb-page');",
+          "  const overview = document.querySelector('.twb-ac-overview');",
+          "  const originTop = overview.getBoundingClientRect().top;",
+          "  const health = overview.querySelector('.twb-ac-health');",
+          "  const toolbar = overview.querySelector('.twb-ac-toolbar');",
+          "  const cards = [...overview.querySelectorAll('.twb-ac-grid > *')];",
+          "  const firstCard = cards[0];",
+          "  return {",
+          "    busy: overview.getAttribute('aria-busy'),",
+          "    statusCount: overview.querySelectorAll('[role=\"status\"]').length,",
+          "    statusText: overview.querySelector('[role=\"status\"]')?.textContent || '',",
+          "    text: overview.textContent?.trim() || '',",
+          "    hasLoadingBlock: !!overview.querySelector('.twb-ac-loading, .twb-inline-loading'),",
+          "    interactiveCount: overview.querySelectorAll('button, input, select, a[href], [role=\"button\"], [tabindex]').length,",
+          "    hasAlert: !!overview.querySelector('[role=\"alert\"]'),",
+          "    healthCols: health ? uniqueCols(health.querySelectorAll('.twb-ac-health-item')) : 0,",
+          "    gridCols: uniqueCols(cards),",
+          "    healthH: health ? Math.round(health.getBoundingClientRect().height) : 0,",
+          "    toolbarH: toolbar ? Math.round(toolbar.getBoundingClientRect().height) : 0,",
+          "    firstCardTop: firstCard ? Math.round(firstCard.getBoundingClientRect().top - originTop) : -1,",
+          "    overflowX: Math.round(page.scrollWidth - page.clientWidth),",
+          "  };",
+          "};",
+          "(async () => {",
+          "  await until(() => !!document.querySelector('.twb-ac-overview-loading'));",
+          "  const desktopLoading = measure();",
+          "  window.setFixture('loaded', 1200);",
+          "  await until(() => document.querySelectorAll('article.twb-ac-project').length === 3);",
+          "  const desktopLoaded = measure();",
+          "  const articles = [...document.querySelectorAll('article.twb-ac-project')];",
+          "  const cardTitleTags = articles.map(card => card.querySelector('.twb-ac-project-title')?.tagName);",
+          "  const canvasActionCounts = articles.map(card => card.querySelectorAll('button[aria-label^=\"打开项目画布：\"]').length);",
+          "  const orchActionCounts = articles.map(card => card.querySelectorAll('button[aria-label^=\"打开主控会话：\"]').length);",
+          "  const footerText = document.querySelector('.twb-ac-overview-foot')?.textContent || '';",
+          "  const targetCard = articles.find(card => card.getAttribute('aria-label') === '项目 项目甲 的运行摘要');",
+          "  if (!targetCard) throw new Error('missing 项目甲 article; found aria-labels: ' + JSON.stringify(articles.map(card => card.getAttribute('aria-label'))));",
+          "  const targetTitle = targetCard.querySelector('.twb-ac-project-title');",
+          "  if (!targetTitle) throw new Error('missing .twb-ac-project-title in 项目甲 article');",
+          "  targetTitle.click();",
+          "  await wait(20);",
+          "  const afterTitleClick = { projects: [...openedProjects], orch: [...openedOrch] };",
+          "  const targetCanvasBtn = targetCard.querySelector('button[aria-label=\"打开项目画布：项目甲\"]');",
+          "  if (!targetCanvasBtn) throw new Error('missing canvas action button in 项目甲 article');",
+          "  const targetOrchBtn = targetCard.querySelector('button[aria-label=\"打开主控会话：项目甲\"]');",
+          "  if (!targetOrchBtn) throw new Error('missing orchestrator action button in 项目甲 article');",
+          "  targetCanvasBtn.click();",
+          "  targetOrchBtn.click();",
+          "  await wait(20);",
+          "  window.setFixture('loading', 390);",
+          "  await until(() => !!document.querySelector('.twb-ac-overview-loading') && Math.round(document.getElementById('vp').getBoundingClientRect().width) === 390);",
+          "  const phoneLoading = measure();",
+          "  window.setFixture('loaded', 390);",
+          "  await until(() => document.querySelectorAll('article.twb-ac-project').length === 3);",
+          "  const phoneLoaded = measure();",
+          "  window.setFixture('empty', 1200);",
+          "  await until(() => (document.querySelector('.twb-ac-overview')?.textContent || '').includes('工作区还没有项目'));",
+          "  const emptyState = { busy: document.querySelector('.twb-ac-overview').getAttribute('aria-busy'), hasAlert: !!document.querySelector('[role=\"alert\"]'), hasWorkspaceBtn: [...document.querySelectorAll('button')].some(b => b.textContent.includes('去工作空间')) };",
+          "  window.setFixture('error', 1200);",
+          "  await until(() => !!document.querySelector('[role=\"alert\"]'));",
+          "  const retryBtn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('重新读取'));",
+          "  retryBtn?.click();",
+          "  await wait(20);",
+          "  const errorState = { busy: document.querySelector('.twb-ac-overview').getAttribute('aria-busy'), hasAlert: !!document.querySelector('[role=\"alert\"]'), text: document.querySelector('.twb-ac-overview')?.textContent || '', refreshCalls };",
+          "  document.querySelector('#result').textContent = JSON.stringify({ desktopLoading, desktopLoaded, cardTitleTags, canvasActionCounts, orchActionCounts, footerText, afterTitleClick, openedProjects, openedOrch, phoneLoading, phoneLoaded, emptyState, errorState });",
+          "})().catch(err => { document.querySelector('#result').textContent = JSON.stringify({ error: String(err) }); });",
+        ].join('\n'),
+      },
+      platform: 'browser',
+      bundle: true,
+      format: 'iife',
+      write: false,
+    })
+    const css = await readFile(join(work, 'src/client/styles.css'), 'utf8')
+    await writeFile(target, '<!doctype html><meta charset="utf-8"><style>' + css + '</style><div id="app"></div><pre id="result"></pre><script>' + built.outputFiles[0].text + '</script>', 'utf8')
+    const { stdout } = await renderFile(browser!, [
+      '--headless', '--disable-gpu', '--disable-background-networking', '--disable-extensions',
+      '--no-first-run', '--window-size=1400,1200', '--virtual-time-budget=3000',
+      '--user-data-dir=' + join(home, 'profile'), '--dump-dom', pathToFileURL(target).href,
+    ], { encoding: 'utf8', timeout: 20_000, maxBuffer: 4_000_000, windowsHide: true })
+    const raw = stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1]
+    expect(raw, 'Chromium should report Overview skeleton and card measurements').toBeTruthy()
+    const result = JSON.parse(raw!)
+    expect(result.error).toBeUndefined()
+    for (const sample of [result.desktopLoading, result.phoneLoading]) {
+      expect(sample.busy).toBe('true')
+      expect(sample.statusCount).toBe(1)
+      expect(sample.statusText).toBe('正在读取各项目的运行状态…')
+      expect(sample.text).toBe('正在读取各项目的运行状态…')
+      expect(sample.hasLoadingBlock).toBe(false)
+      expect(sample.interactiveCount).toBe(0)
+      expect(sample.hasAlert).toBe(false)
+      expect(sample.overflowX, JSON.stringify(sample)).toBeLessThanOrEqual(1)
+    }
+    const desktopDiag = JSON.stringify({ desktopLoading: result.desktopLoading, desktopLoaded: result.desktopLoaded })
+    expect(result.desktopLoading.healthCols, desktopDiag).toBe(result.desktopLoaded.healthCols)
+    expect(result.desktopLoading.gridCols, desktopDiag).toBe(result.desktopLoaded.gridCols)
+    expect(Math.abs(result.desktopLoading.toolbarH - result.desktopLoaded.toolbarH), desktopDiag).toBeLessThanOrEqual(12)
+    expect(Math.abs(result.desktopLoading.firstCardTop - result.desktopLoaded.firstCardTop), desktopDiag).toBeLessThanOrEqual(24)
+    expect(result.desktopLoaded.overflowX, desktopDiag).toBeLessThanOrEqual(1)
+
+    const phoneDiag = JSON.stringify({ phoneLoading: result.phoneLoading, phoneLoaded: result.phoneLoaded })
+    expect(result.phoneLoading.healthCols, phoneDiag).toBe(result.phoneLoaded.healthCols)
+    expect(result.phoneLoading.gridCols, phoneDiag).toBe(1)
+    expect(result.phoneLoaded.gridCols, phoneDiag).toBe(1)
+    expect(Math.abs(result.phoneLoading.toolbarH - result.phoneLoaded.toolbarH), phoneDiag).toBeLessThanOrEqual(16)
+    expect(Math.abs(result.phoneLoading.firstCardTop - result.phoneLoaded.firstCardTop), phoneDiag).toBeLessThanOrEqual(48)
+    expect(result.phoneLoaded.overflowX, phoneDiag).toBeLessThanOrEqual(1)
+
+    expect(result.cardTitleTags).toEqual(['H2', 'H2', 'H2'])
+    expect(result.canvasActionCounts).toEqual([1, 1, 1])
+    expect(result.orchActionCounts).toEqual([1, 1, 1])
+    expect(result.footerText).toContain('共 3 个项目。')
+    expect(result.footerText).not.toContain('点项目卡进入项目画布')
+    expect(result.afterTitleClick).toEqual({ projects: [], orch: [] })
+    expect(result.openedProjects).toEqual(['p1'])
+    expect(result.openedOrch).toEqual(['p1'])
+
+    expect(result.emptyState).toEqual({ busy: null, hasAlert: false, hasWorkspaceBtn: true })
+    expect(result.errorState.busy).toBeNull()
+    expect(result.errorState.hasAlert).toBe(true)
+    expect(result.errorState.text).toContain('工作区运行状态读取失败')
+    expect(result.errorState.text).toContain('主机连接超时')
+    expect(result.errorState.refreshCalls).toBe(1)
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 3 })
+  }
+}, 25_000)

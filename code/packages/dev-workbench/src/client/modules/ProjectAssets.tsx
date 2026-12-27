@@ -145,7 +145,7 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
             </select>
           </label>
           {activeAnchor && <div className="twb-anchor">
-            <div className="twb-anchor-head"><strong>{ASSET_KIND_LABEL[activeAnchor.kind]} · {activeAnchor.label}</strong><Status value={activeAnchor.detail ?? ''} /><button className="twb-link" onClick={() => openNode(activeAnchor)}>打开<FileText size={13} /></button></div>
+            <div className="twb-anchor-head" aria-live="polite"><strong>{ASSET_KIND_LABEL[activeAnchor.kind]} · {activeAnchor.label}</strong><Status value={activeAnchor.detail ?? ''} /><button className="twb-link" onClick={() => openNode(activeAnchor)}>打开来源<FileText size={13} /></button></div>
             {!groups.length
               ? <p className="twb-muted">这个资产还没有任何已登记的关系；去下面的「关联缺口」看看需要先补哪一条。</p>
               : <div className="twb-relation-groups">{groups.map(group => <section key={group.label} className="twb-relation-group">

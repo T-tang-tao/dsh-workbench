@@ -21,6 +21,18 @@ export function ScenarioCompositionSettings({ resource, projectId, projectName, 
   const effective = scenarioRegistry.resolveEnabled(selectedIds)
   const savedEffective = scenarioRegistry.resolveEnabled(savedIds ?? (scope === 'project' ? workspaceIds : definitions.map(item => item.id)))
   const labels = (ids: readonly string[]) => ids.map(id => scenarioRegistry.get(id)?.label ?? id).join('、') || '无'
+  const impact = (ids: readonly string[]) => {
+    const scenes = definitions.filter(item => ids.includes(item.id))
+    return {
+      roles: new Set(scenes.flatMap(item => item.agents ?? [])),
+      workflows: new Set(scenes.flatMap(item => item.capabilities?.workflowKinds ?? [])),
+    }
+  }
+  const previous = impact(savedEffective.enabled)
+  const next = impact(effective.enabled)
+  const changes = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
+    [...Array.from(b).filter(id => !a.has(id)).map(id => '新增 ' + id),
+      ...Array.from(a).filter(id => !b.has(id)).map(id => '移除 ' + id)].join('、') || '无变化'
   const busy = resource.phase !== 'idle'
   const editable = !!view && !resource.error && !busy && !pending && !stale
   const dirty = stale || draft !== undefined && JSON.stringify(draft) !== JSON.stringify(savedIds)
@@ -72,7 +84,15 @@ export function ScenarioCompositionSettings({ resource, projectId, projectName, 
           checked={selectedIds.includes(item.id)}
           onChange={event => toggle(item.id, event.target.checked)} />{item.label}</label>)}
       </fieldset>
-      <div className="twb-config-effective"><p>当前生效 · {labels(savedEffective.enabled)}</p>
+      <div className="twb-config-effective">
+      <p>生效来源 · {scope === 'project' ? savedIds == null ? '继承工作区' : '项目设置' : savedIds == null ? '系统默认' : '工作区设置'}</p>
+      {dirty && <div className="twb-work-next">
+        <p>入口 · {changes(new Set(savedEffective.enabled.map(id => labels([id]))), new Set(effective.enabled.map(id => labels([id]))))}</p>
+        <p>声明角色 · {changes(previous.roles, next.roles)}</p>
+        <p>流程能力 · {changes(previous.workflows, next.workflows)}</p>
+        <small>个人显示偏好仅隐藏入口，不改变执行权限。</small>
+      </div>}
+      <p>当前生效 · {labels(savedEffective.enabled)}</p>
       {dirty && <p role="status">保存后生效 · {labels(effective.enabled)}（尚未保存）</p>}</div>
       {[...new Set([...view.diagnostics, ...effective.diagnostics])].map(message => <p key={message} className="twb-muted">{message}</p>)}
       <div className="twb-config-actions">

@@ -267,6 +267,11 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
     return <div className="twb-module twb-ac-page"><Loading label="正在连接 Agent Center…" /></div>
   }
 
+  const healthRows = snapshot.summaries.map(row => {
+    const unknown = !!(snapshot.overviewStale || row.error || row.stale || !row.board)
+    const problems = row.board?.tickets.filter(item => ['FAILED', 'BLOCKED', 'PAUSED'].includes(item.ticket.status)).length ?? 0
+    return { project: row.project, unknown, problems }
+  }).sort((a, b) => Number(b.unknown) - Number(a.unknown) || b.problems - a.problems)
   const drawer = drawerOpen ? <TicketDetailDrawer
     detail={snapshot.detail}
     detailLoading={snapshot.detailLoading}
@@ -336,7 +341,6 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
           <button type="button" onClick={openPolicy}><Settings2 size={14} />运行设置</button>
           <button type="button" disabled={snapshot.projectLoading} aria-busy={snapshot.projectLoading || undefined} onClick={() => { void store.refreshProject(true) }}><RefreshCw size={14} className={snapshot.projectLoading ? 'twb-spin' : ''} />{snapshot.projectLoading ? '正在刷新…' : '刷新'}</button>
         </>}
-        {view === 'run-center' && <button type="button" disabled={snapshot.runCenterLoading} aria-busy={snapshot.runCenterLoading || undefined} onClick={() => { void store.loadRunCenter() }}><RefreshCw size={14} className={snapshot.runCenterLoading ? 'twb-spin' : ''} />{snapshot.runCenterLoading ? '正在刷新…' : '刷新'}</button>}
       </div>
     </header>
 
@@ -345,6 +349,12 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
     {isVisible(snapshot.actionError) && <Banner tone="error" title="操作未完成" detail={snapshot.actionError} onDismiss={() => store.clearActionError()} />}
     {isVisible(snapshot.notice) && <Banner tone="info" title="操作已完成" detail={snapshot.notice} onDismiss={() => dismiss(snapshot.notice as string)} />}
 
+    {view === 'overview' && healthRows.length > 0 && <section className="twb-card twb-health-list" aria-label="项目运行状态">
+      <div className="twb-section-head"><h2>项目运行状态</h2><span className="twb-muted">优先显示数据待核对、阻塞、失败和暂停的项目</span></div>
+      <div>{healthRows.map(({ project, unknown, problems }) => <button key={project.id} type="button" onClick={() => openProject(project.id)}>
+        <strong>{project.name || project.id}</strong><span>{unknown ? '状态待核对' : problems ? problems + ' 项需要关注' : '暂无异常任务'}</span><span>进入画布</span>
+      </button>)}</div>
+    </section>}
     {view === 'overview' && <RuntimeOverviewCanvas rows={snapshot.summaries} stale={snapshot.overviewStale}
       updatedAt={snapshot.overviewUpdatedAt} loadBoard={service ? projectId => service.board(projectId, false) : undefined} onSession={openWorkerSession}
       onTicket={(projectId, ticketId, nodeId) => { void store.openProject(projectId).then(() => {

@@ -79,6 +79,9 @@ export function TicketPodGraph({ nodes, edges, focusNodeId, expanded = false, em
     <div className="twb-ac-graph-nodes">
       {nodes.map(node => {
         const selected = focusNodeId === node.nodeId
+        const tone = toneOf(node.status)
+        const abnormal = tone === 'red' || tone === 'amber'
+        const hasFlags = node.next || node.imported
         return <div
           key={node.nodeId}
           ref={element => { if (element) cards.current.set(node.nodeId, element); else cards.current.delete(node.nodeId) }}
@@ -97,7 +100,9 @@ export function TicketPodGraph({ nodes, edges, focusNodeId, expanded = false, em
             <strong>{node.title}</strong>
             {node.conflicts.length > 0
               ? <Badge tone="amber">状态待同步</Badge>
-              : <Badge tone={toneOf(node.status)}>{node.statusLabel}</Badge>}
+              : abnormal
+                ? <Badge tone={tone}>{node.statusLabel}</Badge>
+                : <span className="twb-ac-muted">{node.statusLabel}</span>}
           </div>
           <p className="twb-ac-node-meta">
             {node.roleLabel}
@@ -106,12 +111,10 @@ export function TicketPodGraph({ nodes, edges, focusNodeId, expanded = false, em
             {node.retryCount > 0 ? ` · 重试 ${node.retryCount} 次` : ''}
           </p>
           <p className="twb-ac-node-meta">Agent {node.agentName || '未派发'}</p>
-          <p className="twb-ac-node-flags">
+          {hasFlags && <p className="twb-ac-node-flags">
             {node.next && <span className="twb-ac-chip">下一步</span>}
             {node.imported && <span className="twb-ac-chip">历史导入</span>}
-            {node.live && node.conflicts.length === 0 && <span className="twb-ac-chip twb-ac-chip-live">执行中</span>}
-            {node.conflicts.length > 0 && <span className="twb-ac-chip twb-ac-chip-warn">状态待同步</span>}
-          </p>
+          </p>}
           {node.canOpenSession && node.sessionId && onOpenSession && <button
             type="button"
             className="twb-ac-node-session"

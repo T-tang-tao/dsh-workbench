@@ -20,13 +20,18 @@ interface SearchState { key: string; rows: Work[]; total: number; next?: string;
 const empty = (key: string, loading = false): SearchState => ({ key,rows:[],total:0,loading })
 
 /** Uses the authoritative Work page query, not a separate client index. */
-export function TopWorkSearch({ api, projectId, projectName, onOpenWork }: { api: WorkbenchRemote; projectId: string; projectName: string; onOpenWork: (workId: string) => void }) {
+export function TopWorkSearch({ api, projectId: currentId, projectName: currentName, projects, onOpenWork }: { projects?: readonly { id: string; name: string }[]; api: WorkbenchRemote; projectId: string; projectName: string; onOpenWork: (workId: string) => void }) {
   const panelId = useId(); const listId = panelId + '-results'
   const root = useRef<HTMLDivElement>(null); const trigger = useRef<HTMLButtonElement>(null); const input = useRef<HTMLInputElement>(null)
   const epoch = useRef(0)
   const activeRef = useRef(0)
   const [open,setOpen] = useState(false); const [query,setQuery] = useState(''); const [retry,setRetry] = useState(0); const [active,setActive] = useState(0)
-  const scope = JSON.stringify([projectId,query.trim()])
+  const [alternate, setAlternate] = useState<{ from: string; id: string }>()
+  const target = currentId && alternate?.from === currentId ? projects?.find(item => item.id === alternate.id) : undefined
+  const projectId = target?.id || currentId
+  const projectName = target?.name || currentName
+  useEffect(() => { setAlternate(undefined) }, [currentId, open])
+  const scope = JSON.stringify([currentId,projectId,query.trim()])
   const [state,setState] = useState<SearchState>(()=>empty(''))
   const current = state.key === scope ? state : empty(scope,Boolean(query.trim()&&projectId))
   useEffect(()=>{
@@ -79,11 +84,20 @@ export function TopWorkSearch({ api, projectId, projectName, onOpenWork }: { api
     <button ref={trigger} type="button" aria-label="搜索当前项目工作任务" title={projectId ? `搜索 ${projectName || projectId} 的工作任务` : '先选择项目'} disabled={!projectId} aria-expanded={open} aria-controls={open?panelId:undefined} onClick={()=>open?close():setOpen(true)}><Search size={15}/><span>搜索任务</span></button>
     {open&&<section id={panelId} className="twb-top-work-popover" role="dialog" aria-label="当前项目工作任务搜索" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close()}}}>
       <div className="twb-top-work-heading"><strong>搜索工作任务</strong><span title={projectName||projectId}>{projectName||projectId||'未选择项目'}</span><button type="button" aria-label="关闭任务搜索" onClick={()=>close()}><X size={14}/></button></div>
+      {projects && projects.length > 1 && <label className="twb-search-project">搜索范围
+        <select aria-label="选择搜索项目" value={projectId} onChange={event => {
+          epoch.current++
+          setAlternate({ from: currentId, id: event.target.value })
+          input.current?.focus()
+        }}>
+          {projects.map(item => <option key={item.id} value={item.id}>{item.name || item.id}{item.id === currentId ? '（当前项目）' : ''}</option>)}
+        </select>
+      </label>}
       <div className="twb-work-search"><Search size={15} aria-hidden/><input ref={input} role="combobox" aria-autocomplete="list" aria-label="按工作名称或编号搜索" aria-expanded="true" aria-controls={listId} aria-activedescendant={current.rows[active]?listId+'-'+active:undefined} placeholder="输入名称或编号" value={query} maxLength={200} onChange={event=>setQuery(event.target.value)} onKeyDown={event=>{
         if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();activeRef.current=nextSearchIndex(activeRef.current,event.key as 'ArrowUp'|'ArrowDown',current.rows.length);setActive(activeRef.current)}
         else if(event.key==='Enter'&&current.rows[activeRef.current]){event.preventDefault();select(current.rows[activeRef.current])}
       }}/>{query&&<button type="button" aria-label="清空任务搜索" onClick={()=>{setQuery('');input.current?.focus()}}><X size={14}/></button>}</div>
-      <div role="status" className="twb-muted twb-top-work-state">{!projectId?'当前项目不可用':current.loading&&!current.rows.length?'正在搜索…':!query.trim()?'输入工作名称或编号，在当前项目中查找':!current.error?current.total?`找到 ${current.total} 项工作`:'没有匹配的工作':null}</div>
+      <div role="status" className="twb-muted twb-top-work-state">{!projectId?'当前项目不可用':current.loading&&!current.rows.length?'正在搜索…':!query.trim()?'输入工作名称或编号，在所选项目中查找':!current.error?current.total?`找到 ${current.total} 项工作`:'没有匹配的工作':null}</div>
       {current.error&&<div className="twb-alert" role="alert"><strong>任务搜索失败</strong><span>{current.error}</span><button type="button" onClick={()=>setRetry(v=>v+1)}><RefreshCw size={13}/>重试</button></div>}
       <div id={listId} className="twb-top-work-results" role="listbox" aria-label="工作任务搜索结果">{current.rows.map((item,index)=><button key={item.workId} id={listId+'-'+index} role="option" aria-selected={index===active} type="button" tabIndex={-1} onMouseEnter={()=>{activeRef.current=index;setActive(index)}} onClick={()=>select(item)}><strong>{item.title}</strong><span><WorkStatusBadge status={item.status}/><small>{projectName||projectId}</small><code title={item.workId}>{item.workId}</code></span></button>)}</div>
       {current.next&&<button type="button" disabled={current.loading} onClick={()=>void more()}>{current.loading?'正在加载…':'加载更多结果'}</button>}

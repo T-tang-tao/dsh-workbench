@@ -72,7 +72,7 @@ export function AgentCenterRunCenter({ projects, projectId, projectName, hidePro
     <div className="twb-ac-run-head">
       <div>
         <h2>{projectName || projectId} · 运行中心</h2>
-        <p className="twb-ac-muted">统一查看执行状态、诊断、隔离资源与恢复动作；正文仍由 Host 执行系统持有。</p>
+        <p className="twb-ac-muted">来源：Agent 中心 · 先查看异常与最近事件，再打开完整记录核对执行证据。</p>
       </div>
       <div className="twb-ac-inline">
         {selector}
@@ -125,6 +125,7 @@ function RunRow({ run, busy, onAction, onRetry, onOpenTicket }: {
   onRetry: (run: RunCenterRunView) => void
   onOpenTicket: (ticketId: string) => void
 }): React.ReactElement {
+  const [confirmRun, setConfirmRun] = React.useState('')
   const cancelKey = `${run.ticketId}:cancel`
   const resumeKey = `${run.ticketId}:resume`
   const retryKey = `${run.ticketId}:retry`
@@ -185,7 +186,11 @@ function RunRow({ run, busy, onAction, onRetry, onOpenTicket }: {
       </div>
     </div>
     <footer className="twb-ac-run-actions">
-      {run.current !== false && run.actions.canCancel && <button type="button" className="twb-danger" disabled={!!busy} aria-busy={busy === cancelKey || undefined} onClick={() => onAction(run, 'cancel')}><Square size={13} />{busy === cancelKey ? '取消中…' : '取消'}</button>}
+      {run.current !== false && run.actions.canCancel && (confirmRun === run.runId
+        ? <div role="group" aria-label="确认取消运行"><p>将取消「{run.title || run.ticketId}」当前运行。已经产生的更改不会自动撤销。</p>
+          <button type="button" disabled={!!busy} onClick={() => setConfirmRun('')}>保留运行</button>
+          <button type="button" className="twb-danger" disabled={!!busy} onClick={() => { setConfirmRun(''); onAction(run, 'cancel') }}>确认取消运行</button></div>
+        : <button type="button" className="twb-danger" disabled={!!busy} aria-busy={busy === cancelKey || undefined} onClick={() => setConfirmRun(run.runId)}><Square size={13} />{busy === cancelKey ? '取消中…' : '取消运行'}</button>)}
       {run.current !== false && run.actions.canResume && <button type="button" disabled={!!busy} aria-busy={busy === resumeKey || undefined} onClick={() => onAction(run, 'resume')}>{busy === resumeKey ? '恢复中…' : '恢复'}</button>}
       {run.current !== false && run.actions.canRetry && <button type="button" disabled={!!busy} aria-busy={busy === retryKey || undefined} onClick={() => onRetry(run)}><RotateCcw size={13} />{busy === retryKey ? '重试中…' : '新会话重试'}</button>}
       <button type="button" className="twb-ac-link" onClick={() => onOpenTicket(run.ticketId)}>完整记录</button>

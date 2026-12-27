@@ -58,6 +58,7 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
   const preferred = environments?.defaultEnv || state.project?.defaultEnv || ''
   const chooseAvailable = (id: string) => rows.some(row => row.id === id) ? id
     : rows.some(row => row.id === preferred) ? preferred : rows[0]?.id || ''
+  const [savedEnv, setSavedEnv] = useState('')
   const [selected, setSelected] = useState(() => chooseAvailable(state.filters.env))
   const [draft, setDraft] = useState<Draft | undefined>(() => selected
     ? store.editorDraft<Draft | undefined>(`environment:${workspaceRoot}:${selected}`, undefined)
@@ -202,7 +203,7 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
     } else if (operation === 'create' || operation === 'copy') {
       setNewId(''); setSelected(id); store.updateFilters({ env: id })
     } else {
-      if (operation === 'save') store.clearEditorDraft(key(id))
+      if (operation === 'save') { store.clearEditorDraft(key(id)); setSavedEnv(id) }
       await read(id, true)
     }
   }
@@ -232,6 +233,12 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
           <div className="twb-inline-actions"><button title={createReason || undefined} disabled={locked || !newId.trim() || !environments} onClick={() => { void operate('create', newId.trim(), { raw: 'variables: {}\nhttp:\n  base_url: ""\n  timeout: 10\ndb: {}\n' }) }}><Plus size={14} />新建</button><button title={copyReason || undefined} disabled={locked || !newId.trim() || !current || unsaved || !!current.document.error || !environments} onClick={() => { void operate('copy', newId.trim(), { sourceId: selected }) }}><Copy size={14} />复制当前</button></div>
         </aside>
         <div className="twb-env-editor">
+          <div className="twb-env-context" role="status">
+            <strong>{task ? '运行中' : '当前执行环境'} · {task ? task.env || '未记录' : state.filters.env || '未选择'}</strong>
+            <span>默认 · {environments?.defaultEnv || state.project?.defaultEnv || '未设置'}</span>
+            <span>编辑中 · {selected || '未选择'}</span>
+          </div>
+          {savedEnv && savedEnv === selected && !unsaved && <p className="twb-notice" role="status">环境已保存，请重新检查配置和服务。</p>}
           {task && <p className="twb-env-error" role="status">当前项目正在执行任务，完成或停止后可修改环境。</p>}
           {/* 抽屉内的失败提示与页面级 alert 共用同一文本时只保留就近的一条（系统测试 TP-07）。 */}
         {(error || state.error) && <p className="twb-env-error" role="alert">{error || state.error}</p>}
@@ -240,7 +247,7 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
             <div className="twb-section-head"><div><h3>{selected} {unsaved && <Badge tone="amber">未保存草稿</Badge>}</h3><p className="twb-muted">修改后保存生效。</p></div><button disabled={locked || reading} onClick={() => { void read(selected, true) }}><RefreshCw size={14} />{unsaved ? '放弃草稿并重新读取' : '重新读取'}</button></div>
             {current.document.error && <p className="twb-env-error" role="alert">配置格式有误，请在“高级配置”中修复。</p>}
             {unsaved && environments && environments.revision !== current.document.revision && <p className="twb-env-error" role="status">配置已在其他窗口更新。当前草稿仍保留，重新读取后可合并修改。</p>}
-            <div className="twb-inline-actions"><button disabled={!!unsaved || locked || state.loading.includes('check')} onClick={() => { store.updateFilters({ env: selected }); void store.check(false) }}><Settings2 size={14} />配置检查</button><button disabled={!!unsaved || locked || state.loading.includes('check')} onClick={() => { store.updateFilters({ env: selected }); void store.check(true) }}><Radio size={14} />检查服务</button><span className="twb-muted">配置检查通过不代表服务已经连通。</span></div>
+            <div className="twb-inline-actions"><button disabled={!!unsaved || locked || state.loading.includes('check')} onClick={() => { setSavedEnv(''); store.updateFilters({ env: selected }); void store.check(false) }}><Settings2 size={14} />配置检查</button><button disabled={!!unsaved || locked || state.loading.includes('check')} onClick={() => { setSavedEnv(''); store.updateFilters({ env: selected }); void store.check(true) }}><Radio size={14} />检查服务</button><span className="twb-muted">配置检查通过不代表服务已经连通。</span></div>
             {state.check?.env === selected && <section className="twb-env-check" role="status"><h3>{state.check.title} · <Status value={state.check.result.status} /></h3><p className="twb-muted">{state.check.probe ? '已检查服务连通性' : '配置检查'} · {state.check.at}</p>{[...state.check.result.errors, ...state.check.result.warnings, ...state.check.result.notes].map((message, index) => <div className="twb-inline-actions" key={index}><span>{checkText(message)}</span>{environmentCheckTab(message) === 'http' && <button type="button" onClick={event => {
               const target = current.document.error || !canForm ? 'advanced' : 'http'
               remember({ ...current, tab: target })
@@ -301,7 +308,7 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
               {current.tab === 'advanced' && <Field title="高级配置"><textarea rows={24} spellCheck={false} value={current.raw} onChange={event => { setError(''); remember({ ...current, raw: event.target.value, dirty: true, rawEdited: true, validation: {} }) }} /></Field>}
             </fieldset></div>
             {Object.values(invalidFields).map((message, index) => <p key={index} className="twb-env-error" role="alert">{message}</p>)}
-            <div className="twb-editor-footer"><div className="twb-inline-actions"><button disabled={locked || unsaved || isDefault || !!current.document.error || !environments} onClick={() => { void operate('default', selected) }}><Check size={14} />{isDefault ? '默认环境' : '设为默认'}</button><button disabled={locked || isDefault || rows.length <= 1 || !environments} onClick={() => setRemove(!remove)}><Trash2 size={14} />删除环境</button></div><button className="twb-primary" title={saveReason || undefined} disabled={locked || reading || !environmentDraftCanSave(current, portInvalid, invalidFields)} onClick={save}><Save size={14} />保存环境</button></div>
+            <div className="twb-editor-footer"><div className="twb-inline-actions"><button disabled={locked || unsaved || isDefault || !!current.document.error || !environments} onClick={() => { void operate('default', selected) }}><Check size={14} />{isDefault ? '默认环境' : '设为默认'}</button><button disabled={locked || isDefault || rows.length <= 1 || !environments} className="twb-danger" aria-expanded={remove} onClick={() => setRemove(!remove)}><Trash2 size={14} />删除环境</button></div><button className="twb-primary" title={saveReason || undefined} disabled={locked || reading || !environmentDraftCanSave(current, portInvalid, invalidFields)} onClick={save}><Save size={14} />保存环境</button></div>
             {!!saveReason && unsaved && <p className="twb-hint" role="status">{saveReason}</p>}
             {remove && <div className="twb-env-error"><p>删除环境 {selected}？未保存的草稿也会丢失。</p><div className="twb-inline-actions"><button disabled={locked} onClick={() => { void operate('delete', selected) }}>确认删除 {selected}</button><button onClick={() => setRemove(false)}>取消</button></div></div>}
 

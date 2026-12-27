@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { AlertTriangle, Plus, RefreshCw, X } from 'lucide-react'
 import type { EnvironmentCheckResult, EnvironmentHealth, EnvironmentOverride } from '../../shared/environments.js'
 import type { ModuleProps } from '../ui.js'
-import { Badge, Field } from '../ui.js'
+import { Badge, Field, dialogKeys, useDialogFocus } from '../ui.js'
 
 const STATUS_LABEL: Record<string, string> = { pass: '正常', fail: '异常', error: '检查失败', skipped: '已跳过' }
 const CATEGORY_HINT: Record<string, string> = {
@@ -82,6 +82,7 @@ export function EnvironmentHealthPanel({ store, state }: Props) {
 /** 执行门禁阻断弹窗：只在正式执行被拦截时出现。 */
 export function EnvironmentGateDialog({ store, state, navigate }: Props) {
   const health = state.environmentBlock
+  const gate = useDialogFocus<HTMLElement>(!!health)
   const [reason, setReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [open, setOpen] = useState(false)
@@ -90,8 +91,8 @@ export function EnvironmentGateDialog({ store, state, navigate }: Props) {
   const close = () => { setReason(''); setConfirmed(false); setOpen(false); store.clearEnvironmentBlock() }
   const override: EnvironmentOverride = { reason: reason.trim(), envRevision: health.envRevision, at: new Date().toISOString(), failed: failed.map(check => ({ id: check.id, status: check.status, category: check.category })) }
   return <div className="twb-env-backdrop" onClick={event => { if (event.target === event.currentTarget) close() }}>
-    <section className="twb-env-gate" role="dialog" aria-modal="true" aria-labelledby="twb-env-gate-title">
-      <div className="twb-section-head"><div><h2 id="twb-env-gate-title"><AlertTriangle size={18} />环境未通过，执行已阻断</h2><p className="twb-muted">环境 {health.env} · 检测于 {health.checkedAt} · {health.stale ? '结果已作废' : `${failed.length} 个必需项未通过`}</p></div><button aria-label="关闭阻断提示" onClick={close}><X size={18} /></button></div>
+    <section ref={gate} onKeyDown={dialogKeys(gate, close)} className="twb-env-gate" role="dialog" aria-modal="true" aria-labelledby="twb-env-gate-title">
+      <div className="twb-section-head"><div><h2 id="twb-env-gate-title"><AlertTriangle size={18} />环境未通过，执行已阻断</h2><p className="twb-muted">环境 {health.env} · 检测于 {health.checkedAt} · {health.stale ? '结果已作废' : `${failed.length} 个必需项未通过`}</p></div><button data-dialog-initial-focus aria-label="关闭阻断提示" onClick={close}><X size={18} /></button></div>
       <div className="twb-env-gate-list">{failed.map(check => <div key={check.id}><strong>{check.name}</strong><span>{check.detail}</span><small>{CATEGORY_HINT[check.category] || ''}</small></div>)}{!!health.configErrors?.length && health.configErrors.map((error, index) => <div key={`config-${index}`}><strong>配置错误</strong><span>{error}</span></div>)}</div>
       {!open ? <div className="twb-inline-actions"><button onClick={() => { void store.loadEnvironmentHealth(true) }}><RefreshCw size={14} />重新检测</button><button onClick={() => { close(); navigate('environments') }}>去环境管理</button><button className="twb-danger" onClick={() => setOpen(true)}>人工放行继续</button></div> : <div className="twb-env-override-form"><p>放行只对本次执行有效；本次运行仍记为环境未验证，不计为有效通过。</p><Field title="放行原因（至少 5 个字符）"><textarea rows={3} value={reason} onChange={event => setReason(event.target.value)} placeholder="例如：已人工确认数据库主从延迟，先执行只读用例" /></Field><label className="twb-inline-actions"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />我已确认环境异常，并接受本次运行不计为有效通过</label><div className="twb-inline-actions"><button onClick={() => setOpen(false)}>返回</button><button className="twb-danger" disabled={reason.trim().length < 5 || !confirmed || state.loading.includes('start')} onClick={() => { close(); void store.start(override) }}>确认放行并继续</button></div></div>}
     </section>

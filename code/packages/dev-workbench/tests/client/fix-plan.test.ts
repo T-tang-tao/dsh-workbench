@@ -6,10 +6,11 @@ import { buildAgentPrompt, type AgentContext } from '../../src/client/agent.js'
 import { devTask, keepWhileLoading } from '../../src/client/devTasks.js'
 import { Proposals } from '../../src/client/modules/Proposals.js'
 import { DevTasks } from '../../src/client/modules/DevTasks.js'
-import type { ModuleProps } from '../../src/client/ui.js'
+import { trapDialogTab, type ModuleProps } from '../../src/client/ui.js'
 
 // 源码契约：弹窗键盘行为与「先确认后落盘」是交互约定，SSR 渲染断不到，用源码断言守住回归。
 const proposalsSource = readFileSync(new URL('../../src/client/modules/Proposals.tsx', import.meta.url), 'utf8')
+const uiSource = readFileSync(new URL('../../src/client/ui.tsx', import.meta.url), 'utf8')
 
 const proposal = (patch: Record<string, unknown> = {}) => ({
   id: 'PROP-1', title: '拆分结算模块', description: '结算逻辑散落', module: '结算', kind: 'new-module', status: 'draft',
@@ -105,13 +106,54 @@ describe('proposal body revision opens only in editable states (Phase 1 1.1)', (
 })
 
 describe('proposal dialog traps the keyboard (FB-20261031-049)', () => {
-  it('closes on Escape and cycles Tab inside the dialog, returning focus to the trigger', () => {
+  it('closes on Escape and cycles Tab inside the dialog via shared hooks, returning focus to the trigger', () => {
     expect(proposalsSource).toContain('role="dialog" aria-modal="true"')
-    expect(proposalsSource).toContain("if (event.key === 'Escape' && !busy)")
-    expect(proposalsSource).toContain("if (event.key !== 'Tab') return")
-    expect(proposalsSource).toContain('last?.focus()')
-    expect(proposalsSource).toContain('first?.focus()')
-    expect(proposalsSource).toContain('returnTo.current?.focus()')
+    expect(proposalsSource.match(/useDialogFocus<HTMLDivElement>\(\)/g)?.length).toBe(2)
+    expect(proposalsSource.match(/useDraftClose\(onClose, busy\)/g)?.length).toBe(2)
+    expect(proposalsSource.match(/onKeyDown=\{dialogKeys\(element, close\)\}/g)?.length).toBe(2)
+    expect(uiSource).toContain("if (event.key === 'Escape')")
+    expect(uiSource).toContain("if (event.key !== 'Tab') return")
+    expect(uiSource).toContain('trapDialogTab(target, event)')
+    expect(uiSource).toContain('trigger.focus({ preventScroll: true })')
+    expect(uiSource).toContain('if (busy) return')
+    expect(uiSource).toContain('const isDirty = options?.dirty !== undefined ? options.dirty : changed.current')
+
+    let focused: unknown = null
+    const ownerDocument = {
+      get activeElement() { return focused },
+      defaultView: { getComputedStyle: () => ({ visibility: 'visible' }) },
+    }
+    const control = (name: string) => {
+      const node = {
+        name,
+        tabIndex: 0,
+        ownerDocument,
+        matches: () => false,
+        closest: () => null,
+        getClientRects: () => [{}],
+        focus: () => { focused = node },
+      }
+      return node
+    }
+    const first = control('first')
+    const last = control('last')
+    const dialog = {
+      ownerDocument,
+      querySelectorAll: () => [first, last],
+      focus: () => { focused = dialog },
+      tabIndex: -1,
+    } as unknown as HTMLElement
+
+    focused = last
+    let prevented = false
+    trapDialogTab(dialog, { key: 'Tab', shiftKey: false, preventDefault: () => { prevented = true } })
+    expect(prevented).toBe(true)
+    expect(focused).toBe(first)
+
+    prevented = false
+    trapDialogTab(dialog, { key: 'Tab', shiftKey: true, preventDefault: () => { prevented = true } })
+    expect(prevented).toBe(true)
+    expect(focused).toBe(last)
   })
 })
 

@@ -31,13 +31,13 @@ export function CurrentProjectOverview({ projectId, name, board, checkedAt, load
         <strong>下一项动作</strong>
         {next ? <><span>{next.ticket.title}：{next.nextAction?.label || next.ticket.nextAction?.label || next.ticket.blockedReason || '查看任务详情'}</span><button onClick={() => open(next)}>查看任务</button></> : <span className="twb-muted">当前没有待人工处理的任务</span>}
       </div>
-      <p className="twb-muted">验收口径：Agent 中心含验收标准的非取消任务单；仅完成且全部标准达标计入已验收，不含尚未建单的工作。待验收为交付阶段待评审（不含排队）；阻塞与失败合计。</p>
+      <details className="twb-muted"><summary>验收口径</summary><p>Agent 中心含验收标准的非取消任务单；仅完成且全部标准达标计入已验收，不含尚未建单的工作。待验收为交付阶段待评审（不含排队）；阻塞与失败合计。</p></details>
       <div className="twb-project-metrics">
         {buckets.map(item => <button key={item.key} type="button" aria-pressed={bucket === item.key} onClick={() => setBucket(item.key)}><span>{item.label}</span><strong>{metrics[item.key].length}</strong></button>)}
       </div>
       {metrics.eligible.length > 0 && <p className="twb-muted">已验收 / 纳入验收：{metrics.accepted.length} / {metrics.eligible.length}</p>}
       <h3>{buckets.find(item => item.key === bucket)?.label}明细</h3>
-      {!current?.length ? <p className="twb-muted">当前没有对应任务</p> : <div className="twb-table-scroll"><table><thead><tr><th>任务</th><th>状态</th><th>验收</th><th>操作</th></tr></thead><tbody>
+      {!current?.length ? <p className="twb-muted">当前分类暂无任务，可切换上方分类查看。</p> : <div className="twb-table-scroll"><table><thead><tr><th>任务</th><th>状态</th><th>验收</th><th>操作</th></tr></thead><tbody>
         {current.map(row => <tr key={row.ticket.ticketId}><td>{row.ticket.title || row.ticket.ticketId}</td><td><Status value={row.ticket.status} namespace="ticket" /></td><td><Badge tone="gray">{row.ticket.acceptance.length ? row.ticket.acceptance.filter(ac => ac.status === 'met').length + ' / ' + row.ticket.acceptance.length : '未设置标准'}</Badge></td><td><button aria-label={'查看任务：'+(row.ticket.title || row.ticket.ticketId)} onClick={() => open(row)}>查看</button></td></tr>)}
       </tbody></table></div>}
     </>}

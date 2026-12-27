@@ -12,6 +12,12 @@ import { Artifacts } from './Artifacts.js'
 
 export function Execution(props: ModuleProps) {
   const { store, state, navigate } = props
+  const [review, setReview] = useState<{ key: string; collection: typeof state.collection }>()
+  const dialog = useRef<HTMLDialogElement>(null)
+  function cancelReview() {
+    dialog.current?.close()
+    setReview(undefined)
+  }
   const [showCommand, setShowCommand] = useState(false)
   const proof = useRef<HTMLDivElement>(null)
   useEffect(() => { if (state.artifact?.runId) proof.current?.scrollIntoView({ block: 'start' }) }, [state.artifact?.runId])
@@ -26,13 +32,49 @@ export function Execution(props: ModuleProps) {
   const checking = state.loading.includes('environment-health')
   const collecting = state.selection !== 'rerun-failed' && state.loading.includes('collect')
   const unhealthy = !!health && (!health.passed || health.stale)
-  const reason = hostActive ? '当前已有运行占用执行位置，结束并清理完成后可启动。' : checking ? '正在检测当前环境，检测通过后才会启动运行。' : collecting ? '正在收集执行项，请等待收集完成。' : !state.filters.env ? '先选择项目与环境。' : ready && health?.stale ? '环境检测已过期，重新检测通过后才会启动运行。' : ready && unhealthy ? '环境异常，重新检测通过后才会启动运行。' : state.selection === 'rerun-failed' && state.rerun ? '从上次运行的完整证据中提取失败项。' : !current ? '先收集当前环境与筛选范围，再选择执行项。' : state.collection?.value.errors.length ? '收集存在错误，请修复后重新收集。' : state.selection === 'selected' && !state.selected.length ? '勾选具体实例，或选择执行当前全部。' : !items.length ? '当前范围零执行项，请调整筛选。' : !health ? '参数已准备，启动前将自动检测环境。' : '参数已准备，可以预览命令或开始运行。'
+  const reason = hostActive ? '当前已有运行占用执行位置，结束并清理完成后可启动。' : checking ? '正在检测当前环境，检测通过后才会启动运行。' : collecting ? '正在收集执行项，请等待收集完成。' : !state.filters.env ? '先选择项目与环境。' : ready && health?.stale ? '环境检测已过期，重新检测通过后才会启动运行。' : ready && unhealthy ? '环境异常，重新检测通过后才会启动运行。' : state.selection === 'rerun-failed' && state.rerun ? '从上次运行的完整证据中提取失败项。' : !current ? '先收集当前环境与筛选范围，再选择执行项。' : state.collection?.value.errors.length ? '收集存在错误，请修复后重新收集。' : !items.length ? '当前范围零执行项，请调整筛选。' : state.selection === 'selected' && !state.selected.length ? '勾选具体实例，或选择执行当前全部。' : !health ? '参数已准备，启动前将自动检测环境。' : '参数已准备，请核对项目、环境和执行项。'
+  const canReview = ready && !hostActive && !checking && !collecting && !state.loading.includes('start')
+  const scopeKey = JSON.stringify([state.workspace?.workspaceRoot, state.filters, state.selection, state.selected, state.rerun, state.runPlan?.id])
+  const reviewing = !!review && canReview && review.key === scopeKey && review.collection === state.collection
+  useEffect(() => {
+    if (!reviewing) {
+      if (review) setReview(undefined)
+      return
+    }
+    dialog.current?.showModal()
+  }, [review, reviewing])
   const scopeLabel = state.selection === 'rerun-failed' ? '历史失败项'
+    : !current ? (state.collection ? '范围已变化' : '未收集')
     : state.selection === 'all' ? `当前范围 ${items.length} 项` : `已选 ${state.selected.length} 项`
   return <div className="twb-module">
     <section className="twb-card twb-run-action-bar" aria-label="开始测试">
       <div><h2>开始测试</h2><p>{`环境：${state.filters.env || '未选择'} · ${scopeLabel}`}</p><p className="twb-run-reason" role="status">{reason}</p></div>
-      <button className="twb-primary twb-start" disabled={!ready || hostActive || checking || collecting || state.loading.includes('start')} onClick={() => { void store.start() }}><Play size={15} />{state.loading.includes('start') ? '正在启动…' : checking ? '正在检测环境…' : unhealthy ? (state.selection === 'rerun-failed' ? '重新检测并重跑' : '重新检测并运行') : state.selection === 'rerun-failed' ? '开始失败重跑' : '开始运行'}<ArrowRight size={14} /></button>
+      <button className={canReview ? 'twb-primary twb-start' : 'twb-start'} disabled={!canReview} aria-haspopup="dialog"
+        onClick={() => setReview({ key: scopeKey, collection: state.collection })}>
+        <Play size={15} />{state.loading.includes('start') ? '正在启动…' : checking ? '正在检测环境…' : canReview ? '核对运行范围' : '开始运行'}<ArrowRight size={14} />
+      </button>
+      {reviewing && <dialog ref={dialog} className="twb-agent-dialog twb-run-review" aria-label="核对运行范围" onCancel={event => { event.preventDefault(); cancelReview() }}>
+        <h2>核对运行范围</h2>
+        <p>项目：{state.filters.projectId} · 环境：{state.filters.env}</p>
+        <p>{scopeLabel} · {state.filters.suite === 'all' ? '全部套件' : state.filters.suite} · {state.filters.level === 'all' ? '全部优先级' : state.filters.level}</p>
+        {state.filters.keyword && <p>关键词：{state.filters.keyword}</p>}
+        {state.runPlan && <p>关联计划：{state.runPlan.name}</p>}
+        {state.selection === 'rerun-failed' ? <p>来源运行：{state.rerun}</p> :
+          <details><summary>查看执行项</summary><ul>{(state.selection === 'all' ? items.map(item => item.nodeid) : state.selected).map(node => <li key={node}>{node}</li>)}</ul></details>}
+        <p>{unhealthy ? '环境异常或检测已过期，重新检测通过后才能运行。' : '确认后先检测环境，通过后启动运行。'}</p>
+        <div className="twb-inline-actions">
+          <button onClick={cancelReview}>返回修改</button>
+          <button className="twb-primary" onClick={() => {
+            if (store.getSnapshot() !== state) {
+              setReview(undefined)
+              store.notify('运行状态已更新，请重新核对执行范围。')
+              return
+            }
+            setReview(undefined)
+            void store.start()
+          }}>{unhealthy ? '重新检测并运行' : state.selection === 'rerun-failed' ? '确认失败重跑' : '确认运行'}</button>
+        </div>
+      </dialog>}
     </section>
     <RunLive {...props} />
     {state.artifact && <div ref={proof}><Artifacts store={store} state={state} navigate={navigate} /></div>}

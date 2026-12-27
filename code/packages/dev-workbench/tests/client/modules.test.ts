@@ -88,7 +88,7 @@ describe('test engineer module content', () => {
     await store.loadCockpit(); await store.loadTasks()
     const html = renderToStaticMarkup(React.createElement(Cockpit, { ...props, state: store.getSnapshot() }))
     // 待我决定首屏回答「现在要做什么」，跨项目表格在「项目总览」页。
-    for (const text of ['待我决定', '正在跑', '我负责的', '全部', '产品', '研发', '测试', '交付', '示例', '登录失败缺少业务提示', '去处理', '新建 / 接入项目', '项目设置']) expect(html).toContain(text)
+    for (const text of ['待我决定', '正在跑', '我负责的', '全部', '产品', '研发', '测试', '交付', '示例', '登录失败缺少业务提示', '查看问题', '新建 / 接入项目', '项目设置']) expect(html).toContain(text)
     expect(html).not.toContain('全局概览')
     // 项目清单没有生命周期字段：恒为未知的「活跃项目数」已从驾驶舱删除，不再渲染占位指标。
     expect(html).not.toContain('活跃项目数')
@@ -196,6 +196,8 @@ describe('test engineer module content', () => {
     const overview = renderToStaticMarkup(React.createElement(Workbench, { store, domain: 'workspace', section: 'projects', navigate: () => {}, form: fakeForm(), agentServices: {} as AgentServices }))
     expect(overview).toContain('项目总览')
     expect(overview).toContain('全局指标')
+    expect(overview).toContain('全部项目')
+    expect(overview).toContain('查看待办')
     expect(overview).toContain('进入项目')
     expect(overview).toContain('回工作入口')
   })

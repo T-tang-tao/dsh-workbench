@@ -15,6 +15,8 @@ const EXTENSIONS_HINT = '工作区只读目录：来源是 preset 包声明或�
 export function Extensions({ store, navigate, services }: ModuleProps) {
   const service = services?.agentCenter
   const [state, setState] = useState<Loadable<AgentCenterTeam>>(() => service ? { status: 'loading' } : { status: 'absent' })
+  const [source, setSource] = useState('')
+  const [readAt, setReadAt] = useState('')
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<'' | ExtensionKind>('')
 
@@ -22,7 +24,7 @@ export function Extensions({ store, navigate, services }: ModuleProps) {
     if (!service) { setState({ status: 'absent' }); return }
     setState(current => ({ status: 'loading', value: current.value }))
     void service.team()
-      .then(value => setState({ status: 'ready', value }))
+      .then(value => { setReadAt(new Date().toLocaleTimeString()); setState({ status: 'ready', value }) })
       .catch(error => setState(current => ({ status: 'error', value: current.value, error: error instanceof Error ? error.message : String(error) })))
   }, [service])
   useEffect(() => { load() }, [load])
@@ -31,10 +33,11 @@ export function Extensions({ store, navigate, services }: ModuleProps) {
   const sets = state.value?.extensions ?? []
   const rows = useMemo(() => extensionRows(sets, agents), [sets, agents])
   const filtered = useMemo(() => rows.filter(row => {
+    if (source && source !== row.source) return false
     if (kind && row.kind !== kind) return false
     const text = query.trim().toLowerCase()
     return !text || [row.name, row.source, ...row.agents.map(agent => agent.name)].some(value => value.toLowerCase().includes(text))
-  }), [rows, kind, query])
+  }), [rows, kind, query, source])
   const groups = extensionGroups(filtered)
   const counts = useMemo(() => extensionCatalogCounts(sets, rows), [sets, rows])
 
@@ -69,7 +72,12 @@ export function Extensions({ store, navigate, services }: ModuleProps) {
         <select aria-label="按扩展类型筛选" value={kind} onChange={event => setKind(event.target.value as '' | ExtensionKind)}>
           <option value="">全部类型</option><option value="skill">Skills</option><option value="plugin">插件</option><option value="tool">工具</option>
         </select>
-        {(query || kind) && <button onClick={() => { setQuery(''); setKind('') }}>清空筛选</button>}
+        <select aria-label="按扩展来源筛选" value={source} onChange={event => setSource(event.target.value)}>
+          <option value="">全部来源</option>
+          {Array.from(new Set(rows.map(row => row.source))).sort().map(item => <option value={item} key={item}>{item}</option>)}
+        </select>
+        {readAt && <small>最近读取 {readAt}</small>}
+        {(query || kind || source) && <button onClick={() => { setQuery(''); setKind(''); setSource('') }}>清空筛选</button>}
       </div>
 
       {state.status !== 'ready' && state.value && <p className="twb-muted">当前显示旧快照，等待重新读取。</p>}
@@ -79,7 +87,7 @@ export function Extensions({ store, navigate, services }: ModuleProps) {
         action={<button onClick={load}><RefreshCw size={14} />重新读取</button>}>
         <p>Host 未返回 Agent 扩展投影；本页不显示 0 或演示数据。</p>
       </Empty>}
-      {counts.agents !== null && filtered.length === 0 && <Empty title="没有匹配的扩展" action={<button onClick={() => { setQuery(''); setKind('') }}>清空筛选</button>}><p>当前筛选条件下没有扩展；清空后查看全部。</p></Empty>}
+      {counts.agents !== null && filtered.length === 0 && <Empty title="没有匹配的扩展" action={<button onClick={() => { setQuery(''); setKind(''); setSource('') }}>清空筛选</button>}><p>当前筛选条件下没有扩展；清空后查看全部。</p></Empty>}
 
       {groups.map(group => <section className="twb-ext-group" key={group.kind} aria-label={`${group.label}（${group.rows.length}）`}>
         <h3 className="twb-ext-group-head">{group.label}<span>{group.rows.length}</span></h3>
