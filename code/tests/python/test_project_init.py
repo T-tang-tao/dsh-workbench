@@ -1277,10 +1277,30 @@ def test_permission_helper_reenables_protected_dacl(tmp_path: Path):
         return completed.stdout
 
     account = os.environ.get("USERNAME", "")
-    assert "(I)" not in acl_lines(target)
+    # icacls also prints inherited mandatory labels from the SACL. Check DACL protection directly.
+    def dacl_protected():
+        import ctypes
+        from ctypes import wintypes
+
+        security = ctypes.WinDLL("advapi32", use_last_error=True)
+        dacl_information = 0x00000004
+        se_dacl_protected = 0x1000
+        needed = wintypes.DWORD()
+        security.GetFileSecurityW(str(target), dacl_information, None, 0, ctypes.byref(needed))
+        if not needed.value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        descriptor = ctypes.create_string_buffer(needed.value)
+        if not security.GetFileSecurityW(str(target), dacl_information, descriptor, needed, ctypes.byref(needed)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        control, revision = wintypes.WORD(), wintypes.DWORD()
+        if not security.GetSecurityDescriptorControl(descriptor, ctypes.byref(control), ctypes.byref(revision)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return bool(control.value & se_dacl_protected)
+
+    assert dacl_protected()
     assert project_init._restore_project_permissions(target) is True
     after = acl_lines(target)
-    assert "(I)" in after
+    assert not dacl_protected()
     if account:
         # icacls 把完全控制显示为 (F)；显式条目不带 (I) 前缀。
         explicit = [

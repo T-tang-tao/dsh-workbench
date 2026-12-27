@@ -100,7 +100,7 @@ def routing(monkeypatch, tmp_path):
         events.append(("delegate", context.generation))
         return args.operation, 0
 
-    def dispatch(name, payload=None, *options):
+    def dispatch(name, payload=None, *options, removed=False):
         argv = [name, "--workspace", str(tmp_path), "--project", "demo", *options]
         if payload:
             if name == "check" and payload.get("probe"):
@@ -108,9 +108,17 @@ def routing(monkeypatch, tmp_path):
             else:
                 monkeypatch.setattr(cli, "_read_payload", lambda: payload)
                 argv.append("--input")
+        # Early handlers are lazily imported and may bind resolve_project at import time.
+        if name not in EARLY and "--path" not in options:
+            def lookup(**kwargs):
+                context = resolve(**kwargs)
+                if removed and context.generation > 1:
+                    raise ValueError("project removed")
+                return context
+
+            monkeypatch.setattr(project, "resolve_project", lookup)
         return cli.dispatch(cli.parser().parse_args(argv), argv)
 
-    monkeypatch.setattr(project, "resolve_project", resolve)
     monkeypatch.setattr(io, "read_snapshot", lambda: boundary("snapshot"))
     monkeypatch.setattr(cli, "_retrying_lease", lease)
     monkeypatch.setattr(cli, "dispatch_project", handle)
@@ -156,17 +164,8 @@ def test_lease_dispatch_uses_fresh_registration(routing, name, payload):
 
 
 @pytest.mark.parametrize("name,payload", WRITING_CASES)
-def test_project_removed_before_lease_never_reaches_delegate(monkeypatch, routing, name, payload):
+def test_project_removed_before_lease_never_reaches_delegate(routing, name, payload):
     dispatch, events = routing
-    resolve = project.resolve_project
-
-    def removed(**kwargs):
-        context = resolve(**kwargs)
-        if context.generation > 1:
-            raise ValueError("project removed")
-        return context
-
-    monkeypatch.setattr(project, "resolve_project", removed)
     with pytest.raises(ValueError, match="project removed"):
-        dispatch(name, payload)
+        dispatch(name, payload, removed=True)
     assert events == ["resolve", "lease", "resolve", "exit"]
