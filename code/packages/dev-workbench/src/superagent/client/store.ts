@@ -117,16 +117,26 @@ export class SuperagentStore {
   private readonly listeners = new Set<() => void>()
   private refreshTimer?: ReturnType<typeof setTimeout>
   private noticeTimer?: ReturnType<typeof setTimeout>
-  /** 项目代次：每次 selectProject 自增。异步响应只有代次与项目都仍匹配时才能提交。 */
+  /** 选择代次：真实的工作区或项目身份变化才自增，同项目刷新不使当前操作失效。 */
   private projectEpoch = 0
+  private connectEpoch = 0
   private contextReadEpoch = 0
   private contextWriteEpoch = 0
 
-  /** 捕获当前项目选择代次；切走再切回也不能恢复过期操作。 */
-  projectGuard(): () => boolean {
-    const { projectId } = this.snapshotValue
+  /** 首次读取工作区前捕获选择代次；首次连接自动选择默认项目并不是用户切换。 */
+  selectionGeneration(): number { return this.projectEpoch }
+
+  selectionGuard(): () => boolean {
     const epoch = this.projectEpoch
-    return () => this.projectEpoch === epoch && this.snapshotValue.projectId === projectId
+    return () => this.projectEpoch === epoch
+  }
+
+  /** 捕获工作区与项目身份；切走再切回也不能恢复过期操作。 */
+  projectGuard(): () => boolean {
+    const { projectId, workspace } = this.snapshotValue
+    const sameSelection = this.selectionGuard()
+    return () => sameSelection() && this.snapshotValue.projectId === projectId
+      && this.snapshotValue.workspace?.workspaceRoot === workspace?.workspaceRoot
   }
 
   /** 任务选择代次：只有最后一次 select 的详情可以落地，避免乱序响应覆盖用户的新选择。 */
@@ -170,15 +180,24 @@ export class SuperagentStore {
    */
   async connect(force = false): Promise<void> {
     if (this.snapshotValue.workspace && !force) return
+    const request = ++this.connectEpoch
+    const sameSelection = this.selectionGuard()
     this.update({ loading: true, error: undefined })
     try {
       const workspace = await unwrap(this.api.workspace())
+      if (request !== this.connectEpoch) return
+      const previous = this.snapshotValue.workspace
       const current = this.snapshotValue.projectId
-      const projectId = current && workspace.projects.some(project => project.id === current) ? current : preferredProject(workspace)
-      if (current && current !== projectId) this.resetProject(projectId)
+      const workspaceChanged = !!previous && previous.workspaceRoot !== workspace.workspaceRoot
+      const projectId = !workspaceChanged && current && workspace.projects.some(project => project.id === current)
+        ? current : preferredProject(workspace)
+      const rootChanged = !!previous && current === projectId && previous.projects.find(project => project.id === current)?.projectRoot
+        !== workspace.projects.find(project => project.id === projectId)?.projectRoot
+      if (workspaceChanged || rootChanged || (current && current !== projectId)) this.resetProject(projectId, workspace)
       this.update({ workspace, projectId, loading: false })
     } catch (error) {
-      this.update({ loading: false, error: errorText(error) })
+      if (request !== this.connectEpoch) return
+      this.update({ loading: false, ...(sameSelection() ? { error: errorText(error) } : {}) })
     }
   }
 
@@ -186,17 +205,20 @@ export class SuperagentStore {
     if (!projectId) return
     // 面板里换项目等于工作台里换项目：写回同一个记忆键，刷新后两边都停在同一处。
     writeWorkbenchProject(this.snapshotValue.workspace?.workspaceRoot, projectId)
-    this.resetProject(projectId)
+    if (this.snapshotValue.projectId !== projectId) this.resetProject(projectId)
     await this.refresh()
   }
 
-  private resetProject(projectId: string): void {
+  private resetProject(projectId: string, workspace?: SuperagentWorkspaceView): void {
     // 新选择让此前所有在途读取失效：旧项目的 board/detail 与旧任务详情都不再属于当前上下文。
     this.projectEpoch += 1
     this.selectEpoch += 1
     this.refreshInFlight = undefined
+    if (this.refreshTimer !== undefined) { clearTimeout(this.refreshTimer); this.refreshTimer = undefined }
+    if (this.noticeTimer !== undefined) { clearTimeout(this.noticeTimer); this.noticeTimer = undefined }
     this.update({
-      projectId, detail: undefined, selectedTicketId: undefined, board: undefined, policy: undefined, runCenter: undefined,
+      ...(workspace ? { workspace } : {}),
+      projectId, creating: false, detail: undefined, selectedTicketId: undefined, board: undefined, policy: undefined, runCenter: undefined,
       policyLoading: true, policyError: undefined,
       workflow: undefined, tickets: [], contextItems: undefined, error: undefined,
       contextLoading: false, contextError: undefined, notice: undefined,
@@ -303,7 +325,7 @@ export class SuperagentStore {
     try {
       const detail = await unwrap(save())
       if (!current()) return false
-      if (detail.ticket.ticketId !== ticketId || (detail.ticket.projectId && detail.ticket.projectId !== projectId)) {
+      if (detail.ticket.ticketId !== ticketId || !this.ticketInCurrentProject(detail.ticket)) {
         throw new Error('上下文回执与当前任务不匹配，请刷新任务后核对')
       }
       this.update({ detail, selectedTicketId: ticketId, error: undefined })
@@ -360,8 +382,10 @@ export class SuperagentStore {
   async select(ticketId: string, notify = true): Promise<void> {
     // 每次选择拿一个代次号：响应回来时只有仍是最后一次选择、且项目没换，才允许写入。
     const epoch = ++this.selectEpoch
-    const projectId = this.snapshotValue.projectId
-    const current = (): boolean => epoch === this.selectEpoch && this.snapshotValue.projectId === projectId
+    const sameProject = this.projectGuard()
+    const current = (): boolean => epoch === this.selectEpoch && sameProject()
+    const previousDetail = this.snapshotValue.detail
+    const previousTicket = this.snapshotValue.selectedTicketId
     if (notify && this.snapshotValue.selectedTicketId !== ticketId) {
       ++this.contextWriteEpoch
       this.update({ selectedTicketId: ticketId, detail: undefined })
@@ -369,6 +393,12 @@ export class SuperagentStore {
     try {
       const detail = await unwrap(this.api.ticket(ticketId))
       if (!current()) return
+      if (detail.ticket.ticketId !== ticketId || !this.ticketInCurrentProject(detail.ticket)) {
+        const restore = previousDetail && previousDetail.ticket.ticketId === previousTicket && this.ticketInCurrentProject(previousDetail.ticket)
+        this.update({ detail: restore ? previousDetail : undefined, selectedTicketId: restore ? previousTicket : undefined,
+          error: '任务详情回执与当前项目或任务不匹配，请刷新后核对' })
+        return
+      }
       this.update({ detail, selectedTicketId: ticketId })
     } catch (error) {
       if (!current()) return
@@ -376,11 +406,22 @@ export class SuperagentStore {
     }
   }
 
-  /** 动作结束后刷新详情，但只在用户没有中途换任务时才把选择改回动作所属任务。 */
+  private ticketInCurrentProject(ticket: TicketView): boolean {
+    const { workspace, projectId } = this.snapshotValue
+    const projectRoot = workspace?.projects.find(project => project.id === projectId)?.projectRoot
+    return ticket.projectId === projectId && (!projectRoot || ticket.projectRoot === projectRoot)
+  }
+
+  /** 动作结果只刷新当前已选择任务；无选中任务也不能被过期回执抢占。 */
   private async selectIfSelected(ticketId: string): Promise<void> {
-    const selected = this.snapshotValue.selectedTicketId
-    if (selected && selected !== ticketId) return
+    if (this.snapshotValue.selectedTicketId !== ticketId) return
     await this.select(ticketId, false)
+  }
+
+  private async refreshSelection(ticketId: string, current: () => boolean): Promise<void> {
+    if (!current()) return
+    await this.refresh()
+    if (current()) await this.selectIfSelected(ticketId)
   }
 
   async loadPolicy(): Promise<ProjectPolicy | undefined> {
@@ -455,22 +496,24 @@ export class SuperagentStore {
   }
 
   async setTicketAutonomy(ticketId: string, autonomy: Autonomy): Promise<void> {
+    const current = this.projectGuard()
     try {
       await unwrap(this.api.setTicketAutonomy(ticketId, autonomy))
-      await this.refresh()
-      await this.selectIfSelected(ticketId)
+      await this.refreshSelection(ticketId, current)
     } catch (error) {
-      this.update({ error: errorText(error) })
+      if (current()) this.update({ error: errorText(error) })
     }
   }
 
   async orchestratorId(): Promise<string | undefined> {
     const projectId = this.snapshotValue.projectId
     if (!projectId) return undefined
+    const current = this.projectGuard()
     try {
-      return (await unwrap(this.api.orchestratorId(projectId))).sessionId
+      const result = await unwrap(this.api.orchestratorId(projectId))
+      return current() ? result.sessionId : undefined
     } catch (error) {
-      this.update({ error: errorText(error) })
+      if (current()) this.update({ error: errorText(error) })
       return undefined
     }
   }
@@ -478,11 +521,12 @@ export class SuperagentStore {
   async ensureOrchestrator(sessionId = ''): Promise<string | undefined> {
     const projectId = this.snapshotValue.projectId
     if (!projectId) return undefined
+    const current = this.projectGuard()
     try {
       const result = await unwrap(this.api.ensureOrchestrator(projectId, sessionId))
-      return result.sessionId
+      return current() ? result.sessionId : undefined
     } catch (error) {
-      this.update({ error: errorText(error) })
+      if (current()) this.update({ error: errorText(error) })
       return undefined
     }
   }
@@ -490,6 +534,7 @@ export class SuperagentStore {
   async create(input: { title: string; goal: string; stages: TicketView['stages'][number]['name'][]; acceptance: string }): Promise<TicketView | undefined> {
     const projectId = this.snapshotValue.projectId
     if (!projectId) return undefined
+    const current = this.projectGuard()
     this.update({ creating: true, error: undefined })
     try {
       const ticket = await unwrap(this.api.createTicket({
@@ -506,12 +551,13 @@ export class SuperagentStore {
           instruction: input.goal,
         })),
       }))
+      if (!current()) return ticket
       this.update({ creating: false })
       await this.refresh()
-      await this.select(ticket.ticketId)
+      if (current() && this.ticketInCurrentProject(ticket)) await this.select(ticket.ticketId)
       return ticket
     } catch (error) {
-      this.update({ creating: false, error: errorText(error) })
+      if (current()) this.update({ creating: false, error: errorText(error) })
       return undefined
     }
   }
@@ -522,8 +568,9 @@ export class SuperagentStore {
    * the board being mounted or on the currently selected project.
    */
   async createFromDraft(input: CreateTicketInput): Promise<TicketView> {
+    const current = this.projectGuard()
     const ticket = await unwrap(this.api.createTicket(input))
-    await this.refresh().catch(() => undefined)
+    if (current() && this.ticketInCurrentProject(ticket)) await this.refresh().catch(() => undefined)
     return ticket
   }
 
@@ -545,8 +592,9 @@ export class SuperagentStore {
 
   /** Starts a Ticket created from a draft card; the card shows the id if this fails. */
   async startTicket(ticketId: string): Promise<TicketView> {
+    const current = this.projectGuard()
     const ticket = await unwrap(this.api.startTicket(ticketId))
-    await this.refresh().catch(() => undefined)
+    if (current() && this.ticketInCurrentProject(ticket)) await this.refresh().catch(() => undefined)
     return ticket
   }
 
@@ -561,9 +609,9 @@ export class SuperagentStore {
 
   async confirmScenarioReplan(input: ScenarioReplanInput & { confirmation: string }): Promise<TicketView> {
     if (!this.api.confirmScenarioReplan) throw new Error('当前宿主不支持场景计划确认')
+    const current = this.projectGuard()
     const ticket = await unwrap(this.api.confirmScenarioReplan(input))
-    await this.refresh().catch(() => undefined)
-    await this.selectIfSelected(ticket.ticketId).catch(() => undefined)
+    if (current() && this.ticketInCurrentProject(ticket)) await this.refreshSelection(ticket.ticketId, current).catch(() => undefined)
     return ticket
   }
 
@@ -573,92 +621,88 @@ export class SuperagentStore {
    * 而不是只留一条页面级错误、按钮永远停在处理中。
    */
   async action(name: 'start' | 'continue' | 'pause' | 'resume' | 'cancel', ticketId: string): Promise<string | undefined> {
-    const projectId = this.snapshotValue.projectId
+    const current = this.projectGuard()
     try {
       const ticket = name === 'start' ? await unwrap(this.api.startTicket(ticketId))
         : name === 'continue' ? await unwrap(this.api.continueTicket(ticketId))
           : name === 'pause' ? await unwrap(this.api.pauseTicket(ticketId))
             : name === 'resume' ? await unwrap(this.api.resumeTicket(ticketId))
               : await unwrap(this.api.cancelTicket(ticketId))
-      await this.refresh()
-      await this.selectIfSelected(ticket.ticketId)
+      await this.refreshSelection(ticket.ticketId, current)
       return undefined
     } catch (error) {
       const text = errorText(error)
       // 切换项目后旧任务的失败不该出现在新项目的看板上。
-      if (this.snapshotValue.projectId === projectId) this.update({ error: text })
+      if (current()) this.update({ error: text })
       return text
     }
   }
 
   async recheckDirectoryStepReport(ticketId: string, evalId: string): Promise<string | undefined> {
     if (!this.api.recheckDirectoryStepReport) return "当前工作台不支持复核已有报告"
-    const projectId = this.snapshotValue.projectId
+    const current = this.projectGuard()
     try {
       await unwrap(this.api.recheckDirectoryStepReport(ticketId, evalId))
-      await this.refresh()
-      await this.selectIfSelected(ticketId)
+      await this.refreshSelection(ticketId, current)
     } catch (error) {
-      if (this.snapshotValue.projectId === projectId) return errorText(error)
+      if (current()) return errorText(error)
     }
   }
 
   async retry(ticketId: string, mode: 'new-session' | 'reassign' | 'resume'): Promise<string | undefined> {
-    const projectId = this.snapshotValue.projectId
+    const current = this.projectGuard()
     try {
       await unwrap(this.api.retryTicket(ticketId, mode))
-      await this.refresh()
-      await this.selectIfSelected(ticketId)
+      await this.refreshSelection(ticketId, current)
       return undefined
     } catch (error) {
       const text = errorText(error)
-      if (this.snapshotValue.projectId === projectId) this.update({ error: text })
+      if (current()) this.update({ error: text })
       return text
     }
   }
 
   /** 人工启动独立审核；它只派发固定 Reviewer，不提交审核结论，也不代替最终验收。 */
   async startReview(ticketId: string, targetKind: ReviewTargetKind): Promise<string | undefined> {
-    const projectId = this.snapshotValue.projectId
+    const current = this.projectGuard()
     try {
       await unwrap(this.api.startReview(ticketId, targetKind))
-      await this.refresh()
-      await this.selectIfSelected(ticketId)
+      await this.refreshSelection(ticketId, current)
       return undefined
     } catch (error) {
       const text = errorText(error)
-      if (this.snapshotValue.projectId === projectId) this.update({ error: text })
+      if (current()) this.update({ error: text })
       return text
     }
   }
 
   async decide(ticketId: string, decision: 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE', note: string): Promise<void> {
+    const current = this.projectGuard()
     try {
       await unwrap(this.api.decideTicket(ticketId, decision, note))
-      await this.refresh()
-      await this.selectIfSelected(ticketId)
+      await this.refreshSelection(ticketId, current)
     } catch (error) {
-      this.update({ error: errorText(error) })
+      if (current()) this.update({ error: errorText(error) })
     }
   }
 
   async decideApproval(ticketId: string, approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket'): Promise<void> {
+    const current = this.projectGuard()
     try {
       await unwrap(this.api.decideApproval(approvalId, approve, scope, 'ui'))
-      await this.refresh()
-      await this.selectIfSelected(ticketId)
+      await this.refreshSelection(ticketId, current)
     } catch (error) {
-      this.update({ error: errorText(error) })
+      if (current()) this.update({ error: errorText(error) })
     }
   }
 
   async fail(ticketId: string, reason: string): Promise<void> {
+    const current = this.projectGuard()
     try {
       await unwrap(this.api.failTicket(ticketId, reason))
-      await this.refresh()
-      await this.selectIfSelected(ticketId)
+      await this.refreshSelection(ticketId, current)
     } catch (error) {
-      this.update({ error: errorText(error) })
+      if (current()) this.update({ error: errorText(error) })
     }
   }
 }

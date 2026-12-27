@@ -10,6 +10,7 @@
  * 用法：node tools/install-smoke.mjs [--tgz <path>] [--previous <path>] [--skip-runtime] [--keep]
  */
 import { defaultHostVersion, preparePackages, runInstallCycle, seedProtectedAssets } from './install-cycle.mjs'
+import { probeRuntimeInBrowser, runtimeProbeBrowser } from './install-runtime-probe.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises'
@@ -37,7 +38,6 @@ const work = join(repoRoot, 'tmp', 'install-smoke', stamp)
 const home = join(work, 'home')
 const dshHome = join(home, '.dsh')
 const userData = join(home, '.dsh', 'dsh-workbench', 'project')
-const runtimeState = join(home, '.dsh', 'dsh-workbench', 'runtime', 'state.json')
 const dshInstall = join(work, 'dsh-cli')
 const env = {
   ...process.env,
@@ -184,34 +184,7 @@ async function startWeb(bin) {
   if (!response.ok) throw new Error(`DSH Web 返回 HTTP ${response.status}`)
   if (body.length < 500) throw new Error(`DSH Web 页面内容异常：${body.length} 字节`)
   log(`DSH Web 可访问（HTTP ${response.status}，${body.length} 字节）`)
-  return { child, url }
-}
-
-async function waitRuntime(timeout) {
-  if (skipRuntime) return { skipped: true }
-  const deadline = Date.now() + timeout
-  let lastPhase = ''
-  while (Date.now() < deadline) {
-    if (existsSync(runtimeState)) {
-      let state
-      try { state = JSON.parse(await readFile(runtimeState, 'utf8')) } catch { state = undefined }
-      if (state?.phase && state.phase !== lastPhase) {
-        lastPhase = state.phase
-        log(`Runtime ${state.state} / ${state.phase}${typeof state.progress === 'number' ? ` ${state.progress}%` : ''}`)
-      }
-      if (state?.state === 'ready' && state.executable && existsSync(state.executable)) {
-        log(`Runtime ready：Python ${state.pythonVersion || '?'}，${state.executable}`)
-        return state
-      }
-      if (state?.state === 'failed') {
-        const logPath = state.logPath
-        const tail = logPath && existsSync(logPath) ? (await readFile(logPath, 'utf8')).slice(-4000) : ''
-        throw new Error(`Runtime 准备失败 [${state.errorCode || '?'}] ${state.error || ''}\n${tail}`)
-      }
-    }
-    await new Promise(resolveWait => setTimeout(resolveWait, 3000))
-  }
-  throw new Error(`等待 Runtime 就绪超时（${timeout}ms）`)
+  return { child, url: new URL('./', url).href, cookie }
 }
 
 async function assertPluginInstalled(bin, expected) {
@@ -245,6 +218,7 @@ async function main() {
     'sample/docs/SMOKE.md': '# Protected example project\n',
     'sample/reports/SMOKE.json': '{"result":"historical-smoke-fixture"}\n',
   })
+  if (!skipRuntime) runtimeProbeBrowser() // Fail early, before installing any test profile.
   const tgz = await locatePackage()
   const plan = preparePackages(tgz, option('--previous'), join(work, 'archives'), DSH_VERSION)
   log(`插件包：${tgz}`)
@@ -267,9 +241,15 @@ async function main() {
       await removePlugin(bin)
       await assertPluginInstalled(bin, false)
     },
-    async bootAndStop(installed) {
+    skipRuntime,
+    async bootAndStop(installed, boot) {
       const web = await startWeb(bin)
-      try { if (installed) await waitRuntime(runtimeTimeout) }
+      try {
+        if (installed && !skipRuntime) return await probeRuntimeInBrowser({
+          work, url: web.url, cookie: web.cookie, boot, timeout: runtimeTimeout,
+          hostAlive: () => web.child.exitCode === null && web.child.signalCode === null, stop: stopWeb, log,
+        })
+      }
       finally { await stopWeb(web.child) }
     },
     checkData,

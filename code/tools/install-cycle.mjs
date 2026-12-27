@@ -1,9 +1,9 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { compareInstalledArchive, materializeImmutableArchive } from './package-integrity.mjs'
+import { archivePayloadHash, compareInstalledArchive, materializeImmutableArchive } from './package-integrity.mjs'
 
 export const defaultHostVersion = JSON.parse(readFileSync(
   new URL('../packages/dev-workbench/package.json', import.meta.url), 'utf8',
@@ -19,11 +19,11 @@ export function preparePackages(candidatePath, previousPath, directory, hostVers
     if (pkg.name !== 'dsh-dev-workbench' || !pkg.version || pkg.engines?.dsh !== hostVersion) {
       throw new Error('插件名称、版本或宿主不匹配 ' + path + ' / DSH ' + hostVersion)
     }
-    return { ...immutable, version: pkg.version }
+    return { ...immutable, version: pkg.version, payloadHash: archivePayloadHash(immutable.packagePath) }
   }
   const candidate = prepare(candidatePath)
   const previous = previousPath && prepare(previousPath)
-  if (previous && previous.packageHash === candidate.packageHash) throw new Error('上一个包与候选包内容相同')
+  if (previous && previous.payloadHash === candidate.payloadHash) throw new Error('上一个包与候选包内容相同')
   return previous
     ? [['baseline', previous], ['upgrade', candidate], ['reinstall', candidate], ['rollback', previous], ['upgrade-again', candidate]]
     : [['install', candidate], ['reinstall', candidate]]
@@ -32,6 +32,18 @@ export function preparePackages(candidatePath, previousPath, directory, hostVers
 function verifyHash(pkg) {
   const hash = createHash('sha256').update(readFileSync(pkg.packagePath)).digest('hex')
   if (hash !== pkg.packageHash) throw new Error('归档内容已变化 ' + pkg.packagePath)
+}
+
+/** A ready file from an earlier boot is not a receipt. The authenticated live Host
+ * must report its own successful managed runtime check after this boot began. */
+export function assertRuntimeReceipt(status, { version, bootStartedAt }) {
+  const checkedAt = Date.parse(status?.lastCheckedAt ?? '')
+  if (status?.state !== 'ready' || status.phase !== 'idle' || status.version !== version
+    || status.managed !== true || status.warning || !status.executable || !existsSync(status.executable)
+    || !Number.isFinite(checkedAt) || checkedAt < bootStartedAt || checkedAt > Date.now()) {
+    throw new Error('当前宿主 Runtime 未提供同版本、本轮启动后的有效就绪回执')
+  }
+  return status
 }
 
 export async function runInstallCycle(plan, profile) {
@@ -49,9 +61,16 @@ export async function runInstallCycle(plan, profile) {
     const { fileCount, mismatches } = compareInstalledArchive(pkg.packagePath, profile.installedRoot)
     if (mismatches.length) throw new Error('安装内容与归档不一致 ' + mismatches.slice(0, 8).join(', '))
     await profile.checkData()
-    await profile.bootAndStop(true)
+    const boot = { version: pkg.version, bootStartedAt: Date.now() }
+    const runtime = await profile.bootAndStop(true, boot)
+    if (!profile.skipRuntime) assertRuntimeReceipt(runtime, boot)
+    // Do not let a corrupted payload disappear unobserved during the next remove/add.
+    const postBoot = compareInstalledArchive(pkg.packagePath, profile.installedRoot)
+    if (postBoot.mismatches.length) throw new Error('启动后安装内容与归档不一致 ' + postBoot.mismatches.slice(0, 8).join(', '))
+    verifyHash(pkg)
     await profile.checkData()
-    results.push({ step, version: pkg.version, sha256: pkg.packageHash, fileCount })
+    results.push({ step, version: pkg.version, sha256: pkg.packageHash, payloadSha256: pkg.payloadHash, fileCount,
+      runtime: profile.skipRuntime ? 'skipped' : { state: runtime.state, version: runtime.version, lastCheckedAt: runtime.lastCheckedAt } })
   }
   profile.begin('uninstall')
   await profile.remove()

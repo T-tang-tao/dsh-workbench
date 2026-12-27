@@ -182,3 +182,39 @@ it.skipIf(!existsSync(browser))('retries only the retained initialization conver
     }))
   } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
 }, 25_000)
+
+it.skipIf(!existsSync(browser))('never renders a released A1 reference during an A to B to A retain roundtrip', async () => {
+  const scratch = join(root, '..', 'tmp', 'review-remediation-d5ff1771', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'session-aba-'))
+  try {
+    const bundle = await build({ stdin: { loader: 'jsx', resolveDir: join(root, 'packages/dev-workbench'), contents: `
+      import React from 'react'; import {createRoot} from 'react-dom/client'
+      import {WorkConversation} from './src/superagent/client/ImmersiveProgress.tsx'
+      const retained=[], released=[], pending=[], shown=[]; let creates=0,prompts=0;
+      const sessions={create(){creates++},prompt(){prompts++},retain(id){
+        const index=retained.push(id)-1;
+        const ref={sessionId:id,index,ready:new Promise(resolve=>pending.push(resolve)),release(){released.push(index)}};
+        return ref
+      }};
+      const root=createRoot(document.querySelector('main'));
+      const Provider=({session,children})=>{shown.push(session.index);return <section data-reference={session.index}>{children}</section>}
+      const render=id=>root.render(<WorkConversation sessionId={id} sessions={sessions} SessionProvider={Provider} renderConversation={()=>'native conversation'}/>);
+      const tick=()=>new Promise(resolve=>setTimeout(resolve,70));
+      const visible=()=>document.querySelector('[data-reference]')?.getAttribute('data-reference')??null;
+      async function test(){render('A');await tick();pending[0]();await tick();const first=visible();
+        render('B');await tick();const bBefore=visible();render('A');await tick();const aBefore=visible();
+        pending[1]();await tick();const afterOldB=visible();pending[2]();await tick();const last=visible();root.unmount();
+        document.querySelector('pre').textContent=JSON.stringify({first,bBefore,aBefore,afterOldB,last,retained,released,shown,creates,prompts})}
+      test().catch(e=>document.querySelector('pre').textContent=JSON.stringify({error:String(e)}))
+    ` }, platform:'browser', bundle:true, format:'iife', write:false })
+    const file=join(home,'session.html')
+    await writeFile(file,'<!doctype html><meta charset="utf-8"><main></main><pre></pre><script>'+bundle.outputFiles[0].text+'</script>')
+    const { stdout }=await promisify(execFile)(browser,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions',
+      '--virtual-time-budget=3000','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(file).href],
+      {encoding:'utf8',timeout:20000,maxBuffer:5000000,windowsHide:true})
+    expect(JSON.parse(stdout.match(/<pre>(.*?)<\/pre>/)?.[1]??'{}')).toEqual({
+      first:'0',bBefore:null,aBefore:null,afterOldB:null,last:'2',retained:['A','B','A'],released:[0,1,2],shown:[0,2],creates:0,prompts:0,
+    })
+  } finally { await rm(home,{recursive:true,force:true,maxRetries:3}) }
+},25000)

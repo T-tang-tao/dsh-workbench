@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { SuperagentStore, type SuperagentApi } from '../../src/superagent/client/store.ts'
+import { sendToOrchestrator, type SuperagentServices } from '../../src/superagent/client/session.ts'
 import type {
   BoardView, ProjectPolicy, ProjectWorkflow, SuperagentWorkspaceView, TicketDetailView, TicketView,
 } from '../../src/superagent/shared/api.ts'
@@ -25,8 +26,8 @@ const workspace = (): SuperagentWorkspaceView => ({
   workspaceRoot: '/work',
   selectedProjectId: 'p1',
   projects: [
-    { id: 'p1', name: '项目一', root: '/work/p1' },
-    { id: 'p2', name: '项目二', root: '/work/p2' },
+    { id: 'p1', name: '项目一', projectRoot: '/work/p1' },
+    { id: 'p2', name: '项目二', projectRoot: '/work/p2' },
   ],
 } as unknown as SuperagentWorkspaceView)
 
@@ -50,8 +51,8 @@ const policy: ProjectPolicy = {
   maxAttempts: 3, maxReviewRetries: 2, maxTestRetries: 2, timeoutMinutes: 120, revision: 7,
 }
 
-const detail = (ticketId: string): TicketDetailView => ({
-  ticket: { ticketId },
+const detail = (ticketId: string, projectId = 'p1', projectRoot = '/work/' + projectId): TicketDetailView => ({
+  ticket: { ticketId, projectId, projectRoot },
   assignments: [],
   sessions: [],
   reports: [],
@@ -64,7 +65,7 @@ const detail = (ticketId: string): TicketDetailView => ({
   notifications: [],
 } as unknown as TicketDetailView)
 
-const ticketView = (ticketId: string): TicketView => ({ ticketId } as unknown as TicketView)
+const ticketView = (ticketId: string, projectId = 'p1'): TicketView => ({ ticketId, projectId, projectRoot: '/work/' + projectId } as unknown as TicketView)
 
 function api(overrides: Partial<SuperagentApi> = {}): SuperagentApi {
   const base: SuperagentApi = {
@@ -363,5 +364,136 @@ describe('project policy saves stay revision-safe and expose host errors', () =>
     for (const args of calls) {
       expect(args[2]).toBe(7)
     }
+  })
+})
+
+describe('independent review: workspace and orchestrator operation scope', () => {
+  function services(): { service: SuperagentServices; prompts: string[] } {
+    const prompts: string[] = []
+    return { prompts, service: {
+      uiWorkspace: { openSession: () => {}, openWorkspace: async () => {} },
+      workspaces: { create: async () => ({ workspaceId: 'ws' }), sessionState: () => ({ archived: new Set(), pinned: new Set() }), unarchiveSession: async () => {}, pinSession: async () => {} },
+      sessions: { create: async input => input.sessionId!, refresh: async () => {}, rename: async () => {},
+        prompt: async (session, text) => { prompts.push(session + ':' + text) } },
+      openBoardTab: () => {}, openConversation: () => {},
+    } }
+  }
+
+  it('preserves the current dialog generation when a same-project requirement is sent', async () => {
+    const store = new SuperagentStore(api())
+    const { service, prompts } = services()
+    await store.connect()
+    const sameDialog = store.projectGuard()
+    await sendToOrchestrator(store, service, 'p1', 'requirement draft')
+    expect(prompts).toEqual(['orchestrator:p1:requirement draft'])
+    expect(sameDialog()).toBe(true)
+  })
+
+  it.each(['success', 'failure'] as const)('discards old context %s across workspaces with the same project ID', async outcome => {
+    const old = deferred<Awaited<ReturnType<SuperagentApi['workbenchContext']>>>()
+    let root = '/work'
+    const store = new SuperagentStore(api({
+      workspace: async () => ok({ ...workspace(), workspaceRoot: root }),
+      workbenchContext: () => old.promise,
+    }))
+    await store.connect()
+    const oldProject = store.projectGuard()
+    const loading = store.loadContext(true)
+    root = '/different-workspace'
+    await store.connect(true)
+    expect(store.snapshot().projectId).toBe('p1')
+    expect(store.snapshot().workspace?.workspaceRoot).toBe(root)
+    old.resolve(outcome === 'success' ? ok([{ kind: 'requirement', id: 'old', title: 'old', summary: '' }]) : fail('old failure'))
+    await loading
+    expect(oldProject()).toBe(false)
+    expect(store.snapshot().contextItems).toBeUndefined()
+    expect(store.snapshot().contextError).toBeUndefined()
+    expect(store.snapshot().contextLoading).toBe(false)
+  })
+
+  it('retains only the most recent workspace response if connect calls resolve in reverse order', async () => {
+    let calls = 0
+    const earlier = deferred<RemoteResult<SuperagentWorkspaceView>>()
+    const latest = deferred<RemoteResult<SuperagentWorkspaceView>>()
+    const store = new SuperagentStore(api({ workspace: () => ++calls === 1 ? earlier.promise : latest.promise }))
+    const first = store.connect(true)
+    const second = store.connect(true)
+    latest.resolve(ok({ ...workspace(), workspaceRoot: '/new' }))
+    await second
+    earlier.resolve(ok({ ...workspace(), workspaceRoot: '/old' }))
+    await first
+    expect(store.snapshot().workspace?.workspaceRoot).toBe('/new')
+  })
+
+  it('does not reselect a delayed target after the user changes project during list reload', async () => {
+    const reload = deferred<RemoteResult<SuperagentWorkspaceView>>()
+    let calls = 0
+    const store = new SuperagentStore(api({ workspace: async () => ++calls === 1 ? ok(workspace()) : reload.promise }))
+    const { service, prompts } = services()
+    await store.connect()
+    const result = sendToOrchestrator(store, service, 'fresh', 'old draft')
+    const rejected = expect(result).rejects.toThrow('项目已切换')
+    await store.selectProject('p2')
+    const current = workspace()
+    reload.resolve(ok({ ...current, projects: [...current.projects, { id: 'fresh', name: 'Fresh', projectRoot: '/fresh' }] }))
+    await rejected
+    expect(store.snapshot().projectId).toBe('p2')
+    expect(prompts).toEqual([])
+  })
+
+  it.each(['orchestratorId', 'ensureOrchestrator'] as const)('ignores a delayed %s failure after a project round trip', async method => {
+    const pending = deferred<RemoteResult<any>>()
+    const store = new SuperagentStore(api({ [method]: () => pending.promise }))
+    await store.connect()
+    const request = method === 'orchestratorId' ? store.orchestratorId() : store.ensureOrchestrator('old')
+    await store.selectProject('p2')
+    await store.selectProject('p1')
+    pending.resolve(fail('old binding error'))
+    expect(await request).toBeUndefined()
+    expect(store.snapshot().error).toBeUndefined()
+  })
+})
+describe('independent review: late ticket actions and mismatched details', () => {
+  it.each(['id', 'project', 'root'] as const)('rejects a detail whose %s does not match the selected project and requested ticket', async mismatch => {
+    const store = new SuperagentStore(api({
+      ticket: async id => ok(id === 'A' ? detail(id) : detail(mismatch === 'id' ? 'stale' : id,
+        mismatch === 'project' ? 'p2' : 'p1', mismatch === 'root' ? '/different/p1' : mismatch === 'project' ? '/work/p2' : '/work/p1')),
+    }))
+    await store.connect()
+    await store.select('A')
+    await store.select('B')
+    expect(store.snapshot().selectedTicketId).toBe('A')
+    expect(store.snapshot().detail?.ticket.ticketId).toBe('A')
+    expect(store.snapshot().error).toMatch(/不匹配/)
+  })
+
+  it.each(['different', 'roundtrip'] as const)('does not select a completed old ticket after %s project selection', async route => {
+    const pending = deferred<RemoteResult<TicketView>>()
+    const reads: string[] = []
+    const store = new SuperagentStore(api({
+      continueTicket: () => pending.promise,
+      ticket: async id => { reads.push(id); return ok(detail(id)) },
+    }))
+    await store.connect()
+    const action = store.action('continue', 'old')
+    await store.selectProject('p2')
+    if (route === 'roundtrip') await store.selectProject('p1')
+    pending.resolve(ok(ticketView('old')))
+    expect(await action).toBeUndefined()
+    expect(store.snapshot().selectedTicketId).toBeUndefined()
+    expect(store.snapshot().detail).toBeUndefined()
+    expect(reads).toEqual([])
+  })
+
+  it('does not expose an old action failure after switching away and back', async () => {
+    const pending = deferred<RemoteResult<TicketView>>()
+    const store = new SuperagentStore(api({ continueTicket: () => pending.promise }))
+    await store.connect()
+    const action = store.action('continue', 'old')
+    await store.selectProject('p2')
+    await store.selectProject('p1')
+    pending.resolve(fail('old action error'))
+    expect(await action).toBe('old action error')
+    expect(store.snapshot().error).toBeUndefined()
   })
 })

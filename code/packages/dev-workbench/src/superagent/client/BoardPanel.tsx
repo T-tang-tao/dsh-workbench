@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type {
   AgentView, AttachContextInput, Autonomy, BoardView, NextAction, ProjectPolicy, StageName, TaskWorkflow,
   TicketStatus, WorkflowNode, WorkbenchContextItem, WorkspaceCapabilities, WorkScenarioDraft,
@@ -66,10 +66,12 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
   // 切换项目要重开主控会话，期间禁用选择器，避免连点切换互相打断。
   const [switching, setSwitching] = useState(false)
 
-  const [boundProject, setBoundProject] = useState<string>()
+  const [boundRoute, setBoundRoute] = useState<{ workId: string; sessionId: string; projectId: string }>()
+  const boundProject = boundRoute && boundRoute.workId === workId && boundRoute.sessionId === sessionId ? boundRoute.projectId : undefined
   const [workRouteState, setWorkRouteState] = useState<'loading' | 'unavailable' | 'ready'>('loading')
   useEffect(() => {
     let current = true
+    if (workId) { setBoundRoute(undefined); setWorkRouteState('loading') }
     void (async () => {
       try {
         await store.connect()
@@ -79,7 +81,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
         if (!current) return
         if (!projectId) { setWorkRouteState('unavailable'); return }
         if (store.snapshot().projectId !== projectId) await store.selectProject(projectId)
-        if (current) { setBoundProject(projectId); setWorkRouteState('ready') }
+        if (current) { setBoundRoute({ workId, sessionId, projectId }); setWorkRouteState('ready') }
       } catch {
         if (current && workId) setWorkRouteState('unavailable')
       }
@@ -133,22 +135,42 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
     if (!workId || workRouteState !== 'ready' || project?.id !== boundProject || !activeTicketId || snap.selectedTicketId === activeTicketId) return
     void store.select(activeTicketId)
   }, [workId, workRouteState, project?.id, boundProject, activeTicketId, snap.selectedTicketId, store])
-  const [draft, setDraft] = useState<WorkScenarioDraft | null>(null)
+  // 每次 Work、会话或项目身份切换都使用独立草稿作用域，不能复用同名草稿或晚到回执。
+  const projectGeneration = store.selectionGeneration()
+  const draftScope = useMemo(() => ({ workId, sessionId, boundProject, workRouteState, store, workDraftService,
+    projectId: snap.projectId, workspaceRoot: snap.workspace?.workspaceRoot, projectGeneration }),
+  [workId, sessionId, boundProject, workRouteState, store, workDraftService, snap.projectId, snap.workspace?.workspaceRoot, projectGeneration])
+  const draftScopeRef = useRef<typeof draftScope | undefined>(undefined)
+  const [draft, setDraft] = useState<{ scope: typeof draftScope; item: WorkScenarioDraft } | null>(null)
   const [draftClosed, setDraftClosed] = useState<string>()
   const [draftNotice, setDraftNotice] = useState('')
   const [draftBusy, setDraftBusy] = useState(false)
-  const draftSubmitting = useRef(false)
-  const confirmedDraft = useRef<string | undefined>(undefined)
+  const draftSubmitting = useRef<{ scope: typeof draftScope; draftId: string } | undefined>(undefined)
+  const confirmedDraft = useRef<{ scope: typeof draftScope; draftId: string } | undefined>(undefined)
+  useLayoutEffect(() => {
+    draftScopeRef.current = draftScope
+    draftSubmitting.current = undefined
+    confirmedDraft.current = undefined
+    setDraftBusy(false)
+    setDraftNotice('')
+    setDraftClosed(undefined)
+    return () => { if (draftScopeRef.current === draftScope) draftScopeRef.current = undefined }
+  }, [draftScope])
   useEffect(() => {
-    if (!workId || !workDraftService || !boundProject || workRouteState !== 'ready') return
+    if (!workId || !workDraftService || !boundProject || workRouteState !== 'ready' || snap.projectId !== boundProject) return
     let live = true
     let reading = false
+    const sameProject = store.projectGuard()
     async function load() {
       if (!live || reading || document.visibilityState === 'hidden') return
       reading = true
       try {
         const item = await workDraftService!.scenarioDraft(workId!)
-        if (live) setDraft(item && item.projectId === boundProject && item.draftId !== confirmedDraft.current ? item : null)
+        const confirmed = confirmedDraft.current
+        if (live && sameProject() && draftScopeRef.current === draftScope) {
+          setDraft(item && item.projectId === boundProject
+            && !(confirmed?.scope === draftScope && item.draftId === confirmed.draftId) ? { scope: draftScope, item } : null)
+        }
       } catch {
         // A refresh failure should not replace an already displayed draft.
       } finally { reading = false }
@@ -156,26 +178,37 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
     void load()
     const timer = window.setInterval(() => { void load() }, 2000)
     return () => { live = false; window.clearInterval(timer) }
-  }, [workId, workDraftService, boundProject, workRouteState])
-  const visibleDraft = draft?.projectId === boundProject ? draft : null
+  }, [draftScope])
+  const visibleDraft = draft?.scope === draftScope && draft.item.projectId === boundProject ? draft.item : null
+  const visibleDraftId = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => { visibleDraftId.current = visibleDraft?.draftId }, [visibleDraft?.draftId, draftScope])
   const showingDraft = !!visibleDraft && draftClosed !== visibleDraft.draftId
   async function confirmVisibleDraft() {
     if (!workId || !workDraftService || !visibleDraft || draftSubmitting.current || visibleDraft.preview.resolution === 'blocked') return
-    draftSubmitting.current = true
+    const submission = { scope: draftScope, draftId: visibleDraft.draftId }
+    draftSubmitting.current = submission
+    const sameProject = store.projectGuard()
+    const previousTicket = store.snapshot().selectedTicketId
+    const current = () => sameProject() && draftScopeRef.current === draftScope && draftSubmitting.current === submission
+      && (!visibleDraftId.current || visibleDraftId.current === submission.draftId)
     setDraftBusy(true)
     setDraftNotice('')
     try {
-      const { ticketId } = await workDraftService.confirmScenarioDraft(workId, visibleDraft.draftId)
-      confirmedDraft.current = visibleDraft.draftId
+      const { ticketId } = await workDraftService.confirmScenarioDraft(workId, submission.draftId)
+      if (!current()) return
+      confirmedDraft.current = submission
       setDraft(null)
       await store.refresh()
-      await store.select(ticketId)
-      setDraftNotice('已建单，尚未启动。请查看任务的下一步。')
+      if (!current()) return
+      if (store.snapshot().selectedTicketId === previousTicket) await store.select(ticketId)
+      if (current()) setDraftNotice('已建单，尚未启动。请查看任务的下一步。')
     } catch (error) {
-      setDraftNotice(error instanceof Error ? error.message : String(error))
+      if (current()) setDraftNotice(error instanceof Error ? error.message : String(error))
     } finally {
-      draftSubmitting.current = false
-      setDraftBusy(false)
+      if (draftSubmitting.current === submission) {
+        draftSubmitting.current = undefined
+        if (draftScopeRef.current === draftScope) setDraftBusy(false)
+      }
     }
   }
 

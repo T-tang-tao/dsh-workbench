@@ -1,4 +1,4 @@
-import React, { useEffect, useState, type ReactNode } from 'react'
+import React, { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { SessionAreaProps } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ISessions, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import { value, type WorkbenchRemote } from '../../client/api.js'
@@ -40,10 +40,12 @@ type Props = {
 
 export function WorkConversation({ sessionId, sessions, SessionProvider, renderConversation }: Pick<Props, 'sessions' | 'SessionProvider' | 'renderConversation'> & { sessionId: string }) {
   const [attempt, setAttempt] = useState(0)
-  const [result, setResult] = useState<{ sessionId: string; sessions: ISessions; attempt: number; reference?: SessionReference }>()
+  // 每次进入会话拥有独立生命周期身份。即使 A→B→A 的参数相同，A1 已释放、A2 尚未就绪，
+  // 也不能重新将 A1 的引用交给宿主 SessionProvider。
+  const scope = useMemo(() => ({ sessionId, sessions, attempt }), [sessionId, sessions, attempt])
+  const [result, setResult] = useState<{ scope: typeof scope; reference?: SessionReference }>()
   useEffect(() => {
     const lifetime = new AbortController()
-    const scope = { sessionId, sessions, attempt }
     let held: SessionReference | undefined
     const release = () => {
       const current = held
@@ -53,22 +55,22 @@ export function WorkConversation({ sessionId, sessions, SessionProvider, renderC
     const fail = () => {
       if (lifetime.signal.aborted) return
       release()
-      setResult(scope)
+      setResult({ scope })
     }
     try {
-      held = sessions.retain(sessionId as SessionReference['sessionId'], { source: 'workbenchMode', facets: { conversation: true }, signal: lifetime.signal })
+      held = scope.sessions.retain(scope.sessionId as SessionReference['sessionId'], { source: 'workbenchMode', facets: { conversation: true }, signal: lifetime.signal })
       const current = held
       void current.ready.then(() => {
         if (lifetime.signal.aborted) return
-        if (current.sessionId !== sessionId) { fail(); return }
-        setResult({ ...scope, reference: current })
+        if (current.sessionId !== scope.sessionId) { fail(); return }
+        setResult({ scope, reference: current })
       }, fail)
     } catch {
       fail()
     }
     return () => { lifetime.abort(); release() }
-  }, [sessionId, sessions, attempt])
-  if (!result || result.sessionId !== sessionId || result.sessions !== sessions || result.attempt !== attempt) {
+  }, [scope])
+  if (!result || result.scope !== scope) {
     return <p role="status">正在打开当前会话…</p>
   }
   if (!result.reference) return <div role="alert">这条会话暂时无法打开。<button type="button" onClick={() => setAttempt(n => n + 1)}>重试打开会话</button></div>

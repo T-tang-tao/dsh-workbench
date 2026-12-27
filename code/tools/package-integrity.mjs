@@ -92,8 +92,8 @@ function unexpectedInstalledFiles(root, expected, directory = root) {
   return extra
 }
 
-/** Compare the installed package against the exact archive (including package.json, browser, runtime and assets). */
-export function compareInstalledArchive(archive, installedRoot) {
+/** Extract only a validated archive into private scratch; preserve the actual filename bytes. */
+function withPackedFiles(archive, inspect) {
   const archivePath = path.resolve(archive)
   const expectedCount = packedFiles(archivePath)
   const parent = fs.realpathSync(path.dirname(archivePath))
@@ -105,6 +105,20 @@ export function compareInstalledArchive(archive, installedRoot) {
     if (fs.readdirSync(staging).some(name => name !== 'package')) throw new Error('Unexpected package extraction output')
     const filenames = extractedFiles(packedRoot)
     if (filenames.length !== expectedCount) throw new Error('Extracted file count differs from archive listing')
+    return inspect(packedRoot, filenames)
+  } finally {
+    if (path.dirname(staging) === parent && path.basename(staging).startsWith('.verify-install-')) fs.rmSync(staging, { recursive: true, force: true })
+  }
+}
+
+/** Digest installed file names and bytes, independent of tar or gzip metadata. */
+export function archivePayloadHash(archive) {
+  return withPackedFiles(archive, (root, filenames) => sha256(JSON.stringify(filenames.map(name => [name, digest(path.join(root, name))]))))
+}
+
+/** Compare the installed package against the exact archive (including package.json, browser, runtime and assets). */
+export function compareInstalledArchive(archive, installedRoot) {
+  return withPackedFiles(archive, (packedRoot, filenames) => {
     const actualRoot = fs.existsSync(installedRoot) ? fs.realpathSync(installedRoot) : null
     const mismatches = []
     for (const filename of filenames) {
@@ -119,7 +133,5 @@ export function compareInstalledArchive(archive, installedRoot) {
       }
     }
     return { fileCount: filenames.length, mismatches }
-  } finally {
-    if (path.dirname(staging) === parent && path.basename(staging).startsWith('.verify-install-')) fs.rmSync(staging, { recursive: true, force: true })
-  }
+  })
 }

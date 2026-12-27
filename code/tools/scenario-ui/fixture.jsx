@@ -48,7 +48,7 @@ const board = { tickets: [], realtime: 'polling', policyError: '模拟环境不�
 const idle = async () => {}
 const unavailable = async () => { throw new Error('模拟环境不提供实际建单或消息发送') }
 const boardStore = { loadContext: idle, selectProject: idle, orchestratorId: unavailable, createFromDraft: unavailable, ensureOrchestrator: unavailable,
-  subscribe: () => () => {}, snapshot: () => board, projectGuard: () => () => true, connect: idle, attachSession: idle, refresh: idle,
+  subscribe: () => () => {}, snapshot: () => board, selectionGeneration: () => 0, projectGuard: () => () => true, connect: idle, attachSession: idle, refresh: idle,
   canCreateScenarioTicket: () => false, loadPolicy: idle, notify: idle, setAutonomy: idle }
 const app = createRoot(document.querySelector('#surface'))
 const routes = domains.flatMap(domain => domain.sections.map(item => ({ ...item, domain: domain.id })))

@@ -60,10 +60,18 @@ async function enterProjectBinding(
 ): Promise<{ sessionId: string; current: () => boolean }> {
   // 项目列表是应用生命周期内缓存的快照：工作台新登记或改名的项目可能还不在里面。
   // 找不到时先强制重读一次工作区，仍然找不到才按未登记处理，不能把过期快照当成项目不存在。
-  if (!store.snapshot().workspace) await store.connect()
+  const initialSelection = store.selectionGuard()
+  const checkInitialSelection = () => {
+    if (!initialSelection()) throw new Error('项目已切换，本次主控操作已停止')
+  }
+  if (!store.snapshot().workspace) {
+    await store.connect()
+    checkInitialSelection()
+  }
   let project = store.snapshot().workspace?.projects.find(item => item.id === projectId)
   if (!project) {
     await store.connect(true)
+    checkInitialSelection()
     project = store.snapshot().workspace?.projects.find(item => item.id === projectId)
   }
   if (!project) {
@@ -72,7 +80,8 @@ async function enterProjectBinding(
     if (!snapshot.workspace) throw new Error(snapshot.error ?? '无法读取工作区项目列表')
     throw new Error(snapshot.error ?? '项目不存在或未登记')
   }
-  // selectProject 在首个 await 前更新选择代次，随后捕获该次选择而非仅比较项目 ID。
+  // 只有真实切换才更新代次；同项目刷新不破坏需求弹窗或当前提交。
+  checkInitialSelection()
   const selecting = store.selectProject(projectId)
   const sameSelection = store.projectGuard()
   const current = () => sameSelection() && store.snapshot().projectId === projectId

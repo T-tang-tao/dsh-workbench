@@ -35,6 +35,7 @@ function harness(input: {
       if (input.reload) projects = input.reload()
     },
     selectProject: async (projectId: string) => { selectedProject = projectId; ++selectionEpoch; calls.push(`select:${projectId}`) },
+    selectionGuard: () => { const captured = selectionEpoch; return () => captured === selectionEpoch },
     projectGuard: () => {
       const projectId = store.snapshot().projectId
       const epoch = selectionEpoch
