@@ -1,9 +1,10 @@
-import React, { useSyncExternalStore } from 'react'
-import { ArrowLeft } from 'lucide-react'
+import React, { useState, useSyncExternalStore } from 'react'
+import { ArrowLeft, Menu, X } from 'lucide-react'
 import type { DomainId } from './navigation.js'
 import type { createWorkbenchMode, WorkbenchModeRoute } from './workbenchMode.js'
 
 export const workbenchModePanel = 'dev-workbench-mode'
+export type WorkbenchRail = { mount: HTMLDivElement | null; closeMenu: () => void }
 const links = [
   ['workspace', '工作空间'], ['progress', '项目推进'], ['agents', 'Agent 中心'], ['settings', '工作台配置'],
 ] as const satisfies readonly (readonly [WorkbenchModeRoute, string])[]
@@ -11,21 +12,37 @@ const links = [
 export function WorkbenchModeShell({ mode, exit, renderDomain, renderProgress, renderProjectInit }: {
   mode: ReturnType<typeof createWorkbenchMode>
   exit: () => void
-  renderDomain: (domain: DomainId) => React.ReactNode
+  renderDomain: (domain: DomainId, rail: WorkbenchRail) => React.ReactNode
   renderProgress: () => React.ReactNode
   renderProjectInit?: () => React.ReactNode
 }) {
   const route = useSyncExternalStore(mode.subscribe, mode.route, mode.route)
   const activeNav = route === 'project-init' ? 'progress' : route
-  return <div className="twb-mode" aria-label="开发工作台">
-    <header className="twb-mode-head">
-      <nav aria-label="工作台导航">{links.map(([key, label]) =>
-        <button key={key} type="button" aria-current={key === activeNav ? 'page' : undefined} onClick={() => mode.enter(key)}>{label}</button>,
-      )}</nav>
-      <button className="twb-mode-return" type="button" onClick={exit}><ArrowLeft size={16} aria-hidden /> 返回原生界面</button>
-    </header>
-    <div className="twb-mode-body">
-      {route === 'project-init' ? renderProjectInit?.() : route === 'progress' ? renderProgress() : renderDomain(route)}
+  const [workspaceMount, setWorkspaceMount] = useState<HTMLDivElement | null>(null)
+  const [agentsMount, setAgentsMount] = useState<HTMLDivElement | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const closeMenu = () => setMenuOpen(false)
+  const rail = { mount: route === 'workspace' ? workspaceMount : route === 'agents' ? agentsMount : null, closeMenu }
+  return <div className="twb-mode twb-mode-prototype" aria-label="开发工作台" data-menu-open={menuOpen ? 'true' : 'false'}>
+    <header className="twb-mode-mobile-head"><button className="twb-mode-menu-toggle" type="button" aria-label={menuOpen ? '关闭工作台导航' : '打开工作台导航'} aria-expanded={menuOpen} aria-controls="twb-mode-rail" onClick={() => setMenuOpen(open => !open)}>{menuOpen ? <X size={20} aria-hidden /> : <Menu size={20} aria-hidden />}<span>工作台</span></button><button type="button" className="twb-mode-mobile-return" onClick={exit}>返回原生界面</button></header>
+    <div className="twb-mode-layout">
+      <aside id="twb-mode-rail" className="twb-mode-rail" aria-label="工作台导航栏">
+        <div className="twb-mode-brand"><span aria-hidden>W</span><strong>工作台</strong></div>
+        <nav aria-label="工作台导航" className="twb-mode-links">{links.map(([key, label]) => {
+          const expandable = key === 'workspace' || key === 'agents'
+          const active = key === activeNav
+          return <React.Fragment key={key}>{key === 'progress' && <span className="twb-mode-nav-caption">协作与管理</span>}
+            <button className="twb-mode-root-link" type="button" data-active={active ? 'true' : 'false'} aria-expanded={expandable ? active : undefined} aria-current={active && !expandable ? 'page' : undefined} onClick={() => { mode.enter(key); if (!expandable) closeMenu() }}>{label}</button>
+            {key === 'workspace' && <div className="twb-mode-rail-slot" ref={setWorkspaceMount} hidden={!active} />}
+            {key === 'agents' && <div className="twb-mode-rail-slot" ref={setAgentsMount} hidden={!active} />}
+          </React.Fragment>
+        })}</nav>
+        <button className="twb-mode-return" type="button" onClick={exit}><ArrowLeft size={16} aria-hidden /> 返回原生界面</button>
+      </aside>
+      {menuOpen && <button type="button" className="twb-mode-menu-scrim" aria-label="关闭导航菜单" onClick={closeMenu} />}
+      <div className="twb-mode-body">
+        {route === 'project-init' ? renderProjectInit?.() : route === 'progress' ? renderProgress() : renderDomain(route,rail)}
+      </div>
     </div>
   </div>
 }

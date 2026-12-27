@@ -1,11 +1,13 @@
+import { createPortal } from 'react-dom'
+import type { WorkbenchRail } from './WorkbenchModeShell.js'
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { ArrowLeft, Check, FolderInput, Plus, RefreshCw, Settings2, TriangleAlert, X } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, ChevronRight, FolderInput, Plus, RefreshCw, Settings2, TriangleAlert, X } from 'lucide-react'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { AgentContext, AgentServices } from './agent.js'
 import type { WorkbenchStore } from './store.js'
 import { FirstRunSetup, firstRunSetupSeen, type WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { RuntimeSetup } from './modules/RuntimeSetup.js'
-import { domainDefinition, firstSection, needsEnvironment, needsProject, navigationTabTarget, resolveSectionId, scenarioNavigationView, primarySectionTarget, sectionDefinition, type DomainId, type SectionId } from './navigation.js'
+import { domainDefinition, firstSection, needsEnvironment, needsProject, navigationTabTarget, resolveSectionId, scenarioNavigationView, primarySectionTarget, sectionDefinition, sectionIcons, type DomainId, type SectionId } from './navigation.js'
 import { ProjectModal, Projects } from './Projects.js'
 import { AgentTask } from './modules/AgentTask.js'
 import { AgentRecords } from './modules/AgentRecords.js'
@@ -63,7 +65,7 @@ const sections: Partial<Record<SectionId, (props: ModuleProps) => React.ReactEle
 const refreshableSections = new Set<SectionId>(['overview', 'assets', 'project-works', 'files'])
 /** 只有这些页面读取资产快照；其余页面不因后台轮询去打 Host。 */
 const assetPollingSections = new Set<SectionId>(['overview', 'assets', 'policy'])
-export function Workbench({ store, domain, section, openEnvironment, navigate, form, agentServices, immersive }: { immersive?: boolean; store: WorkbenchStore; domain: DomainId; section?: SectionId; openEnvironment?: boolean; navigate: (target: SectionId | DomainId) => void; form: ConfigForm<WorkbenchConfig>; agentServices: AgentServices }) {
+export function Workbench({ store, domain, section, openEnvironment, navigate, form, agentServices, immersive, rail }: { immersive?: boolean; rail?: WorkbenchRail; store: WorkbenchStore; domain: DomainId; section?: SectionId; openEnvironment?: boolean; navigate: (target: SectionId | DomainId) => void; form: ConfigForm<WorkbenchConfig>; agentServices: AgentServices }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const activeDomain = domainDefinition(domain)
   const navId = useId()
@@ -242,12 +244,13 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   }, [activeSection, activePrimary, navigationCompact, showNavRow, showSectionTabs])
   const sectionTabStop = sectionTabs.find(item => item.id === activeSection)?.id ?? sectionTabs[0]?.id
   const showTestEnvironment = !blockedScenario && !!state.project && needsEnvironment(activeSection)
+  const railNavigation = Boolean(immersive && rail)
   const workspacePageHeading = immersive && domain === 'workspace'
-  const inlineWorkspaceTabs = workspacePageHeading && showNavRow && (activeSection === 'projects' || Boolean(scenario))
+  const inlineWorkspaceTabs = !railNavigation && workspacePageHeading && showNavRow && (activeSection === 'projects' || Boolean(scenario))
   const projectInHeader = workspacePageHeading && showProject
   const contextVisible = (showProject && !projectInHeader) || showTestEnvironment
   // 二级页签条只在有内容时渲染：分区内多个页面、档案页页名，或项目/环境上下文。
-  const showSectionBar = showSectionTabs || (archive && !workspacePageHeading) || contextVisible
+  const showSectionBar = (!railNavigation && showSectionTabs) || (archive && !workspacePageHeading && !railNavigation) || contextVisible
   const group = groups?.find(item => item.id === activeGroup)
   const groupStart = groupSections[0]?.id
   const domainStart = firstSection(activeDomain.id)
@@ -268,16 +271,30 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
         </div>
       </div>
     </nav> : null
+  const prototypeRail = railNavigation && rail?.mount ? createPortal(<div className="twb-prototype-nav" aria-label={grouped ? '工作空间分区' : `${activeDomain.label}页面`}>
+    {primaryTabs.map(item => {
+      const pages = grouped ? visibleSections.filter(page => page.group === item.id && !page.hidden) : []
+      const expanded = grouped && activePrimary === item.id && pages.length > 1
+      const isActive = activePrimary === item.id
+      const target = grouped ? pages[0]?.id : item.id as SectionId
+      const ItemIcon = target ? sectionIcons[target] : undefined
+      return <div className="twb-rail-group" key={item.id}>
+        <button type="button" data-twb-primary-tab={item.id} data-twb-tab={item.id} data-active={isActive ? 'true' : 'false'} aria-expanded={pages.length > 1 ? expanded : undefined} aria-current={isActive && pages.length <= 1 ? 'page' : undefined} onClick={() => { selectPrimary(item.id); if (pages.length <= 1) rail.closeMenu() }}>{ItemIcon && <ItemIcon size={16} aria-hidden />}<span>{item.label}</span>{pages.length > 1 && (expanded ? <ChevronDown className="twb-rail-chevron" size={14} aria-hidden /> : <ChevronRight className="twb-rail-chevron" size={14} aria-hidden />)}</button>
+        {expanded && <div className="twb-prototype-subnav" aria-label={`${item.label}页面`}>{pages.map(page => <button key={page.id} type="button" data-twb-rail-leaf={page.id} data-twb-tab={page.id} aria-current={activeSection === page.id ? 'page' : undefined} onClick={() => { store.setSection(page.id); rail.closeMenu() }}>{page.label}</button>)}</div>}
+      </div>
+    })}
+  </div>, rail.mount) : null
   return <ScenarioCompositionContext.Provider value={{
     workspaceRoot,
     projectId: scenarioProjectId,
     enabled: composition.phase === 'idle' && !composition.error ? composition.view?.enabled ?? [] : [],
   }}><div className="twb-viewport"><main ref={pageScroll} data-twb-section={activeSection} className="twb twb-page"><div className="twb-shell">
-    {breadcrumb}
+    {prototypeRail}
+    {!railNavigation && breadcrumb}
     {/* 页头两簇：左簇只有标题与说明提示（说明不再内联），右簇只放就地动作。 */}
     <header className={inlineWorkspaceTabs ? "twb-header twb-workspace-page-header twb-inline-workspace-tabs" : workspacePageHeading ? "twb-header twb-workspace-page-header" : "twb-header"}>
       {inlineWorkspaceTabs ? <><h1 className="twb-overview-sr-title">{definition.label}</h1>{primaryNavigation}</> : <div className="twb-header-lead">
-        <div className="twb-header-title"><div className="twb-logo-mark"><Icon size={21} /></div><h1>{workspacePageHeading ? definition.label : scenario?.label ?? activeDomain.label}</h1><Hint text={workspacePageHeading ? definition.description : scenario?.description ?? activeDomain.description} /></div>
+        <div className="twb-header-title">{!railNavigation && <div className="twb-logo-mark"><Icon size={21} /></div>}<h1>{railNavigation || workspacePageHeading ? definition.label : scenario?.label ?? activeDomain.label}</h1><Hint text={railNavigation || workspacePageHeading ? definition.description : scenario?.description ?? activeDomain.description} /></div>
       </div>}
       <div className="twb-header-actions">
         {activeDomain.id !== 'settings' && <TopWorkSearch api={store.api} projects={state.workspace?.projects} projectId={state.workspace?.projects.some(row => row.id === scenarioProjectId) ? scenarioProjectId : ''} projectName={state.workspace?.projects.find(row => row.id === scenarioProjectId)?.name ?? ''} onOpenWork={id => openWorkDetail(store, navigate, id)} />}
@@ -291,9 +308,9 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
         {showRefresh && <button aria-busy={refreshing || undefined} disabled={refreshing} onClick={() => { void store.refresh() }}><RefreshCw size={14} className={refreshing ? 'twb-spin' : ''} />{refreshing ? '正在刷新…' : '刷新'}</button>}
       </div>
     </header>
-    {!inlineWorkspaceTabs && primaryNavigation}
+    {!railNavigation && !inlineWorkspaceTabs && primaryNavigation}
     {showSectionBar && <div className="twb-section-bar">
-      {showSectionTabs && <div className="twb-section-tabs" role="tablist" aria-label="当前分区页面">
+      {!railNavigation && showSectionTabs && <div className="twb-section-tabs" role="tablist" aria-label="当前分区页面">
         {sectionTabs.map(item => <button key={item.id} type="button" role="tab" data-twb-tab={item.id} tabIndex={sectionTabStop === item.id ? 0 : -1} aria-selected={activeSection === item.id} onKeyDown={event => onNavigationTabKey(event, sectionTabs, item.id, id => store.setSection(id))} onClick={() => store.setSection(item.id)}>{item.label}</button>)}
       </div>}
       {archive && !workspacePageHeading && <div className="twb-section-title"><span className="twb-section-label">{definition.label}</span><Hint text={definition.description} /></div>}
