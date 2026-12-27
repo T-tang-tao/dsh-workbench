@@ -32,6 +32,8 @@ for (const target of selectedPackages()) {
       createContext: value => ({ Provider: () => value }),
       forwardRef: render => render,
     }
+    // The desktop host provides React DOM for the prototype navigation portal.
+    if (name === 'react-dom') return { createPortal: () => null }
     throw new Error(`Unexpected external dependency: ${name}`)
   })
   plugin.apply({
