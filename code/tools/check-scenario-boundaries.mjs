@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { operationContracts } from './scenario-operation-contracts.mjs'
 
 // Static audit classification only. Never imported by the Host or used to authorize tools.
 const owners = {
@@ -146,6 +147,14 @@ if (shared.errors.length) {
 } else console.log('SuperAgent shared Remote inventory:', JSON.stringify(shared.counts))
 
 await import('./check-scenario-client.mjs')
+
+if (!process.exitCode) {
+  for (const [namespace, rows] of [['Workbench', result.rows], ['SuperAgent', shared.rows]]) {
+    const contracts = operationContracts(namespace, rows.map(row => row.key ?? row.name))
+    for (const row of rows) row.contract = contracts.get(row.key ?? row.name)
+    console.log(namespace + ' operation contracts: ' + contracts.size)
+  }
+}
 
 if (process.argv.includes('--methods') && !process.exitCode) {
   const { printMethodAudit } = await import('./scenario-method-audit.mjs')

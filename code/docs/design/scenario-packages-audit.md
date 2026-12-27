@@ -202,6 +202,10 @@ prompt-packs/skill-catalog.json（schemaVersion 1）列出 15 个 Skill：
 
 在 `code/` 运行 `python -m pytest tests/python/test_cli_boundaries.py -q`。44 个租约用例各核对一次重新查验后使用新项目上下文、一次登记消失后拒绝委派并退出租约。真实 parser 和 dispatch 配合模拟上下文、租约、快照及业务处理器，仅证明分发顺序与目标。专用入口内部锁、真实进程竞争、业务授权与外部写入另验。
 
+## 逐方法业务边界
+
+在 `code/` 执行 `node tools/check-scenario-boundaries.mjs --methods`。每条 Remote 的签名、首层守卫、委派路径与引用旁列出[业务作用、数据权威及反向检查](../../tools/scenario-operation-contracts.mjs)。按 Host 和公开方法名联合匹配，两个 workspace 或 artifact 不共用判据。操作组描述共同职责，实际读写结合方法参数和目标判断。反向检查是验收条件，不能作为测试通过证据。新增、重复、过期条目均使 `check:scenarios` 失败。
+
 ## 直接调用的身份边界回归
 
 在 code 目录执行 `pnpm exec vitest run remote-principal.test.ts remote-boundary.test.ts`。新增的 `tests/host/remote-principal.test.ts` 从两个类的 Remote 装饰器解析公开别名与实际方法名，逐个调用真实方法。基线 bd586451 共 177 个工作台方法和 52 个 SuperAgent 方法。每个方法测试已登记的模拟 Agent 和缺失会话标识的 Agent，均须在业务分派前返回身份拒绝；参数错误不算通过。覆盖范围随装饰器声明更新。
