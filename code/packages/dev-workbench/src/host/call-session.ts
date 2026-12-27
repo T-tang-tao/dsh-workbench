@@ -14,6 +14,11 @@ import type { RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
  */
 const storage = new AsyncLocalStorage<string>()
 const toolBridge = new AsyncLocalStorage<boolean>()
+const scopedTool = new AsyncLocalStorage<import('../shared/ports.ts').WorkbenchToolScope>()
+
+/** Tool-only immutable grant bound by the registered bridge, not from parameters. */
+export function withWorkbenchToolScope<T>(scope: import('../shared/ports.ts').WorkbenchToolScope, run: () => T): T { return scopedTool.run(scope, run) }
+export function currentWorkbenchToolScope(): import('../shared/ports.ts').WorkbenchToolScope | undefined { return scopedTool.getStore() }
 
 /** Principal 由 Host 建立 Peer 时固定；这里只读 `kind` 与会话标识，不做任何推断。 */
 interface RemotePrincipal { readonly kind?: string; readonly sessionId?: string }

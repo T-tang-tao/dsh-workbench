@@ -13,7 +13,8 @@ import { callerSessionId } from './call-session.ts'
 import { workspaceIdentity } from './project-operations.ts'
 import { sameSourceRevision, sourceRevision, type RunSourceLocation } from '../shared/source-revision.ts'
 
-export interface StoredTask extends TaskView { config: RuntimeConfig; logPath: string; cancelRequested: boolean }
+export interface TaskProjectIdentity { projectRoot: string; projectPath: string }
+export interface StoredTask extends TaskView { config: RuntimeConfig; logPath: string; cancelRequested: boolean; projectIdentity?: TaskProjectIdentity }
 export interface TaskStore { entries(): StoredTask[]; get(id:string): StoredTask|undefined; put(task:StoredTask):Promise<void> }
 export type Spawn = (spec:SubprocessSpawnSpec)=>SubprocessHandle
 export interface RequirementExecutionCheck {execution:FormalRunRequirementExecution;verify:()=>Promise<boolean>}
@@ -38,7 +39,7 @@ interface ActiveTask {
 const activeStates=new Set(['starting','running','cancelling','cleanup-failed'])
 const messageOf=(error:unknown)=>error instanceof Error?error.message:String(error)
 export function view(task:StoredTask):TaskView {
-  const {config: _config,logPath:_logPath,cancelRequested:_cancel,...value}=task
+  const {config: _config,logPath:_logPath,cancelRequested:_cancel,projectIdentity:_projectIdentity,...value}=task
   return value
 }
 /** One formal run at a time. Durable records are authoritative, logs live on disk. */
@@ -74,7 +75,7 @@ export class TaskManager {
   isBusy(workspaceRoot:string,projectId:string):boolean {
     return !!this.active&&workspaceIdentity(this.active.workspaceRoot)===workspaceIdentity(workspaceRoot)&&this.active.projectId===projectId
   }
-  async start(request:RunRequest,configOverride?:RuntimeConfig,workRunId?:string,timeoutMs?:number,sourceLocation?:RunSourceLocation,requirementExecutionCheck?:RequirementExecutionCheck):Promise<TaskView> {
+  async start(request:RunRequest,configOverride?:RuntimeConfig,workRunId?:string,timeoutMs?:number,sourceLocation?:RunSourceLocation,requirementExecutionCheck?:RequirementExecutionCheck,projectIdentity?:TaskProjectIdentity):Promise<TaskView> {
     // 会话归属在入口同步读取：调用方会话只在这一层可见，落盘后才能判断该记录是否还该展示。
     const sessionId=callerSessionId()
     await this.ready
@@ -88,7 +89,9 @@ export class TaskManager {
         const candidate=runCommand(config,request,existing.runId)
         const sameRequest=existing.projectId===request.projectId&&existing.env===request.env&&existing.suite===request.suite&&existing.workspaceRoot===config.workspaceRoot&&existing.timeoutMs===timeoutMs&&JSON.stringify(existing.command.argv)===JSON.stringify(candidate.argv)&&existing.command.cwd===candidate.cwd
         const sameScope=JSON.stringify(existing.requirementExecution&&{...existing.requirementExecution,verified:false})===JSON.stringify(requirementExecution)
-        if(!sameRequest||!sameScope)throw new Error(`Work Run idempotency conflict: ${workRunId} already belongs to a different Workbench request`)
+        const sameProject=!existing.projectIdentity||!projectIdentity||
+          workspaceIdentity(existing.projectIdentity.projectRoot)===workspaceIdentity(projectIdentity.projectRoot)&&workspaceIdentity(existing.projectIdentity.projectPath)===workspaceIdentity(projectIdentity.projectPath)
+        if(!sameRequest||!sameScope||!sameProject)throw new Error(`Work Run idempotency conflict: ${workRunId} already belongs to a different Workbench request`)
         return view(existing)
       }
     }
@@ -104,7 +107,7 @@ export class TaskManager {
     this.active=slot
     const command=runCommand(config,request,runId)
     const logPath=join(config.workspaceRoot,'.dev-workbench','logs',`${taskId}.log`)
-    const task:StoredTask={taskId,runId,projectId:request.projectId,env:request.env,suite:request.suite,status:'starting',createdAt:new Date().toISOString(),finishedAt:'',outputDir:request.output??'',workspaceRoot:config.workspaceRoot,archiveComplete:false,effectivePass:false,message:'Starting',exitCode:null,command,config,logPath,cancelRequested:false,...(requirementExecution?{requirementExecution}:{}),...(sessionId?{sessionId}:{}),...(workRunId?{workRunId}:{}),...(timeoutMs?{timeoutMs}:{}),...(request.environmentOverride?{environmentOverride:request.environmentOverride}:{})}
+    const task:StoredTask={taskId,runId,projectId:request.projectId,env:request.env,suite:request.suite,status:'starting',createdAt:new Date().toISOString(),finishedAt:'',outputDir:request.output??'',workspaceRoot:config.workspaceRoot,archiveComplete:false,effectivePass:false,message:'Starting',exitCode:null,command,config,logPath,cancelRequested:false,...(projectIdentity?{projectIdentity:{...projectIdentity}}:{}),...(requirementExecution?{requirementExecution}:{}),...(sessionId?{sessionId}:{}),...(workRunId?{workRunId}:{}),...(timeoutMs?{timeoutMs}:{}),...(request.environmentOverride?{environmentOverride:request.environmentOverride}:{})}
     slot.completion=this.launch(task,request,slot)
     // Completion errors are recorded; this observer prevents an abandoned rejection.
     void slot.completion.catch(()=>{})
@@ -154,7 +157,7 @@ export class TaskManager {
         cleanupComplete=true
         return
       }
-      handle=this.spawn({argv:[initial.command.executable,...initial.command.argv],cwd:initial.command.cwd,stdio:{stdin:'ignore',stdout:'pipe',stderr:'pipe'},graceMs:1500,env:{PYTHONUNBUFFERED:'1',PYTHONUTF8:'1'}})
+      handle=this.spawn({argv:[initial.command.executable,...initial.command.argv],cwd:initial.command.cwd,stdio:{stdin:'ignore',stdout:'pipe',stderr:'pipe'},graceMs:1500,env:{PYTHONUNBUFFERED:'1',PYTHONUTF8:'1',TSTWB_TOOL_PROJECT_SCOPE:initial.projectIdentity?JSON.stringify({workspaceRoot:initial.workspaceRoot,projects:[{id:initial.projectId,...initial.projectIdentity}]}):''}})
       slot.handle=handle
       handle.stdout?.setEncoding('utf8')
       handle.stdout?.on('data',(chunk:string)=>{if(stdout.length+chunk.length<=4*1024*1024)stdout+=chunk;else overflow=true})

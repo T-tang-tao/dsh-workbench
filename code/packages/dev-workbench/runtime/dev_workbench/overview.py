@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from runner.artifacts import atomic_json
-from runner.project import project_context, workspace_projects
+from runner.project import assert_tool_project_scope, project_context, workspace_projects
 from security.paths import ensure_within
 from workbench.io import load_data
 
@@ -84,6 +84,7 @@ def overview(workspace: Path, project_ids):
     for key in selected:
         try:
             context = project_context(registered[key])
+            assert_tool_project_scope(context, workspace, key)
             view = asset_view(context)
             row = {"project": project_row(context), "summary": view["summary"], "errors": view["errors"], "warnings": view["warnings"]}
         except (ValueError, OSError) as exc:

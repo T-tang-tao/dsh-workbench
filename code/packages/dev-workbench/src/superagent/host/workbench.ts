@@ -74,7 +74,7 @@ export class WorkbenchAdapter implements WorkbenchPort {
       const raw = await this.service.project(projectId, this.signal())
       const view = raw?.project
       if (!view || typeof view.id !== 'string') return undefined
-      return { id: view.id, name: view.name ?? view.id, projectRoot: view.projectRoot ?? view.path ?? '', sourceCheckoutPath: raw?.sourceCheckoutPath }
+      return { id: view.id, name: view.name ?? view.id, projectRoot: view.projectRoot ?? view.path ?? '', projectPath: view.path, sourceCheckoutPath: raw?.sourceCheckoutPath }
     } catch (error) {
       this.report('project', error)
       return undefined

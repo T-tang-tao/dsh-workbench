@@ -164,6 +164,25 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
 
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
+  it('captures the registered workspace and asset roots at real Worker dispatch, never from future lookups', async () => {
+    const workbench = (service as unknown as {deps:{workbench:WorkbenchPort}}).deps.workbench
+    let workspaceRoot = join(root,'workspace')
+    const registeredRoot = workspaceRoot
+    const projectPath = join(root,'assets')
+    workbench.state = async () => ({workspaceRoot})
+    workbench.project = async () => ({id:'demo',name:'Demo',projectRoot:root,projectPath})
+    const id = 'SA-BOUND-SCOPE'
+    await store.putTicket(ticketOf(id))
+    const running = await service.startTicket(id)
+    const assignment = store.assignment(running.activeAssignmentId!)!
+    const sessionId = assignment.currentSessionId!
+    expect(await service.workbenchProjectScope(sessionId)).toEqual({workspaceRoot:registeredRoot,projects:[{id:'demo',projectRoot:root,projectPath}]})
+    workspaceRoot = join(root,'another-workspace')
+    expect(await service.workbenchProjectScope(sessionId)).toEqual({workspaceRoot:registeredRoot,projects:[{id:'demo',projectRoot:root,projectPath}]})
+    await store.updateTicket(id,current=>({...current,projectRoot:join(root,'replacement-root')}))
+    expect(await service.workbenchProjectScope(sessionId)).toEqual({workspaceRoot:'',projects:[]})
+  })
+
   it('pauses an idle READY ticket after resume without rewriting historical attempts or dispatching', async () => {
     const id = 'SA-IDLE-RESUME'
     await store.putTicket(ticketOf(id, { status: 'PAUSED', activeAssignmentId: 'asg-old', attempt: 3 }))
