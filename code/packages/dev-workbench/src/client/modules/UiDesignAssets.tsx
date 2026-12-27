@@ -227,6 +227,7 @@ export function UiDesignAssets({ store, state, navigate }: ModuleProps) {
     try {
       const result = await value(store.api.getUiDesignVersion(asset.workId, asset.designId, asset.designVersion))
       if (store.getSnapshot().filters.projectId !== projectId || token !== inspectionToken.current) return
+      if (asset.integrity === 'stale' || result.warnings.length) throw new Error('设计文件已变化或无法核验，请登记新版本并重新审核。')
       if (!asset.checksum || !asset.manifestChecksum || !result.manifest || result.manifest.projectId !== projectId ||
         result.manifest.manifestChecksum !== asset.manifestChecksum || result.summary.artifactId !== asset.artifactId) {
         throw new Error('设计基线已变化，请刷新资产后重试。')
@@ -245,7 +246,7 @@ export function UiDesignAssets({ store, state, navigate }: ModuleProps) {
         try {
           const previous = await value(store.api.getUiDesignVersion(asset.workId, asset.designId, previousVersion))
           const manifest = previous.manifest
-          if (!manifest || previous.summary.status !== 'accepted' || manifest.projectId !== projectId ||
+          if (previous.warnings.length || !manifest || previous.summary.status !== 'accepted' || manifest.projectId !== projectId ||
             manifest.workId !== asset.workId || manifest.designId !== asset.designId || manifest.version !== previousVersion ||
             previous.summary.manifestChecksum !== manifest.manifestChecksum) throw new Error('无法核对上一确认版。')
           comparison = { version: previousVersion, changes: compareStudioScreens(manifest.screens, result.manifest.screens), checksum: previous.summary.checksum,
@@ -437,7 +438,7 @@ export function UiDesignAssets({ store, state, navigate }: ModuleProps) {
                   <td><strong>{asset.designId}</strong><small>v{asset.designVersion} · Artifact v{asset.artifactVersion}</small>
                     <button type="button" onClick={() => { if (!draft || draft.original === draft.html || window.confirm('放弃未保存的草稿编辑？')) void inspectStudio(asset) }}>打开确认版设计</button></td>
                   <td><button type="button" onClick={() => { store.setViewFilter('work-center', { query: asset.workId }); navigate('work-center') }}>{asset.workTitle || '打开工作'}</button><small>{asset.workId}</small></td>
-                  <td><Badge tone="green">已批准</Badge></td>
+                  <td>{asset.integrity === 'stale' ? <Badge tone="red">基线待复审</Badge> : <Badge tone="green">已批准</Badge>}</td>
                   <td><code>{asset.manifestChecksum ? asset.manifestChecksum.slice(0, 12) : '未记录'}</code></td>
                   <td>{asset.qaResult ? <Badge tone={qaTones[asset.qaResult] ?? 'gray'}>{qaLabels[asset.qaResult] ?? asset.qaResult}</Badge> : <span className="twb-muted">未验收</span>}</td>
                   <td>{asset.promoted ? <Badge tone="green">已晋升</Badge> : <Badge tone="gray">未晋升</Badge>}</td>

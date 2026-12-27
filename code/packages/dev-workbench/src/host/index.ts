@@ -365,7 +365,13 @@ export class TestWorkbench extends TypertRemoteService {
       projectRegistered:async projectId=>(await this.workspace(new AbortController().signal)).projects.some(project=>project.id===projectId),
       createRequirementDraft:request=>this.requirementVersionCreateDraft(request as never),
       writeLedger:(kind,projectId,body)=>this.ledgerWrite(kind,projectId,body as never),
-      indexUiBaseline:(projectId,body)=>this.payload('ui-design-index',projectId,body as never),
+      indexUiBaseline:async(projectId,body)=>{
+        const work=await this.workService!.get(String(body.workId ?? ''))
+        const artifact=await this.workService!.getArtifact(String(body.workId ?? ''),String(body.artifactId ?? ''))
+        if(!work || !artifact || artifact.latestVersion!==body.artifactVersion || artifact.revision!==body.artifactRevision)throw new Error('Accepted baseline changed before project indexing')
+        const verified=await this.uiDesignService().verifyPromotionBaseline(work,artifact,projectId,body)
+        return this.payload('ui-design-index',projectId,{...body,...verified} as never)
+      },
     })
     return this.artifactPromotion
   }
@@ -386,7 +392,7 @@ export class TestWorkbench extends TypertRemoteService {
       // The current host is a single-user workspace. Agent identities may read a linked Project,
       // but link/unlink remains a human-only operation until a durable multi-user ACL exists.
       return action === 'read' || actorId === 'user'
-    })
+    }, async work => this.uiDesignService().verifyCompletionBaselines(work))
     this.promotion()
     this.uiDesign=new UiDesignService({
       workService:this.workService,
