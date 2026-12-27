@@ -22,6 +22,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { materializeImmutableArchive, compareInstalledArchive } from './package-integrity.mjs'
 
 const repoRoot = path.resolve(fileURLToPath(new URL('../../', import.meta.url)))
 const codeRoot = path.join(repoRoot, 'code')
@@ -292,12 +293,8 @@ function installedProfile() {
   return path.join(os.homedir(), '.dsh', 'profiles', PROFILE)
 }
 
-function sourceHostJs() {
-  return path.join(codeRoot, 'packages', 'dev-workbench', 'lib', 'host.js')
-}
-
-function installedHostJs() {
-  return path.join(installedProfile(), 'node_modules', 'dsh-dev-workbench', 'lib', 'host.js')
+function installedPackageRoot() {
+  return path.join(installedProfile(), 'node_modules', 'dsh-dev-workbench')
 }
 
 function portListenerPid() {
@@ -419,7 +416,7 @@ function backupProfile() {
   try {
     const profilePackage = JSON.parse(fs.readFileSync(path.join(profileDir, 'package.json'), 'utf8'))
     const spec = String(profilePackage.dependencies?.['dsh-dev-workbench'] ?? '')
-    const file = spec.startsWith('file:') ? spec.slice('file:'.length) : ''
+    const file = spec.startsWith('file:') ? path.resolve(profileDir, spec.slice('file:'.length)) : ''
     if (file && exists(file)) {
       const target = path.join(backupDir, `dsh-dev-workbench-${stamp}.tgz`)
       fs.copyFileSync(file, target)
@@ -434,22 +431,29 @@ async function main() {
     if (dryRun) log('dry-run：只打印将执行的步骤，不写 Profile。')
     const branch = assertBranch()
     assertClean()
-    const installed = installedHostJs()
-    const source = sourceHostJs()
-    if (skipIfSame && exists(installed) && exists(source) && sha256(installed) === sha256(source) && portListenerPid().length > 0) {
-      log(`安装包与源码构建一致（host.js ${sha256(source).slice(0, 12)}），3094 已运行，跳过。`)
-      return
-    }
     if (!skipVerify) runPnpm(['verify'])
     else log('按 --skip-verify 跳过 verify。')
+    // Preserve a previously installed mutable archive before pack overwrites its conventional path.
+    backupProfile()
     fs.mkdirSync(artifactDir, { recursive: true })
     runPnpm(['pack:plugin'], { env: { ...buildEnv(), DSH_TASK_ID: TASK_ID } })
     run(process.execPath, ['tools/check-package.mjs'], { cwd: codeRoot, env: { ...buildEnv(), DSH_TASK_ID: TASK_ID } })
-    const packagePath = path.join(artifactDir, 'dsh-dev-workbench.tgz')
-    if (!exists(packagePath)) fail(`打包后找不到 ${packagePath}`)
-    const packageHash = sha256(packagePath)
+    const packedArchive = path.join(artifactDir, 'dsh-dev-workbench.tgz')
+    if (!exists(packedArchive)) fail(`打包后找不到 ${packedArchive}`)
+    const { packagePath, packageHash } = materializeImmutableArchive(packedArchive, artifactDir)
+    const installedRoot = installedPackageRoot()
     log(`新包：${packagePath} SHA256 ${packageHash}`)
-    backupProfile()
+    if (skipIfSame && exists(installedRoot)) {
+      const listeners = portListenerPid()
+      if (listeners.length > 0 && listeners.every(pid => processCommandLine(pid).includes(`--profile ${PROFILE}`))) {
+        const currentIntegrity = compareInstalledArchive(packagePath, installedRoot)
+        if (currentIntegrity.mismatches.length === 0) {
+          log(`当前构建全部 ${currentIntegrity.fileCount} 个已打包文件一致，test Profile 已运行，跳过安装。`)
+          return
+        }
+        log(`已安装内容有 ${currentIntegrity.mismatches.length} 处不一致，必须更新。`)
+      }
+    }
     if (dryRun) {
       log('dry-run：已完成打包与检查，跳过停止/安装/启动。')
       return
@@ -457,14 +461,10 @@ async function main() {
     stopTestInstance()
     runDsh(['plugin', '--profile', PROFILE, 'remove', 'dsh-dev-workbench'], { env: { ...buildEnv() } })
     runDsh(['plugin', '--profile', PROFILE, 'add', packagePath], { env: { ...buildEnv() } })
-    const afterInstall = installedHostJs()
-    if (!exists(afterInstall)) fail('安装后 profile 里没有 dsh-dev-workbench/lib/host.js。')
-    const installedHash = sha256(afterInstall)
-    if (installedHash !== sha256(source)) fail(`安装后 host.js 与源码构建不一致：installed=${installedHash} source=${sha256(source)}`)
-    if (dryRun) {
-      log('dry-run 完成，未启动新实例。')
-      return
-    }
+    const installedIntegrity = compareInstalledArchive(packagePath, installedRoot)
+    if (installedIntegrity.mismatches.length > 0) fail(`安装后 ${installedIntegrity.mismatches.length}/${installedIntegrity.fileCount} 个文件不一致：${installedIntegrity.mismatches.slice(0, 10).join(', ')}`)
+    const installedHash = sha256(path.join(installedRoot, 'lib', 'host.js'))
+    log(`安装后 ${installedIntegrity.fileCount} 个文件 SHA256 与当前不可变候选包一致。`)
     const { logFile, url } = startTestInstance()
     const health = await waitForHttp(url)
     if (!health) fail(`新实例启动但 HTTP 探测失败：${url}`)
@@ -474,6 +474,7 @@ async function main() {
       packagePath,
       packageHash,
       installedHostHash: installedHash,
+      installedFileCount: installedIntegrity.fileCount,
       profile: PROFILE,
       port: PORT,
       host: bindHost || '127.0.0.1',
