@@ -19,7 +19,7 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
 })
 
-function workService(): WorkService {
+function workService(verifyUiBaseline?: (work: import('../../src/work/model.js').Work) => Promise<boolean>): WorkService {
   const records = new Map<string, WorkRecord>()
   const repository: WorkRepositoryPort = {
     get: id => records.get(id),
@@ -35,7 +35,7 @@ function workService(): WorkService {
     },
     delete: async id => { records.delete(id) },
   }
-  return new WorkService(repository, () => '2026-11-23T00:00:00.000Z', async () => true, async () => [], async () => true)
+  return new WorkService(repository, () => '2026-11-23T00:00:00.000Z', async () => true, async () => [], async () => true, verifyUiBaseline)
 }
 
 function manifest(workId: string): string {
@@ -215,8 +215,8 @@ describe('UiDesignService', () => {
   it('records impact, registers a prototype, blocks completion without a baseline and generates a handoff after acceptance', async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), 'dsh-ui-service-'))
     tempDirs.push(projectRoot)
-    const work = workService()
-    const service = new UiDesignService({ workService: work, projectRoot: async () => projectRoot })
+    const work = workService(async candidate => service.verifyCompletionBaselines(candidate))
+    const service: UiDesignService = new UiDesignService({ workService: work, projectRoot: async () => projectRoot })
     const created = await work.create({ idempotencyKey: 'ui-service-work-01', title: 'Settings design', goal: 'Design a settings page' })
     const workId = created.work.workId
     const linked = await work.linkProject({ workId, projectId, relationType: 'context', isPrimary: false, expectedWorkRevision: created.work.revision })
@@ -360,6 +360,28 @@ describe('UiDesignService', () => {
     expect(handoff.path).toBe('handoff.md')
     expect((await service.readFile(baselineRead)).content).toContain(designId)
     await expect(service.readFile({ ...baselineRead, path: 'handoff.md' })).rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
+
+    expect((await service.getVersion(workId, designId, 1)).warnings).toEqual([])
+    const beforeTamper = await work.get(workId)
+    await writeFile(join(versionDir, 'settings.html'), '<h1>Tampered preferences</h1>', 'utf8')
+    expect.soft((await service.getVersion(workId, designId, 1)).warnings).not.toEqual([])
+    expect.soft((await service.listProjectAssets(projectId))[0]).toMatchObject({ integrity: 'stale', qaResult: 'unverified', status: 'accepted' })
+    expect.soft(await service.listProjectAssets(projectId, 'user', { sourceType: 'requirement', sourceId: 'DEV_WORKBENCH-REQ-020' })).toEqual([])
+    expect.soft((await work.getCompletionGate(workId)).blockers.map(item => item.code)).toContain('ui-baseline-integrity-required')
+    await expect.soft(work.transition({ workId, expectedRevision: beforeTamper!.revision, to: 'completed', reason: 'fixture completion' })).rejects.toThrow('ui-baseline-integrity-required')
+    await expect.soft(service.generateHandoff({ workId, projectId, designId, designVersion: 1 })).rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
+    await expect.soft(service.recordQa({ workId, projectId, designId, designVersion: 1, summary: 'tampered', browser: 'used', findings: [], evidence: [] })).rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
+    const acceptedArtifact = (await work.getArtifact(workId, registered.artifactId))!
+    const promotionInput = { designId, designVersion: 1, manifestChecksum: registered.manifestChecksum }
+    await expect.soft(service.verifyPromotionBaseline(beforeTamper!, acceptedArtifact, projectId, promotionInput)).rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
+    expect.soft(await work.get(workId)).toEqual(beforeTamper)
+    await writeFile(join(versionDir, 'settings.html'), '<h1>Confirmed preferences</h1>', 'utf8')
+    expect((await service.getVersion(workId, designId, 1)).warnings).toEqual([])
+
+    expect((await work.getCompletionGate(workId)).blockers.map(item => item.code)).not.toContain('ui-baseline-integrity-required')
+    expect((await service.listProjectAssets(projectId))[0]).toMatchObject({ integrity: 'verified' })
+    expect(await service.verifyPromotionBaseline(beforeTamper!, acceptedArtifact, projectId, promotionInput)).toMatchObject({ screenIds: ['SCR-SETTINGS'], requirementRefs: ['DEV_WORKBENCH-REQ-020'] })
+    await expect(service.verifyPromotionBaseline(beforeTamper!, acceptedArtifact, projectId, { ...promotionInput, designVersion: 2 })).rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
 
     const detail = await service.getVersion(workId, designId, 1)
     expect(detail.manifest?.screens[0]?.screenId).toBe('SCR-SETTINGS')

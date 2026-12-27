@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { environmentHttpPort, withEnvironmentHttpPort, updateEnvironmentSection, environmentHttpParts, withEnvironmentHttpPart, environmentScalarValue, withEnvironmentProbeStatuses, environmentDraftCanSave } from '../../src/shared/environments.js'
-import { EnvironmentManager } from '../../src/client/modules/EnvironmentManager.js'
+import { EnvironmentManager, environmentWriteError } from '../../src/client/modules/EnvironmentManager.js'
 import { EnvironmentHealthPanel } from '../../src/client/modules/EnvironmentHealth.js'
 import { Environments } from '../../src/client/modules/Environments.js'
 import { WorkbenchStore } from '../../src/client/store.js'
@@ -10,6 +10,11 @@ import type { WorkbenchRemote } from '../../src/client/api.js'
 import type { EnvironmentHealth } from '../../src/shared/api.js'
 
 describe('environment form values', () => {
+  it('presents malformed YAML with actionable location without exposing raw content', () => {
+    expect(environmentWriteError('Environment YAML is invalid: parser failure\n in "<unicode string>", line 1, column 8:\n    private: [')).toBe('环境 YAML 格式无效（第 1 行，第 8 列），请修正高级配置后重试。')
+    expect(environmentWriteError('Environment revision conflict')).toBe('Environment revision conflict')
+  })
+
   it('updates explicit HTTP ports while preserving IPv6, credentials and URL suffix', () => {
     const base = 'https://user:password@[::1]:8443/service?q=1#anchor'
     expect(environmentHttpPort(base)).toBe('8443')

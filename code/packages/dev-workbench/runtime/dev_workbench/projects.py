@@ -6,8 +6,10 @@ import hashlib
 import os
 from pathlib import Path, PureWindowsPath
 import re
+import shutil
 import tempfile
 import time
+from uuid import uuid4
 
 import yaml
 
@@ -358,6 +360,30 @@ def register_project(workspace, payload):
         return _add(path, data, preview, payload["expectedRevision"])
 
 
+@contextmanager
+def _project_staging_directory(parent: Path):
+    # On Windows tempfile.mkdtemp can mistake a real access denial for a name
+    # collision when os.access(parent, W_OK) is a false positive. Bound actual
+    # collisions and let permission errors reach the caller immediately.
+    for _ in range(3):
+        temporary = parent / (".project-" + uuid4().hex)
+        try:
+            temporary.mkdir(mode=0o700)
+        except FileExistsError:
+            continue
+        except PermissionError as error:
+            raise ValueError(f"项目暂存目录不可写：{parent}。请检查目录权限或选择有写权限的位置。") from error
+        try:
+            yield temporary
+        finally:
+            try:
+                shutil.rmtree(temporary)
+            except FileNotFoundError:
+                pass
+        return
+    raise ValueError(f"无法分配项目暂存目录：{parent}。请重试。")
+
+
 def create_project(workspace, payload):
     from workbench.project import derive_prefix, init_project
     identity = _id(payload.get("id"))
@@ -380,8 +406,8 @@ def create_project(workspace, payload):
         if existed and (not target.is_dir() or any(target.iterdir())):
             raise ValueError(f"Target directory is nonempty; refusing to overwrite: {target}")
         target.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix=".project-", dir=target.parent) as temporary:
-            stage = Path(temporary) / "project"
+        with _project_staging_directory(target.parent) as temporary:
+            stage = temporary / "project"
             stage_assets = stage / "workspace" if project_layout else stage
             # 前缀派生与校验共用 workbench.project 的同一套规则，避免出现
             # "生成器造出校验器拒绝的 prefix"（带 "-" 的项目 id 必然生成 "_"）。

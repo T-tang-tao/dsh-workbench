@@ -662,3 +662,79 @@ def test_broken_registration_is_skipped_and_disclosed(workspace):
     assert [row["id"] for row in view["projects"]] == ["billing"]
     assert len(view["warnings"]) == 1
     assert "ghost" in view["warnings"][0] and "已跳过" in view["warnings"][0]
+
+
+def test_create_project_staging_permission_denied_is_not_retried(workspace, monkeypatch):
+    """Windows may report W_OK while actual mkdir denies access; fail before publishing."""
+    from dev_workbench import projects
+    import errno
+
+    manifest = workspace / "DEV_WORKSPACE.yaml"
+    before = manifest.read_bytes()
+    real_mkdir = projects.os.mkdir
+    attempts = []
+
+    def denied(path, *args, **kwargs):
+        candidate = Path(path)
+        if candidate.parent == workspace and candidate.name.startswith(".project-"):
+            attempts.append(candidate)
+            if len(attempts) != 1:
+                raise AssertionError("permission denial was retried as a name collision")
+            raise PermissionError(errno.EACCES, "simulated permission denial", str(candidate))
+        return real_mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(projects.os, "mkdir", denied)
+    with pytest.raises(ValueError, match="项目暂存目录不可写"):
+        projects.create_project(workspace, {"expectedRevision": revision(workspace), "id": "denied", "name": "Denied"})
+    assert len(attempts) == 1
+    assert manifest.read_bytes() == before
+    assert not (workspace / "denied").exists()
+    assert not list(workspace.glob(".project-*"))
+
+
+def test_create_project_staging_retries_only_name_collision(workspace, monkeypatch):
+    from dev_workbench import projects
+    import errno
+
+    real_mkdir = projects.os.mkdir
+    attempts = []
+
+    def collide_once(path, *args, **kwargs):
+        candidate = Path(path)
+        if candidate.parent == workspace and candidate.name.startswith(".project-"):
+            attempts.append(candidate)
+            if len(attempts) == 1:
+                raise FileExistsError(errno.EEXIST, "simulated name collision", str(candidate))
+        return real_mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(projects.os, "mkdir", collide_once)
+    view = projects.create_project(workspace, {"expectedRevision": revision(workspace), "id": "billing", "name": "Billing"})
+    assert [row["id"] for row in view["projects"]] == ["billing"]
+    assert len(attempts) == 2 and attempts[0] != attempts[1]
+    assert not list(workspace.glob(".project-*"))
+
+
+def test_create_project_staging_collision_retries_are_bounded(workspace, monkeypatch):
+    from dev_workbench import projects
+    import errno
+
+    before = revision(workspace)
+    real_mkdir = projects.os.mkdir
+    attempts = []
+
+    def collide(path, *args, **kwargs):
+        candidate = Path(path)
+        if candidate.parent == workspace and candidate.name.startswith(".project-"):
+            attempts.append(candidate)
+            if len(attempts) > 3:
+                raise AssertionError("staging collision retries are unbounded")
+            raise FileExistsError(errno.EEXIST, "simulated name collision", str(candidate))
+        return real_mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(projects.os, "mkdir", collide)
+    with pytest.raises(ValueError, match="无法分配项目暂存目录"):
+        projects.create_project(workspace, {"expectedRevision": before, "id": "collision", "name": "Collision"})
+    assert len(attempts) == 3
+    assert revision(workspace) == before
+    assert not (workspace / "collision").exists()
+    assert not list(workspace.glob(".project-*"))

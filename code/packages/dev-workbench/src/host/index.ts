@@ -44,7 +44,8 @@ import { GitEnvironmentService } from './git-environment.ts'
 import type { GitEnvOperationRecord } from './git-environment.ts'
 import { InitRecords, initRecordsDomain } from './init-records.ts'
 import type { InitRecord } from './init-records.ts'
-import { assertAgentRemoteCall, callerSessionId } from './call-session.ts'
+import { assertAgentRemoteCall, callerSessionId, currentWorkbenchToolScope } from './call-session.ts'
+import { sameWorkbenchPath } from '../shared/workbench-tool-project-scope.ts'
 import { losslessOf, objectWithout, requirementVersionResult } from './requirement-version-results.ts'
 import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowUpdate, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView } from '../shared/api.ts'
 import { TaskManager } from './tasks.ts'
@@ -88,7 +89,7 @@ const packageRoot=dirname(createRequire(import.meta.url).resolve('dsh-dev-workbe
 const packageVersion=(():string=>{try{return (JSON.parse(readFileSync(join(packageRoot,'package.json'),'utf8')) as {version?:string}).version||'0.0.0'}catch{return '0.0.0'}})()
 type RuntimeRemoteCode='dev-workbench/runtime'|'dev-workbench/runtime-not-ready'|'dev-workbench/runtime-installing'|'dev-workbench/runtime-failed'
 const commandSchema=z.object({executable:z.string(),argv:z.array(z.string()),cwd:z.string(),display:z.string()})
-const taskSchema=z.object({requirementExecution:formalRunRequirementExecutionSchema.optional(),taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),startedAt:z.string().optional(),finishedAt:z.string(),outputDir:z.string(),workRunId:z.string().optional(),workspaceRoot:z.string(),archiveComplete:z.boolean(),effectivePass:z.boolean(),sourceRevision:sourceRevisionSchema.optional(),environmentRevision:z.string().optional(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
+const taskSchema=z.object({requirementExecution:formalRunRequirementExecutionSchema.optional(),taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),startedAt:z.string().optional(),finishedAt:z.string(),outputDir:z.string(),workRunId:z.string().optional(),workspaceRoot:z.string(),projectIdentity:z.object({projectRoot:z.string(),projectPath:z.string()}).optional(),archiveComplete:z.boolean(),effectivePass:z.boolean(),sourceRevision:sourceRevisionSchema.optional(),environmentRevision:z.string().optional(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
 const tasksDomain=defineDomain({name:'dev_workbench',version:1,tables:{tasks:domainTable(taskSchema)}})
 function errorOf(error:unknown):RemoteError<RuntimeRemoteCode> {
   if(error instanceof RuntimeNotReadyError){
@@ -252,7 +253,12 @@ export class TestWorkbench extends TypertRemoteService {
   }
   private snapshot():RuntimeConfig{
     const workspaceRoot=this.config.workspaceRoot.get()
+    this.assertToolWorkspaceScope(workspaceRoot)
     return {workspaceRoot:workspaceRoot.trim()?resolve(workspaceRoot):workspaceRoot,pythonExecutable:this.config.pythonExecutable.get(),runtimeRoot:join(packageRoot,'runtime')}
+  }
+  private assertToolWorkspaceScope(workspaceRoot:string):void {
+    const scope=currentWorkbenchToolScope()
+    if(scope&&!sameWorkbenchPath(scope.workspaceRoot,workspaceRoot))throw new Error('当前会话所属工作区已变化，拒绝工具调用')
   }
   /** 运行 Python 前唯一入口：显式覆盖优先，否则等待托管 Runtime 就绪并返回隔离解释器。 */
   private async pythonExecutable(signal?:AbortSignal):Promise<string>{
@@ -337,7 +343,11 @@ export class TestWorkbench extends TypertRemoteService {
     if(!origin)this.validateWorkspace(config.workspaceRoot)
     const workspace=await this.query<WorkspaceView>('workspace',[],new AbortController().signal,config)
     if(!origin)this.validateWorkspace(config.workspaceRoot)
-    if(!workspace.projects.some(project=>project.id===projectId))throw new Error(`项目未登记（not registered）：${projectId}`)
+    const registered=workspace.projects.find(project=>project.id===projectId)
+    if(!registered)throw new Error(`项目未登记（not registered）：${projectId}`)
+    const scope=currentWorkbenchToolScope()
+    if(scope&&!scope.projects.some(project=>project.id===projectId&&sameWorkbenchPath(project.projectRoot,registered.projectRoot)
+      &&(!project.projectPath||sameWorkbenchPath(project.projectPath,registered.path))))throw new Error('当前会话项目登记根已变化')
   }
   private async projectOperation<T>(config:RuntimeConfig,projectId:string,operation:()=>Promise<T>,mode:boolean|'environment'|'mutation'|'execution'=false,origin=false):Promise<T> {
     this.projectOperations??=new ProjectOperations()
@@ -365,7 +375,13 @@ export class TestWorkbench extends TypertRemoteService {
       projectRegistered:async projectId=>(await this.workspace(new AbortController().signal)).projects.some(project=>project.id===projectId),
       createRequirementDraft:request=>this.requirementVersionCreateDraft(request as never),
       writeLedger:(kind,projectId,body)=>this.ledgerWrite(kind,projectId,body as never),
-      indexUiBaseline:(projectId,body)=>this.payload('ui-design-index',projectId,body as never),
+      indexUiBaseline:async(projectId,body)=>{
+        const work=await this.workService!.get(String(body.workId ?? ''))
+        const artifact=await this.workService!.getArtifact(String(body.workId ?? ''),String(body.artifactId ?? ''))
+        if(!work || !artifact || artifact.latestVersion!==body.artifactVersion || artifact.revision!==body.artifactRevision)throw new Error('Accepted baseline changed before project indexing')
+        const verified=await this.uiDesignService().verifyPromotionBaseline(work,artifact,projectId,body)
+        return this.payload('ui-design-index',projectId,{...body,...verified} as never)
+      },
     })
     return this.artifactPromotion
   }
@@ -386,7 +402,7 @@ export class TestWorkbench extends TypertRemoteService {
       // The current host is a single-user workspace. Agent identities may read a linked Project,
       // but link/unlink remains a human-only operation until a durable multi-user ACL exists.
       return action === 'read' || actorId === 'user'
-    })
+    }, async work => this.uiDesignService().verifyCompletionBaselines(work))
     this.promotion()
     this.uiDesign=new UiDesignService({
       workService:this.workService,
@@ -505,7 +521,7 @@ export class TestWorkbench extends TypertRemoteService {
     const missingProjectIds:string[]=[]
     for(const link of work.projectLinks){
       const project=workspace.projects.find(item=>item.id===link.projectId)
-      if(project)projects.push({id:project.id,name:project.name,projectRoot:project.projectRoot})
+      if(project)projects.push({id:project.id,name:project.name,projectRoot:project.projectRoot,projectPath:project.path})
       else missingProjectIds.push(link.projectId)
     }
     const primaryLink=work.projectLinks.find(link=>link.isPrimary&&projects.some(project=>project.id===link.projectId))
@@ -523,6 +539,7 @@ export class TestWorkbench extends TypertRemoteService {
       revision:work.revision,
       archived:Boolean(work.archivedAt),
       workspaceRoot:primaryProject?.projectRoot||workspace.workspaceRoot,
+      workbenchWorkspaceRoot:workspace.workspaceRoot,
       projectIds:projects.map(project=>project.id),
       projects,
       missingProjectIds,
@@ -610,6 +627,7 @@ export class TestWorkbench extends TypertRemoteService {
       if(this.closing)throw new Error('Workbench is stopping')
       signal.throwIfAborted()
       const config=this.snapshot()
+      if(currentWorkbenchToolScope())await this.registered(config,projectId)
       const fingerprint=await this.fingerprint(config,projectId)
       signal.throwIfAborted()
       const key=JSON.stringify([config,action,args])
@@ -646,8 +664,11 @@ export class TestWorkbench extends TypertRemoteService {
       config.pythonExecutable=config.pythonExecutable.trim()
         ? await this.ctx.subprocess.resolveExecutable(config.pythonExecutable,undefined,controller.signal)
         : await this.pythonExecutable(controller.signal)
+      this.assertToolWorkspaceScope(config.workspaceRoot)
+      if(currentWorkbenchToolScope())this.assertToolWorkspaceScope(this.config.workspaceRoot.get())
       const spec=command(config,action,args)
-      handle=this.ctx.subprocess.spawn({argv:[spec.executable,...spec.argv],cwd:spec.cwd,stdio:{stdin:input?{data:JSON.stringify(input)}:'ignore',stdout:{maxBytes:4*1024*1024},stderr:{maxBytes:128*1024}},graceMs:1500,signal:controller.signal,env:{PYTHONUTF8:'1',PYTHONUNBUFFERED:'1',TSTWB_STATE_DIR:this.stateRoot(config.workspaceRoot)}})
+      const scope=currentWorkbenchToolScope()
+      handle=this.ctx.subprocess.spawn({argv:[spec.executable,...spec.argv],cwd:spec.cwd,stdio:{stdin:input?{data:JSON.stringify(input)}:'ignore',stdout:{maxBytes:4*1024*1024},stderr:{maxBytes:128*1024}},graceMs:1500,signal:controller.signal,env:{PYTHONUTF8:'1',PYTHONUNBUFFERED:'1',TSTWB_STATE_DIR:this.stateRoot(config.workspaceRoot),TSTWB_TOOL_PROJECT_SCOPE:scope?JSON.stringify(scope):''}})
       const outcome=await handle.done;handle.terminate();if(!await handle.waitForExit())throw new Error('Query process cleanup incomplete')
       signal.throwIfAborted()
       const output=handle.collected.stdout!.readFrom(0)
@@ -1931,6 +1952,9 @@ export class TestWorkbench extends TypertRemoteService {
     if(config.workspaceRoot.trim())mkdirSync(resolve(config.workspaceRoot),{recursive:true})
     return this.query('init-workspace',[],signal)
   }
+  /** Internal tools-only scopes need the same current workspace as the Host service. */
+  toolWorkspaceRoot(): string { return this.snapshot().workspaceRoot }
+
   @Remote('workspace')
   async workspace(signal:AbortSignal):Promise<WorkspaceView> {
     assertAgentRemoteCall('workspace',this.ctx)
@@ -2472,7 +2496,7 @@ export class TestWorkbench extends TypertRemoteService {
           const current=await readPort?.formalRunSourceLocation?.(caller,request.projectId,project.project.projectRoot)
           return !!current&&workspaceIdentity(this.snapshot().workspaceRoot)===workspaceIdentity(config.workspaceRoot)&&workspaceIdentity(current.checkoutPath)===workspaceIdentity(isolatedSource.checkoutPath)&&workspaceIdentity(current.projectRoot)===workspaceIdentity(isolatedSource.projectRoot)
         }}:project.sourceCheckoutPath?{checkoutPath:project.sourceCheckoutPath,projectRoot:project.project.projectRoot}:undefined
-        return this.manager.start(request,config,workRunId,timeoutMs,sourceLocation,requirementExecution?{execution:requirementExecution,verify:()=>this.verifyFormalRequirementExecution(requirementExecution,config,request.projectId,project.project.projectRoot)}:undefined)
+        return this.manager.start(request,config,workRunId,timeoutMs,sourceLocation,requirementExecution?{execution:requirementExecution,verify:()=>this.verifyFormalRequirementExecution(requirementExecution,config,request.projectId,project.project.projectRoot)}:undefined,project.project.projectRoot&&project.project.path?{projectRoot:project.project.projectRoot,projectPath:project.project.path}:undefined)
       },'execution')
       this.invalidate(this.cacheScope({...this.snapshot(),workspaceRoot:task.workspaceRoot},task.projectId))
       void this.manager.wait(task.taskId).then(()=>this.observeTerminal(this.manager.task(task.taskId))).catch(()=>{})
@@ -2499,6 +2523,10 @@ export class TestWorkbench extends TypertRemoteService {
     if(!Number.isSafeInteger(request.offset)||request.offset<0)throw errorOf(new Error('offset must be a non-negative integer'))
     if(!Number.isSafeInteger(request.limit)||request.limit<1||request.limit>100)throw errorOf(new Error('limit must be an integer between 1 and 100'))
     return this.query('history-page',['--project',request.projectId,'--offset',String(request.offset),'--limit',String(request.limit)],signal)
+  }
+  /** Internal scope proof for registered tools; not a public Remote field. */
+  toolTaskProjectIdentity(taskId:string):import('./tasks.ts').TaskProjectIdentity|undefined {
+    return this.manager.record(taskId).projectIdentity
   }
   @Remote('task')
   async task(taskId:string):Promise<TaskView>{

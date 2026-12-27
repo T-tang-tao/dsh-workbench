@@ -66,6 +66,18 @@ describe('workflow projection', () => {  it('shows a quarantined stage as blocke
   })
 
 
+  it.each([
+    ['requirement','研发流程'],['bug','缺陷修复流程'],['feature','完整功能研发流程'],
+    ['refactor','重构流程'],['development','开发任务流程'],['analysis','分析流程'],
+    ['test-design','测试设计流程'],['test-run','测试执行流程'],['automation','自动化测试流程'],
+    ['ui-design','UI 设计流程'],['technical-audit','只读技术审计流程'],['unknown-legacy','任务流程'],
+  ])('labels %s consistently in workflow and next-action detail', (kind,fullLabel) => {
+    const source=ticket({kind,status:'READY',stage:'analysis',stages:[{name:'analysis',status:'READY'}],importedStages:[]})
+    const flow=buildTaskWorkflow(input(source))
+    expect(flow.flowLabel).toBe(fullLabel)
+    expect(flow.nextAction.detail).toBe(fullLabel+' · 当前阶段 分析')
+  })
+
   it('renders imported stages as grey nodes before the current stage', () => {
     const flow = buildTaskWorkflow(input(ticket()))
     expect(flow.nodes).toHaveLength(7)

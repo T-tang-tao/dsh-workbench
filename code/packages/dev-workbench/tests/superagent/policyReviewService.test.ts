@@ -85,6 +85,7 @@ function makeService(
   workControl?: WorkControlPort,
   extraProject = false,
   activation?: Partial<Pick<WorkbenchPort, 'recoverActivationDeliveries' | 'acknowledgeActivationDelivery' | 'assets' | 'registeredRequirement'>>,
+  fixtureRoot?: string,
 ): SuperagentService {
   const ensured: Array<{ sessionId: string; permission: string; preset: string }> = []
   const runtime = {
@@ -96,7 +97,7 @@ function makeService(
     prompt: async () => undefined,
     cancel: async () => undefined,
   } as unknown as Runtime
-  const registeredRoot = store.ticket('SA-POLICY')?.projectRoot ?? 'F:/demo'
+  const registeredRoot = fixtureRoot ?? store.ticket('SA-POLICY')?.projectRoot ?? 'F:/demo'
   const workbench = {
 
     available: () => true,
@@ -489,12 +490,11 @@ describe('review policy wiring', () => {
     const service = makeService(repo, undefined, undefined, {
       composition: async projectId => config.read('workspace', projectId),
       context: async () => undefined, bind: async () => undefined,
-    })
+    }, false, undefined, projectRoot)
     const input = { projectId: 'demo', title: '发布计划', goal: '说明范围', scenarioEntry: 'release',
       acceptance: [{ text: '提供范围' }], autonomy: 'confirm' as const }
     const preview = await service.previewTicketComposition(input)
     const ticket = await service.createTicket({ ...input, scenarioConfirmation: preview!.confirmation }, 'ui')
-    await repo.updateTicket(ticket.ticketId, current => ({ ...current, projectRoot }))
     await service.startTicket(ticket.ticketId)
     const [assignment] = repo.assignments(ticket.ticketId)
     const [session] = repo.sessions(ticket.ticketId)

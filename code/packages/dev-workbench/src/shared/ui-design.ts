@@ -183,6 +183,7 @@ export interface UiDesignAssetSummary {
   status: string
   checksum?: string
   manifestChecksum?: string
+  integrity?: 'verified' | 'stale'
   qaResult?: 'pass' | 'fail' | 'blocked' | 'unverified'
   promoted: boolean
   promotedRevision?: number

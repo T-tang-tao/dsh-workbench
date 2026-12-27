@@ -5,7 +5,7 @@ import type {
 import type {
   AgentRecord, AssignmentRecord, DeliverableRecord, EventRecord, ReportRecord, SessionRecord, TicketRecord,
 } from './schema.ts'
-import { STAGE_ROLES, stageLabel } from './context.ts'
+import { STAGE_ROLES, stageLabel, taskFlowLabel } from './context.ts'
 
 /** Assignment 角色 → 中文名；与客户端 PLAN_ROLE_LABEL 同义，host 侧不复用客户端词表。 */
 const ASSIGNMENT_ROLE_LABEL: Record<string, string> = { execute: '执行', review: '审核', test: '测试', deliver: '交付' }
@@ -227,7 +227,7 @@ export function buildTaskWorkflow(input: WorkflowInput): TaskWorkflow {
     edges,
     currentStage: ticket.stage,
     currentStageLabel: stageLabel(ticket.stage),
-    flowLabel: ticket.kind === 'requirement' ? '研发流程' : ticket.kind === 'bug' ? '缺陷修复流程' : '分析流程',
+    flowLabel: taskFlowLabel(ticket.kind),
     nextAction,
     context,
     progress: { passed, total, percent: Math.round((passed / total) * 100) },

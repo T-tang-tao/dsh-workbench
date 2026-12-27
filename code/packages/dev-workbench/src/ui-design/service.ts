@@ -284,11 +284,16 @@ export class UiDesignService {
         const designVersion = uiDesignVersionOf(artifact)
         if (!designId || designVersion === undefined || seen.has(designId)) continue
         seen.add(designId)
-        if (source) {
-          if (source.sourceType === 'requirement' && !version.sourceRefs.some(ref => ref.sourceId === source.sourceId)) continue
+        if (source?.sourceType === 'requirement' && !version.sourceRefs.some(ref => ref.sourceId === source.sourceId)) continue
+        let integrity: 'verified' | 'stale' = 'verified'
+        try {
           const { manifest } = await this.readAcceptedManifest(work, artifact, projectId, designId, designVersion)
-          if (!manifest.sourceRefs.some(ref => ref.sourceType === source.sourceType &&
+          if (source && !manifest.sourceRefs.some(ref => ref.sourceType === source.sourceType &&
             (ref.sourceId === source.sourceId || source.sourceType === 'product_document' && ref.locator === source.sourceId))) continue
+        } catch {
+          // Historical approval is retained, but unverified bytes cannot establish a source association.
+          if (source) continue
+          integrity = 'stale'
         }
         const qa = work.artifacts
           .filter(item => isQaForBaseline(item, artifact, projectId))
@@ -307,7 +312,8 @@ export class UiDesignService {
           status: artifact.status,
           ...(version.checksum ? { checksum: version.checksum } : {}),
           ...(typeof version.metadata.manifestChecksum === 'string' ? { manifestChecksum: version.metadata.manifestChecksum } : {}),
-          ...(qaResult ? { qaResult } : {}),
+          integrity,
+          ...(integrity === 'stale' ? { qaResult: 'unverified' as const } : qaResult ? { qaResult } : {}),
           promoted: Boolean(promotion),
           ...(promotion ? { promotedRevision: promotion.targetRevision } : {}),
           updatedAt: artifact.updatedAt,
@@ -482,6 +488,8 @@ export class UiDesignService {
       if (registered.metadata.manifestChecksum && registered.metadata.manifestChecksum !== loaded.manifestChecksum) {
         warnings.push('Manifest checksum changed since registration')
       }
+      try { await this.verifyRegisteredFiles(projectId, designId, version, registered.checksum, artifact.status === 'accepted' && registered.version === artifact.latestVersion) }
+      catch (error) { warnings.push(error instanceof Error ? error.message : String(error)) }
       return { summary, manifest, files: await this.store.listVersionFiles(projectId, designId, version), warnings }
     } catch (error) {
       warnings.push(error instanceof Error ? error.message : String(error))
@@ -519,12 +527,54 @@ export class UiDesignService {
     return { path: input.path, bytes: file.bytes, encoding: input.encoding, content: file.content, truncated: false }
   }
 
+  private async verifyRegisteredFiles(projectId: string, designId: string, version: number, expected: string | undefined, allowHandoff: boolean): Promise<void> {
+    if (expected && (await this.store.checksumVersion(projectId, designId, version) === expected ||
+      allowHandoff && await this.store.checksumVersion(projectId, designId, version, true) === expected)) return
+    throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'Design files changed or cannot be verified; review a new design version')
+  }
+
+  /** Verify the latest accepted baseline for each project/design without mutating historical approval. */
+  async verifyCompletionBaselines(work: Work): Promise<boolean> {
+    const prototypes = work.artifacts.filter(artifact => artifact.status === 'accepted' && uiKind(artifact) === 'prototype')
+      .sort((a, b) => (uiDesignVersionOf(b) ?? 0) - (uiDesignVersionOf(a) ?? 0))
+    const seen = new Set<string>()
+    for (const artifact of prototypes) {
+      const projectId = latestVersion(artifact)?.metadata.projectId
+      const designId = uiDesignIdOf(artifact)
+      const version = uiDesignVersionOf(artifact)
+      if (typeof projectId !== 'string' || !designId || version === undefined) return false
+      const key = JSON.stringify([projectId, designId])
+      if (seen.has(key)) continue
+      seen.add(key)
+      try { this.assertProject(work, projectId); await this.readAcceptedManifest(work, artifact, projectId, designId, version) }
+      catch { return false }
+    }
+    return seen.size > 0
+  }
+
   private async readAcceptedManifest(work: Work, artifact: Artifact, projectId: string, designId: string, version: number) {
+    if (artifact.status !== 'accepted' || !belongsToProject(artifact, projectId) || uiDesignIdOf(artifact) !== designId || uiDesignVersionOf(artifact) !== version) {
+      throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'This design is not the requested accepted baseline')
+    }
     const loaded = await this.store.readManifest(projectId, designId, version)
     if (loaded.manifest.workId !== work.workId || loaded.manifest.projectId !== projectId || latestVersion(artifact)?.metadata.manifestChecksum !== loaded.manifestChecksum) {
       throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'Registered design manifest changed; review a new design version before handoff or QA')
     }
+    await this.verifyRegisteredFiles(projectId, designId, version, latestVersion(artifact)?.checksum, true)
     return loaded
+  }
+
+  /** Read the actual approved bytes before indexing a new project baseline. */
+  async verifyPromotionBaseline(work: Work, artifact: Artifact, projectId: string, input: Record<string, unknown>) {
+    this.assertProject(work, projectId)
+    const designId = uiDesignIdOf(artifact)
+    const version = uiDesignVersionOf(artifact)
+    if (!designId || version === undefined || input.designId !== designId || input.designVersion !== version ||
+      input.manifestChecksum !== latestVersion(artifact)?.metadata.manifestChecksum) {
+      throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'Promotion does not refer to the registered approved baseline')
+    }
+    const { manifest } = await this.readAcceptedManifest(work, artifact, projectId, designId, version)
+    return { screenIds: manifest.screens.map(screen => screen.screenId), requirementRefs: manifest.sourceRefs.map(ref => ref.sourceId) }
   }
 
   async generateHandoff(request: GenerateUiHandoffRequest, actor = 'user'): Promise<UiHandoffResult> {
@@ -546,6 +596,7 @@ export class UiDesignService {
       stale: 'unverified', staleReasons,
     })
     const written = await this.store.writeHandoff(input.projectId, input.designId, version, markdown)
+    await this.readAcceptedManifest(work, artifact, input.projectId, input.designId, version)
     const existing = work.artifacts.find(item => uiKind(item) === 'handoff' && belongsToProject(item, input.projectId) && uiDesignIdOf(item) === input.designId && uiDesignVersionOf(item) === version)
     const expectedWorkRevision = input.expectedWorkRevision ?? work.revision
     const locator = 'project://.dsh-workbench/ui-prototypes/' + input.designId + '/v' + version + '/' + written.path + '#' + written.checksum.slice(0, 12)

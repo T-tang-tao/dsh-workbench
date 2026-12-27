@@ -164,6 +164,9 @@
 .twb td strong { display: block; margin-bottom: 4px; font-size: 13px; font-weight: 550; line-height: 1.55; }
 .twb td code { display: block; color: var(--twb-muted); overflow-wrap: anywhere; }
 .twb td small { display: block; margin-top: 3px; color: var(--twb-muted); }
+.twb-automation-cases-table td:first-child { min-width: 220px; }
+.twb-automation-cases-table td:first-child code { user-select: text; }
+.twb-automation-cases-table:focus-visible { outline: 2px solid var(--twb-accent); outline-offset: 2px; }
 .twb th.twb-checkbox, .twb td.twb-checkbox { width: 42px; padding-left: 20px; padding-right: 8px; }
 .twb tr.twb-selected { background: color-mix(in srgb, var(--twb-accent) 6%, var(--twb-panel)); }
 .twb-priority { color: var(--twb-accent); font-weight: 650; }

@@ -6,6 +6,14 @@ status: draft
 
 # SCENE-015：首批源码审查与设计方案
 
+### 可重复走查（#194）
+
+在 `code/` 执行 `node tools/scenario-ui/build.mjs`，打开仓库 `tmp/scene-194/artifacts/index.html`。原型读取当前导航与独立看板，按[逐页操作表](../../tools/scenario-ui/pages.json)检查入口增删。右栏描述所选入口，窄屏从「查看详情」打开，Esc 关闭并返回焦点。预览内跳转不改变走查入口。界面使用真实组件与本地模拟数据，覆盖空态及部分宿主接口缺失，刷新即重置。交互清单按源码位置检索组件、编辑器、状态和断点，包含重复使用点及候选匹配，不能证明动态分支均可达。
+
+截图复现需安装 Playwright CLI。在产物目录用 `python -m http.server 49364 --bind 127.0.0.1` 提供临时预览，另一个终端在同目录运行 `playwright-cli -s=scene194 open http://127.0.0.1:49364/` 和 `playwright-cli -s=scene194 run-code --filename=../../../code/tools/scenario-ui/capture.js`。检查结果及 `screens.html` 的双宽度截图，完成后关闭该浏览器会话与临时服务。该检查仅覆盖首屏、整页溢出、异常和首个键盘焦点。真实数据、权限、全部编辑及异常流程由集成验收覆盖。
+
+### 历史设计依据
+
 基线 `e5ac61f049866894004d57a52323989e73a6ce63`；Refs #193 #194。与 [场景包目标契约](scenario-packages.md) 配套，本文只定义 UI 实施设计，不改变当前行为。维护者授权最终视觉、浏览器及设备验收由本人负责。本轮依据源码，未做真实渲染、截图或完整测试；以下风险不是实测视觉缺陷。
 
 ## 1. 已读取的源码与发现
