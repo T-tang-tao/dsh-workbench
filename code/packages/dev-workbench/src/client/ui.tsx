@@ -15,7 +15,7 @@ export class ErrorBoundary extends Component<{ title: string; children: React.Re
   componentDidCatch(error: Error, info: React.ErrorInfo): void { console.error('Workbench module failed', { title: this.props.title, error, componentStack: info.componentStack }) }
   render(): React.ReactNode {
     if (!this.state.error) return this.props.children
-    return <section className="twb-card"><div className="twb-alert" role="alert"><strong>{this.props.title}加载失败</strong><span>{this.state.error.message || String(this.state.error)}</span></div><div className="twb-inline-actions"><button onClick={() => this.setState({ error: undefined })}><RefreshCw size={14} />重试</button>{this.props.onClose && <button onClick={() => { this.setState({ error: undefined }); this.props.onClose?.() }}>关闭</button>}</div></section>
+    return <section data-twb-render-error="" className="twb-card"><div className="twb-alert" role="alert"><strong>{this.props.title}加载失败</strong><span>{this.state.error.message || String(this.state.error)}</span></div><div className="twb-inline-actions"><button onClick={() => this.setState({ error: undefined })}><RefreshCw size={14} />重试</button>{this.props.onClose && <button onClick={() => { this.setState({ error: undefined }); this.props.onClose?.() }}>关闭</button>}</div></section>
   }
 }export function Badge({ tone = 'gray', children, className = '' }: { tone?: Tone; children: React.ReactNode; className?: string }) { return <span className={`twb-badge twb-tone-${tone} ${className}`.trim()}>{children}</span> }
 export function statusTone(value: string): Tone {

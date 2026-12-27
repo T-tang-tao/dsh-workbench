@@ -68,12 +68,11 @@ export function resolveCompositionRoute(input: CompositionRouteInput, registry: 
   let suggestedStages: readonly string[] = []
   let expected: readonly string[] = []
   if (input.entry) {
-    const [scenarioId, cardId, ...extra] = input.entry.split(':')
-    const scenario = registry.get(scenarioId)
-    const card = cardId ? registry.taskEntry(scenarioId, cardId) : undefined
-    if (!scenario || extra.length || (input.entry.includes(':') && !card)) {
+    const origin = registry.resolveOrigin(input.entry)
+    if (!origin) {
       diagnostics.push(diagnostic('invalid-entry', 'block', '场景入口不存在或不属于指定场景。'))
     } else {
+      const { scenario, card } = origin
       primary.add(scenario.id)
       entryKind = card?.kind ?? scenario.launch?.defaultWorkflowKind
       entryKinds = card ? [card.kind] : scenario.capabilities?.workflowKinds

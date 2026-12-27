@@ -1,4 +1,4 @@
-import React, { useId, useEffect, useMemo, useState } from 'react'
+import React, { useId, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Bot, FilterX, Github, MessageSquarePlus, X } from 'lucide-react'
 import type { FeedbackRow, IssuesMode, IssuesSyncView, ModuleRow } from '../../shared/api.js'
 import { errorText, value } from '../api.js'
@@ -44,7 +44,7 @@ export function Feedback({ store, state, onAgent, navigate }: ModuleProps) {
     {/* 空态分两种：真没有问题才给「记录第一条问题」；筛选后为空给出清空筛选的动作，与提示文案一致。 */}
     {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配问题' : '尚无问题'} action={items.length ? <button onClick={() => store.setViewFilter('feedback', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录第一条问题</button>}><p>{items.length ? '清空筛选条件查看全部问题。' : '记录问题、痛点或改进建议。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <FeedbackItem key={item.id} item={item} detailGroup={detailGroup} modules={state.assets?.modules || []} onAgent={onAgent} onUpdateStatus={(status, linkedRequirementId, expectedRevision) => store.updateFeedbackStatus(item.id, status, linkedRequirementId, expectedRevision)} onNotify={text => store.notify(text)} requirementLookupReady={Array.isArray(state.assets?.requirements)} onOpenRequirement={state.assets?.requirements?.some(row=>row.id===item.linkedRequirementId) ? () => { store.setViewFilter('requirements', { query: item.linkedRequirementId, module: '', status: '', priority: '', lifecycle: '' }); navigate('requirements') } : undefined} />)}</div>}
     {!!filtered.length && <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />}
-    <GitHubIssues key={state.filters.projectId} projectId={state.filters.projectId} store={store} />
+    <GitHubIssues key={JSON.stringify([state.workspace?.workspaceRoot, state.filters.projectId, state.contextGeneration])} projectId={state.filters.projectId} workspaceRoot={state.workspace?.workspaceRoot} contextGeneration={state.contextGeneration} store={store} />
     {formOpen && <FeedbackForm modules={modules} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createFeedback(draft); if (saved) setFormOpen(false) }} />}
   </section>
 }
@@ -70,8 +70,19 @@ export function issuesSyncDisabled(mode: IssuesMode, busy: '' | 'load' | 'save' 
  * GitHub Issues 同步设置默认折叠，保存状态和结果按项目显示。
  * 只允许用当前项目已保存的设置同步；失败原因直接展示。
  */
-function GitHubIssues({ projectId, store }: { projectId: string; store: ModuleProps['store'] }) {
+function GitHubIssues({ projectId, workspaceRoot, contextGeneration, store }: {
+  projectId: string; workspaceRoot?: string; contextGeneration: number; store: ModuleProps['store']
+}) {
+  const mounted = useRef(false)
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const current = () => {
+    if (!mounted.current) return false
+    const snapshot = store.getSnapshot()
+    return snapshot.filters.projectId === projectId && snapshot.workspace?.workspaceRoot === workspaceRoot
+      && snapshot.contextGeneration === contextGeneration
+  }
   const [view, setView] = useState<IssuesSyncView>()
+  const [attempt, setAttempt] = useState(0)
   const [mode, setMode] = useState<IssuesMode>('off')
   const [interval, setInterval] = useState('30')
   const [repository, setRepository] = useState('')
@@ -86,13 +97,13 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
     if (!projectId) { setView(undefined); return }
     let live = true
     setView(undefined); setLoadError(''); setActionError(''); setNotice(''); setBusy('load')
-    void Promise.resolve().then(() => value(store.api.issuesSettings(projectId))).then(result => {
-      if (!live) return
+    void Promise.resolve().then(() => live && current() ? value(store.api.issuesSettings(projectId)) : undefined).then(result => {
+      if (!live || !current() || !result) return
       setView(result); setMode(result.settings.mode); setInterval(String(result.settings.intervalMinutes))
       setRepository(result.settings.repository); setLabels(result.settings.labels.join(', '))
-    }).catch(failure => { if (live) setLoadError(errorText(failure)) }).finally(() => { if (live) setBusy('') })
+    }).catch(failure => { if (live && current()) setLoadError(errorText(failure)) }).finally(() => { if (live && current()) setBusy('') })
     return () => { live = false }
-  }, [projectId, store])
+  }, [projectId, store, attempt])
   const minutes = Number(interval)
   const validInterval = Number.isInteger(minutes) && minutes >= 5 && minutes <= 1440
   const draftRepository = repository.trim()
@@ -100,31 +111,40 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
   const hasUnsavedSettings = !!view && (mode !== view.settings.mode
     || minutes !== view.settings.intervalMinutes || draftRepository !== view.settings.repository
     || JSON.stringify(draftLabels) !== JSON.stringify(view.settings.labels))
-  const syncBlockedReason = mode === 'off' ? '同步已关闭：请先选择手动或自动'
-    : !view ? '尚未读取已保存的同步设置'
+  const syncBlockedReason = !view ? '尚未读取已保存的同步设置'
+    : mode === 'off' ? '同步已关闭：请先选择手动或自动'
     : hasUnsavedSettings ? '请先保存修改，再同步 GitHub Issues。'
     : undefined
   const save = async () => {
-    if (busy) return
+    if (busy || !view || !current()) return
+    setLastAction('save'); setNotice('')
     if (!validInterval) { setActionError('自动同步间隔必须是 5–1440 之间的整数分钟。'); return }
-    setBusy('save'); setLastAction('save'); setActionError(''); setNotice('')
+    setBusy('save'); setActionError('')
     try {
       const next = await value(store.api.setIssuesSettings({ projectId, mode, intervalMinutes: minutes, labels: draftLabels, repository: draftRepository }))
+      if (!current()) return
       setView(next); setMode(next.settings.mode); setInterval(String(next.settings.intervalMinutes))
       setRepository(next.settings.repository); setLabels(next.settings.labels.join(', ')); setNotice('设置已保存。')
-    } catch (failure) { setActionError(errorText(failure)) } finally { setBusy('') }
+    } catch (failure) {
+      if (current()) {
+        // 保存可能已在 Host 生效，只是回执丢失；旧 view 不能继续作为同步授权依据。
+        setView(undefined); setLoadError('保存结果尚未确认，请重新读取已保存设置后再同步。')
+        setActionError(errorText(failure))
+      }
+    } finally { if (current()) setBusy('') }
   }
   const sync = async () => {
-    if (busy || syncBlockedReason) return
+    if (busy || syncBlockedReason || !current()) return
     setBusy('sync'); setLastAction('sync'); setActionError(''); setNotice('')
     try {
       const next = await value(store.api.syncIssues(projectId))
+      if (!current()) return
       setView(next)
       // 失败要显示：lastError 由 Host 原样记录，导入计数只代表真实写入。
       if (next.lastError) setActionError(next.lastError)
       else setNotice(`同步完成：导入 ${next.imported} 条，跳过 ${next.skipped} 条（已导入过）。`)
       if (next.imported > 0) void store.loadAssets(true)
-    } catch (failure) { setActionError(errorText(failure)) } finally { setBusy('') }
+    } catch (failure) { if (current()) setActionError(errorText(failure)) } finally { if (current()) setBusy('') }
   }
   // 折叠行要能看出当前同步模式，但设置还没读回来时不能把「关闭」当成事实。
   const modeName = !view ? (loadError ? '设置未读取' : '设置读取中') : view.settings.mode === 'auto' ? '自动 · 每 ' + view.settings.intervalMinutes + ' 分钟' : view.settings.mode === 'manual' ? '手动' : '关闭'
@@ -137,21 +157,21 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
     <p className="twb-muted">按设置读取仓库的 open Issues 并导入下方列表，不接 webhook、不自动建单、不自动转需求或推进需求状态。已导入的按 <code>github:owner/repo#编号</code> 去重，最多保留最近 500 条。</p>
     {busy === 'load' ? <p className="twb-muted">正在读取同步设置…</p> : <>
       <div className="twb-issues-github-form">
-        <Field title="同步模式"><select aria-label="GitHub Issues 同步模式" value={mode} disabled={!!busy} onChange={event => setMode(event.target.value as IssuesMode)}>{MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
-        <Field title="自动间隔（分钟，5–1440）"><input aria-label="自动同步间隔（分钟）" type="number" min={5} max={1440} step={1} value={interval} disabled={!!busy || mode !== 'auto'} onChange={event => setInterval(event.target.value)} /></Field>
-        <Field title="仓库（owner/repo）"><input aria-label="GitHub 仓库" value={repository} placeholder="例如：your-org/your-repo" disabled={!!busy} onChange={event => setRepository(event.target.value)} /><small className="twb-muted">{repositoryHint}</small></Field>
-        <Field title="label 过滤（逗号分隔，可选）"><input aria-label="label 过滤" value={labels} placeholder="bug, enhancement" disabled={!!busy} onChange={event => setLabels(event.target.value)} /></Field>
+        <Field title="同步模式"><select aria-label="GitHub Issues 同步模式" value={mode} disabled={!view || !!busy} onChange={event => setMode(event.target.value as IssuesMode)}>{MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
+        <Field title="自动间隔（分钟，5–1440）"><input aria-label="自动同步间隔（分钟）" type="number" min={5} max={1440} step={1} value={interval} disabled={!view || !!busy || mode !== 'auto'} onChange={event => setInterval(event.target.value)} /></Field>
+        <Field title="仓库（owner/repo）"><input aria-label="GitHub 仓库" value={repository} placeholder="例如：your-org/your-repo" disabled={!view || !!busy} onChange={event => setRepository(event.target.value)} /><small className="twb-muted">{repositoryHint}</small></Field>
+        <Field title="label 过滤（逗号分隔，可选）"><input aria-label="label 过滤" value={labels} placeholder="bug, enhancement" disabled={!view || !!busy} onChange={event => setLabels(event.target.value)} /></Field>
       </div>
       <div className="twb-issues-github-actions">
-        <button className="twb-primary" disabled={!!busy} onClick={() => { void save() }}>{busy === 'save' ? '正在保存…' : '保存设置'}</button>
+        <button className="twb-primary" disabled={!view || !!busy} onClick={() => { void save() }}>{busy === 'save' ? '正在保存…' : '保存设置'}</button>
         <button disabled={issuesSyncDisabled(mode, busy, syncBlockedReason)} title={syncBlockedReason} onClick={() => { void sync() }}><Github size={15} />{busy === 'sync' ? '正在同步…' : '立即同步'}</button>
       </div>
-      <p className="twb-issues-github-meta">上次同步：{stamp(view?.lastSyncAt || '')} · 最近一次导入 {view?.imported ?? 0} 条 · 跳过 {view?.skipped ?? 0} 条</p>
+      {view && <p className="twb-issues-github-meta">上次同步：{stamp(view.lastSyncAt || '')} · 最近一次导入 {view.imported} 条 · 跳过 {view.skipped} 条</p>}
       {mode === 'auto' && <p className="twb-issues-github-meta">自动模式：每 {validInterval ? minutes : '?'} 分钟检查一次，失败记录原因并在下个间隔重试。</p>}
-      {view?.lastError && <div className="twb-alert" role="alert"><strong>上次同步失败</strong><p>{view.lastError}</p></div>}
+      {view?.lastError && view.lastError !== actionError && <div className="twb-alert" role="alert"><strong>上次同步失败</strong><p>{view.lastError}</p></div>}
       {hasUnsavedSettings && <p className="twb-muted" role="status">有未保存的更改。请先保存，再立即同步。</p>}
-      {loadError && <p className="twb-tone-amber" role="alert">{loadError}</p>}
-      {actionError && <div className="twb-alert" role="alert"><strong>{lastAction === 'save' ? '设置未保存' : '同步未完成'}</strong><p>{actionError}</p></div>}
+      {loadError && <p className="twb-tone-amber" role="alert">{loadError} <button type="button" disabled={!!busy} onClick={() => setAttempt(n => n + 1)}>重新读取设置</button></p>}
+      {actionError && <div className="twb-alert" role="alert"><strong>{lastAction === 'save' ? (view ? '设置未保存' : '设置保存结果未确认') : '同步未完成'}</strong><p>{actionError}</p></div>}
       {notice && <p className="twb-tone-green" role="status">{notice}</p>}
     </>}
   </details>

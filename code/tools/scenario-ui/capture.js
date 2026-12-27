@@ -15,8 +15,10 @@ async page => {
         await page.keyboard.press('Tab')
         const state = await page.evaluate(() => ({
           active: document.activeElement.tagName,
+          section: document.querySelector('[data-twb-section]')?.dataset.twbSection
+            ?? (document.querySelector('.sa-hub') ? 'superagent' : null),
           overflow: document.documentElement.scrollWidth - innerWidth,
-          failed: !document.body.innerText.trim() || /is not a function|原型载入失败|undefined|NaN/.test(document.body.innerText),
+          failed: !!document.querySelector('[data-twb-render-error]') || !document.body.innerText.trim() || /is not a function|原型载入失败|undefined|NaN/.test(document.body.innerText),
           heading: document.querySelector('h1,h2')?.innerText,
         }))
         await page.screenshot({ path: 'output/playwright/' + width + '-' + id + '.png' })
@@ -26,7 +28,7 @@ async page => {
   } finally {
     page.off('pageerror', logError)
   }
-  const bad = results.filter(row => row.failed || row.overflow || row.errors.length || row.active === 'BODY')
+  const bad = results.filter(row => row.id !== row.section || row.failed || row.overflow || row.errors.length || row.active === 'BODY')
   if (bad.length) throw new Error(JSON.stringify(bad))
   return results
 }

@@ -26,17 +26,25 @@ function harness(input: {
   const calls: string[] = []
   let archived = new Set(input.archived ?? [])
   let pinned = new Set(input.pinned ?? [])
+  let selectedProject = input.projectId ?? 'demo'
+  let selectionEpoch = 0
   let projects = input.projects ?? [{ id: 'demo', projectRoot: 'F:/demo' }]
   const store = {
     connect: async (force?: boolean) => {
       calls.push(force ? 'connect:force' : 'connect')
       if (input.reload) projects = input.reload()
     },
-    selectProject: async (projectId: string) => { calls.push(`select:${projectId}`) },
+    selectProject: async (projectId: string) => { selectedProject = projectId; ++selectionEpoch; calls.push(`select:${projectId}`) },
+    selectionGuard: () => { const captured = selectionEpoch; return () => captured === selectionEpoch },
+    projectGuard: () => {
+      const projectId = store.snapshot().projectId
+      const epoch = selectionEpoch
+      return () => epoch === selectionEpoch && store.snapshot().projectId === projectId
+    },
     snapshot: () => ({
       workspace: { projects },
       workflow: undefined,
-      projectId: input.projectId ?? 'demo',
+      projectId: selectedProject,
     }),
     orchestratorId: async () => ORCHESTRATOR,
     ensureOrchestrator: async (sessionId: string) => { calls.push('ensure'); return sessionId },
@@ -148,6 +156,51 @@ describe('看板内切换项目', () => {
 })
 
 describe('交给主控后保持看板布局', () => {
+  it('主控绑定到不同会话时禁止打开和发送', async () => {
+    const h = harness({})
+    h.store.ensureOrchestrator = async () => 'other'
+    await expect(sendToOrchestrator(h.store, h.services, 'demo', 'private')).rejects.toThrow('会话不匹配')
+    expect(h.calls.some(call => /^(open|prompt):/.test(call))).toBe(false)
+  })
+
+  it('工作区准备期间切换项目后停止绑定和发送', async () => {
+    const h = harness({})
+    h.services.workspaces.create = async () => {
+      await h.store.selectProject('other')
+      return { workspaceId: 'workspace' }
+    }
+    await expect(sendToOrchestrator(h.store, h.services, 'demo', 'private')).rejects.toThrow('项目已切换')
+    expect(h.calls.some(call => /^(create|ensure|open|prompt)/.test(call))).toBe(false)
+  })
+
+  it('准备期间切换回原项目也不能恢复过期提交', async () => {
+    const h = harness({})
+    h.services.workspaces.create = async () => {
+      await h.store.selectProject('other')
+      await h.store.selectProject('demo')
+      return { workspaceId: 'workspace' }
+    }
+    await expect(sendToOrchestrator(h.store, h.services, 'demo', 'old draft')).rejects.toThrow('项目已切换')
+    expect(h.calls.some(call => /^(create|ensure|open|prompt)/.test(call))).toBe(false)
+  })
+
+  it('已发送后切换回原项目也不抢回界面', async () => {
+    const h = harness({})
+    h.services.sessions.prompt = async () => {
+      await h.store.selectProject('other')
+      await h.store.selectProject('demo')
+    }
+    await sendToOrchestrator(h.store, h.services, 'demo', 'already sent')
+    expect(h.calls.some(call => call.startsWith('conversation:'))).toBe(false)
+  })
+
+  it('消息提交后切走时不把用户拉回旧项目', async () => {
+    const h = harness({})
+    h.services.sessions.prompt = async () => { await h.store.selectProject('other') }
+    await sendToOrchestrator(h.store, h.services, 'demo', 'private')
+    expect(h.calls.some(call => call.startsWith('conversation:'))).toBe(false)
+  })
+
   it('消息入队后重新打开会话并选中看板，主栏回到看板而不是新对话空页', async () => {
     const h = harness({ projectId: 'demo' })
     await sendToOrchestrator(h.store, h.services, 'demo', '目标：验证布局')
@@ -184,6 +237,16 @@ describe('reopening the existing project orchestrator after host restart', () =>
     h.store.ensureOrchestrator = async () => undefined
     await reopenOrchestrator(h.store, h.services, 'demo', ORCHESTRATOR)
     expect(h.calls).toEqual([])
+  })
+  it('does not reopen after a round-trip project change during registration', async () => {
+    const h = harness({ projectId: 'demo' })
+    h.store.ensureOrchestrator = async id => {
+      await h.store.selectProject('other')
+      await h.store.selectProject('demo')
+      return id
+    }
+    await reopenOrchestrator(h.store, h.services, 'demo', ORCHESTRATOR)
+    expect(h.calls.some(call => call.startsWith('conversation:'))).toBe(false)
   })
   it('does not open a stale conversation when project selection changes while registration is pending', async () => {
     const h = harness({ projectId: 'demo' })

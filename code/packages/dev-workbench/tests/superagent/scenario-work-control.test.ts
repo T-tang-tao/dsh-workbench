@@ -39,6 +39,13 @@ describe('scenario Work control', () => {
     expect(prompt).toContain('不是权限')
     expect(buildWorkControlPrompt({ ...context, scenarioId: 'requirements:test-execution' })).not.toContain('专业工作入口：测试执行与分析')
   })
+  it.each(['testing:', 'testing:removed', 'requirements:test-execution', 'testing:test-design:extra'])(
+    'does not inject fallback roles or handoff context for invalid provenance %s', scenarioId => {
+      expect(scenarioRegistry.resolveOrigin(scenarioId)).toBeUndefined()
+      expect(buildWorkControlPrompt({ ...context, scenarioId, scenarioDescription: 'old context' }))
+        .toEqual(buildWorkControlPrompt(context))
+    },
+  )
   it('preserves legacy Work behavior and ignores unknown scenario IDs', () => {
     expect(buildWorkControlPrompt({ ...context, scenarioId: 'unknown' })).toBe(buildWorkControlPrompt(context))
     expect(buildWorkControlPrompt(context)).not.toContain('研发场景：')

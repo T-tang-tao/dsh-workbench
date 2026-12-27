@@ -240,9 +240,9 @@ describe('Issues 页（FB-059 / FB-060 / FB-069）', () => {
     expect(text).toContain('value="off"')
     expect(text).toContain('value="manual"')
     expect(text).toContain('value="auto"')
-    // 关闭同步时「立即同步」不可点，原因写在 title 里而不是静默失败。
-    expect(text).toMatch(/<button[^>]*disabled=""[^>]*title="同步已关闭[^"]*"[^>]*>.*立即同步/s)
-    expect(text).toContain('上次同步：从未同步')
+    expect(text).toMatch(/<button[^>]*disabled=""[^>]*title="尚未读取[^"]*"[^>]*>.*立即同步/s)
+    expect(text).toMatch(/<button[^>]*disabled=""[^>]*>保存设置/)
+    expect(text).not.toContain('上次同步：从未同步')
   })
   it('GitHub Issues 同步设置默认折叠成 details，不再占住标题与筛选器之间的首屏', () => {
     const text = renderToStaticMarkup(React.createElement(Feedback, {
@@ -260,7 +260,7 @@ describe('Issues 页（FB-059 / FB-060 / FB-069）', () => {
     expect(text.match(/<details[^>]*class="twb-issues-github"[^>]*>/g)).toHaveLength(1)
     expect(text.match(/GitHub Issues 同步设置/g)).toHaveLength(1)
   })
-  it('展开后保存设置与立即同步仍可用，禁用规则与折叠前一致', () => {
+  it('折叠保留设置表单，未加载已保存设置前禁止保存和同步', () => {
     const text = renderToStaticMarkup(React.createElement(Feedback, {
       store: fakeStore(blankFilter), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [] }), navigate: () => {}, onAgent: () => {},
     } as unknown as ModuleProps))
@@ -269,7 +269,9 @@ describe('Issues 页（FB-059 / FB-060 / FB-069）', () => {
     expect(text).toContain('自动间隔（分钟，5–1440）')
     expect(text).toContain('仓库（owner/repo）')
     expect(text).toContain('label 过滤（逗号分隔，可选）')
-    expect(text).toMatch(/<button class="twb-primary">保存设置<\/button>/)
+    // SSR 尚未执行读取设置的 effect；必须保留原位控件，并禁止覆盖尚未读取的持久化设置。
+    expect(text).toMatch(/<button class="twb-primary" disabled="">保存设置<\/button>/)
+    expect(text).toMatch(/<button[^>]*disabled=""[^>]*title="尚未读取[^"]*"[^>]*>.*立即同步/s)
     expect(text).toContain('立即同步')
     // 「立即同步」受模式、忙碌和已保存设置约束，折叠状态不参与判定。
     expect(issuesSyncDisabled('off', '')).toBe(true)

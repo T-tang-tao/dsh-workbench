@@ -53,8 +53,15 @@ const initial = (document: EnvironmentDocument): Draft => ({ document, raw: docu
 export function EnvironmentManager({ store, state, onClose, embedded = false }: ModuleProps & { onClose?: () => void; embedded?: boolean }) {
   const projectId = state.filters.projectId
   const workspaceRoot = state.workspace?.workspaceRoot || ''
-  const [selected, setSelected] = useState(state.filters.env || state.project?.defaultEnv || '')
-  const [draft, setDraft] = useState<Draft | undefined>(() => store.editorDraft<Draft | undefined>(`environment:${workspaceRoot}:${state.filters.env || state.project?.defaultEnv || ''}`, undefined))
+  const environments = state.environments?.projectId === projectId ? state.environments : undefined
+  const rows = environments?.environments || state.project?.environments || []
+  const preferred = environments?.defaultEnv || state.project?.defaultEnv || ''
+  const chooseAvailable = (id: string) => rows.some(row => row.id === id) ? id
+    : rows.some(row => row.id === preferred) ? preferred : rows[0]?.id || ''
+  const [selected, setSelected] = useState(() => chooseAvailable(state.filters.env))
+  const [draft, setDraft] = useState<Draft | undefined>(() => selected
+    ? store.editorDraft<Draft | undefined>(`environment:${workspaceRoot}:${selected}`, undefined)
+    : undefined)
   const [newId, setNewId] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -65,11 +72,11 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
   const generation = useRef(0)
   const mounted = useRef(true)
   const key = (id: string) => `environment:${workspaceRoot}:${id}`
-  const environments = state.environments?.projectId === projectId ? state.environments : undefined
-  const rows = environments?.environments || state.project?.environments || []
   const task = [state.task, state.hostTask].find(value => value?.projectId === projectId && value.workspaceRoot === workspaceRoot && !terminal(value.status))
   const locked = busy || !!task
-  const current = draft?.document.id === selected ? draft : undefined
+  const resolvedSelection = chooseAvailable(state.filters.env)
+  const selectedAvailable = !!selected && selected === resolvedSelection && rows.some(row => row.id === selected)
+  const current = selectedAvailable && draft?.document.id === selected && draft.document.projectId === projectId ? draft : undefined
   const data = current?.data
   const http = object(data?.http)
   const validation = current?.validation ?? {}
@@ -107,10 +114,19 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
     void store.loadEnvironments()
     return () => { mounted.current = false; generation.current++ }
   }, [store, projectId, workspaceRoot])
-  useEffect(() => { if (selected) void read(selected) }, [selected])
+  // A configured default ID is a preference, not evidence that the environment exists.
   useEffect(() => {
-    if (!selected && rows[0]) setSelected(rows[0].id)
-  }, [rows, selected])
+    if (resolvedSelection !== selected) {
+      generation.current++
+      draftRef.current = undefined; setDraft(undefined)
+      setReading(false); setError(''); setRemove(false)
+      setSelected(resolvedSelection)
+    }
+    if (state.filters.env !== resolvedSelection) store.updateFilters({ env: resolvedSelection })
+  }, [resolvedSelection, selected, projectId, workspaceRoot, state.filters.env, store])
+  useEffect(() => {
+    if (selectedAvailable) void read(selected)
+  }, [selected, selectedAvailable, projectId, workspaceRoot])
   useEffect(() => {
     if (embedded) return
     const previous = document.activeElement as HTMLElement | null

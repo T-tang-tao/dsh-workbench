@@ -183,8 +183,8 @@ export function printMethodAudit(workbenchRows, superagentRows) {
   const tests = references(list(join(base, 'tests')), names, false)
   console.log('\n## Per-method source evidence (AST, static only)\n')
   console.log('Client, internal Host and test references are candidates by exact property name, not resolved call targets or test coverage. Shared names can match both services. A dash is an unresolved edge, not evidence of no callers. Calls list only visible this.* paths with literal operation/action where present; helpers are not executed. Paths show one shortest same-class route per recognized destination, including service boundaries, command construction and direct cache invalidation. Initialization, scheduling and factory internals are excluded. Lines identify calls, not runtime traces.\n')
-  console.log('| Namespace / owner | Remote and location | Parameters → return | First guard | Direct delegation / operation | Same-class paths to named destinations (call sites) | Client reference candidates (first per file) | Host/internal reference candidates (first per file) | Test reference candidates (first per file) |')
-  console.log('| --- | --- | --- | --- | --- | --- | --- | --- | --- |')
+  console.log('| Namespace / owner | Remote and location | Parameters → return | First guard | Business effect | Authority | Negative case to verify (not a test result) | Direct delegation / operation | Same-class paths to named destinations (call sites) | Client reference candidates (first per file) | Host/internal reference candidates (first per file) | Test reference candidates (first per file) |')
+  console.log('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
   let total = 0, resolved = 0, dynamic = 0
   for (const [namespace, path, inventory] of specs) {
     const source = parse(join(base, path))
@@ -205,7 +205,7 @@ export function printMethodAudit(workbenchRows, superagentRows) {
       const owner = row.owner ?? row.group
       const tool = namespace === 'Workbench' ? (row.tool ?? 'explicit tool exclusion') : 'separate SuperAgent tool surface'
       const values = [namespace + ' / ' + owner, name + ' (' + path + ':' + line(source, node) + '); ' + tool,
-        signature, gate, calls.join(', ') || '— (inspect method body)', paths.join(', ') || '—', refsText(clientRefs, name), refsText(hostRefs, name), refsText(tests, name)]
+        signature, gate, row.contract.effect, row.contract.authority, row.contract.negative, calls.join(', ') || '— (inspect method body)', paths.join(', ') || '—', refsText(clientRefs, name), refsText(hostRefs, name), refsText(tests, name)]
       console.log('| ' + values.map(cell).join(' | ') + ' |')
       total++
     }

@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import ts from 'typescript'
 
-// The pinned 0.3.0-rc.5 RemoteInfo only accesses zod.strictObject when it
+// The pinned 0.4.0-rc.1 RemoteInfo only accesses zod.strictObject when it
 // constructs named inputs. Passing the complete namespace escapes esbuild's
 // tree shaking and retains every locale and unused schema API. Bind the
 // constructor without changing any generated codecs, host artifact or RPC.

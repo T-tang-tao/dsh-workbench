@@ -195,15 +195,15 @@ it.skipIf(!browser)('never syncs Issues with an unsaved repository selection', a
       stdin: { loader: 'jsx', resolveDir: work, contents: [
         "import React from 'react'; import {createRoot} from 'react-dom/client';",
         "import {Feedback} from './src/client/modules/Feedback.tsx';",
-        "let settings={mode:'manual',intervalMinutes:30,labels:[],repository:'qa/old'}, calls=[];",
+        "let settings={mode:'manual',intervalMinutes:30,labels:[],repository:'qa/old'}, calls=[], reads=0, saves=0, protectedOnError=false;",
         "const view=()=>({ok:true,value:{settings,repositorySource:'configured',imported:0,skipped:0}});",
-        "const store={viewFilter:()=>({query:'',module:'',status:'',priority:''}),loadAssets:async()=>{},api:{issuesSettings:async()=>view(),setIssuesSettings:async({projectId,...next})=>{settings=next;return view()},syncIssues:async(id)=>{calls.push([id,settings.repository]);return view()}}};",
+        "const store={getSnapshot:()=>({filters:{projectId:'qa-project'},loading:[]}),viewFilter:()=>({query:'',module:'',status:'',priority:''}),loadAssets:async()=>{},api:{issuesSettings:async()=>{if(++reads===1)throw Error('offline');return view()},setIssuesSettings:async({projectId,...next})=>{saves++;settings=next;return view()},syncIssues:async(id)=>{calls.push([id,settings.repository]);return view()}}};",
         "createRoot(document.querySelector('main')).render(<Feedback store={store} state={{filters:{projectId:'qa-project'},loading:[]}} onAgent={()=>{throw Error('unexpected dispatch')}}/>);",
         "const action=label=>[...document.querySelectorAll('.twb-issues-github button')].find(b=>b.textContent===label);",
         "const field=()=>document.querySelector('[aria-label=\"GitHub 仓库\"]');",
-        "const ready=()=>{if(field()?.value!=='qa/old'){setTimeout(ready,25);return}document.querySelector('details.twb-issues-github').open=true;",
+        "const ready=()=>{const retry=action('重新读取设置');if(retry&&reads===1){protectedOnError=field().disabled&&action('保存设置').disabled&&action('立即同步').disabled&&!document.querySelector('.twb-issues-github-meta');action('保存设置').click();action('立即同步').click();retry.click()}if(field()?.value!=='qa/old'){setTimeout(ready,25);return}document.querySelector('details.twb-issues-github').open=true;",
         "const initial=!action('立即同步').disabled;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field(),'qa/new');field().dispatchEvent(new Event('input',{bubbles:true}));",
-        "setTimeout(()=>{const blocked=action('立即同步').disabled;action('立即同步').click();setTimeout(()=>{action('保存设置').click();setTimeout(()=>{const savedEnabled=!action('立即同步').disabled;action('立即同步').click();setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({initial,blocked,savedEnabled,calls});},50)},85)},65)},60);};setTimeout(ready,30);",
+        "setTimeout(()=>{const blocked=action('立即同步').disabled;action('立即同步').click();setTimeout(()=>{action('保存设置').click();setTimeout(()=>{const savedEnabled=!action('立即同步').disabled;action('立即同步').click();setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({initial,blocked,savedEnabled,calls,protectedOnError,reads,saves});},50)},85)},65)},60);};setTimeout(ready,30);",
       ].join('\n') },
       platform: 'browser', bundle: true, format: 'iife', write: false,
     })
@@ -211,7 +211,7 @@ it.skipIf(!browser)('never syncs Issues with an unsaved repository selection', a
     const { stdout } = await renderFile(browser!, ['--headless', '--disable-gpu', '--disable-background-networking', '--disable-extensions', '--virtual-time-budget=2000', '--user-data-dir=' + join(home, 'profile'), '--dump-dom', pathToFileURL(target).href], { encoding: 'utf8', timeout: 20_000, maxBuffer: 4_000_000, windowsHide: true })
     const measured = stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1]
     expect(measured, 'Chromium should report the simulated save and sync attempts').toBeTruthy()
-    expect(JSON.parse(measured!)).toEqual({ initial: true, blocked: true, savedEnabled: true, calls: [['qa-project', 'qa/new']] })
+    expect(JSON.parse(measured!)).toEqual({ initial: true, blocked: true, savedEnabled: true, protectedOnError: true, reads: 2, saves: 1, calls: [['qa-project', 'qa/new']] })
   } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
 }, 25_000)
 
@@ -828,3 +828,349 @@ it.skipIf(!browser)('keeps real automation case titles readable and the narrow t
     }
   } finally { await rm(home,{recursive:true,force:true,maxRetries:12,retryDelay:200}) }
 },30000)
+
+it.skipIf(!browser)('cycles and restores keyboard focus across standalone SuperAgent dialogs', async () => {
+  const scratch = join(root, '..', 'tmp', 'scene-194', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'focus-'))
+  try {
+    const pkg = join(root, 'packages/dev-workbench')
+    const built = await build({
+      entryPoints: [join(root, 'tools/scenario-ui/fixture.jsx')], nodePaths: [join(pkg, 'node_modules')],
+      platform: 'browser', bundle: true, format: 'iife', jsx: 'automatic', write: false,
+      define: { 'process.env.NODE_ENV': '"production"' },
+    })
+    const css = await readFile(join(pkg, 'src/superagent/client/styles.css'), 'utf8')
+    const probe = async () => {
+      const wait = () => new Promise(resolve => setTimeout(resolve, 80))
+      const result = document.querySelector('#result')!
+      await wait()
+      const rows = []
+      for (const selector of ['.sa-policy-head-btn', '.sa-write-btn', '.sa-app-tools button']) {
+        const trigger = document.querySelector<HTMLButtonElement>(selector)!
+        trigger.focus()
+        trigger.click()
+        await wait()
+        const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
+        const initial = dialog.contains(document.activeElement)
+        const controls = Array.from(dialog.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], summary, [tabindex]'))
+          .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length && getComputedStyle(el).visibility === 'visible')
+        const first = controls[0], last = controls.at(-1)!
+        const key = (key: string, shiftKey = false) => document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }),
+        )
+        first.focus()
+        key('Tab', true)
+        const back = document.activeElement === last
+        key('Tab')
+        const forward = document.activeElement === first
+        key('Escape')
+        await wait()
+        rows.push({ initial, back, forward, closed: !dialog.isConnected, restored: document.activeElement === trigger })
+      }
+      result.textContent = JSON.stringify(rows)
+    }
+    const target = join(home, 'board.html')
+    await writeFile(target, '<!doctype html><meta charset="utf-8"><style>' + css +
+      '</style><div id="surface"></div><pre id="result"></pre><script>' +
+      built.outputFiles[0].text.replaceAll('</script', '<\\/script') +
+      ';(' + probe.toString() + ')().catch(e => document.querySelector("#result").textContent = e.message)</script>')
+    const { stdout } = await renderFile(browser!, ['--headless', '--disable-gpu', '--disable-background-networking', '--disable-extensions',
+      '--virtual-time-budget=4000', '--window-size=390,900', '--user-data-dir=' + join(home, 'profile'), '--dump-dom',
+      pathToFileURL(target).href + '#superagent'], { encoding: 'utf8', timeout: 20_000, maxBuffer: 8_000_000, windowsHide: true })
+    const result = stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1]
+    expect(result).toBe(JSON.stringify(Array(3).fill({ initial: true, back: true, forward: true, closed: true, restored: true })))
+  } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
+}, 25_000)
+
+it.skipIf(!browser)('renders every registered route at desktop and phone widths without fallback or page overflow', async () => {
+  const scratch = join(root, '..', 'tmp', 'scene-194', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'routes-'))
+  try {
+    const pkg = join(root, 'packages/dev-workbench')
+    const built = await build({
+      entryPoints: [join(root, 'tools/scenario-ui/fixture.jsx')], nodePaths: [join(pkg, 'node_modules')],
+      platform: 'browser', bundle: true, format: 'iife', jsx: 'automatic', write: false,
+      define: { 'process.env.NODE_ENV': '"production"' },
+    })
+    const pages = Object.keys(JSON.parse(await readFile(join(root, 'tools/scenario-ui/pages.json'), 'utf8')))
+    const { domains } = await import('../../src/client/navigation.js')
+    const ids = [...domains.flatMap(domain => domain.sections.map(section => section.id)), 'superagent']
+    expect(pages.sort()).toEqual(ids.sort())
+    const css = (await Promise.all(['client', 'superagent/client'].map(name =>
+      readFile(join(pkg, 'src', name, 'styles.css'), 'utf8')))).join('\n')
+    const measure = () => {
+      const errors: string[] = []
+      window.addEventListener('error', event => errors.push(event.message))
+      window.addEventListener('unhandledrejection', event => errors.push(String(event.reason)))
+      window.addEventListener('load', () => setTimeout(() => {
+        const section = document.querySelector<HTMLElement>('[data-twb-section]')?.dataset.twbSection
+          ?? (document.querySelector('.sa-hub') ? 'superagent' : null)
+        const text = document.body.innerText
+        const overflow = document.documentElement.scrollWidth - innerWidth
+        if (section !== location.hash.slice(1)) errors.push('unexpected route ' + section)
+        if (!text.trim() || /is not a function|原型载入失败|undefined|NaN/.test(text)
+          || document.querySelector('[data-twb-render-error]')) errors.push('render error')
+        if (overflow > 0) errors.push('overflow ' + overflow)
+        parent.postMessage({ id: location.hash.slice(1), width: innerWidth, errors }, '*')
+      }, 100))
+    }
+    await writeFile(join(home, 'bundle.js'), built.outputFiles[0].text)
+    await writeFile(join(home, 'style.css'), css)
+    await writeFile(join(home, 'page.html'), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="style.css">' +
+      '<style>body{margin:0;font:14px system-ui}#surface{height:100vh}</style><div id="surface"></div>' +
+      '<script>(' + measure.toString() + ')()</script><script src="bundle.js"></script>')
+    const run = (pages: string[]) => {
+      const pending = pages.flatMap(id => [390, 1366].map(width => ({ id, width })))
+      const failures: unknown[] = []
+      let completed = 0
+      const next = () => {
+        const pair = pending.shift()
+        if (!pair) return
+        const frame = document.createElement('iframe')
+        frame.width = String(pair.width)
+        frame.height = '900'
+        frame.src = 'page.html#' + pair.id
+        const receive = (event: MessageEvent) => {
+          if (event.source !== frame.contentWindow || !Array.isArray(event.data?.errors)) return
+          window.removeEventListener('message', receive)
+          if (event.data.id !== pair.id || event.data.width !== pair.width || event.data.errors.length) {
+            failures.push({ pair, actual: event.data })
+          }
+          frame.remove()
+          document.querySelector('pre')!.textContent = JSON.stringify({ completed: ++completed, failures })
+          next()
+        }
+        window.addEventListener('message', receive)
+        document.body.append(frame)
+      }
+      for (let i = 0; i < 3; i++) next()
+    }
+    const target = join(home, 'index.html')
+    await writeFile(target, '<!doctype html><meta charset="utf-8"><body><pre></pre><script>(' +
+      run.toString() + ')(' + JSON.stringify(ids) + ')</script>')
+    const { stdout } = await renderFile(browser!, ['--headless', '--disable-gpu', '--disable-background-networking', '--disable-extensions',
+      '--virtual-time-budget=30000', '--user-data-dir=' + join(home, 'profile'), '--dump-dom', pathToFileURL(target).href],
+    { encoding: 'utf8', timeout: 70_000, maxBuffer: 2_000_000, windowsHide: true })
+    expect(stdout.match(/<pre>(.*?)<\/pre>/)?.[1]).toBe(JSON.stringify({ completed: ids.length * 2, failures: [] }))
+  } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
+}, 85_000)
+
+
+it.skipIf(!browser)('drops delayed audit completion after a project roundtrip without hiding the new dialog', async () => {
+  const scratch = join(root, '..', 'tmp', 'handoff-216-20261227', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'board-dialog-'))
+  try {
+    const pkg = join(root, 'packages/dev-workbench')
+    const built = await build({
+      stdin: { resolveDir: pkg, loader: 'jsx', contents: [
+        "import React from 'react';import {createRoot} from 'react-dom/client';import {SuperagentBoard} from './src/superagent/client/BoardPanel.tsx';",
+        "const projects=[{id:'p1',name:'Project 1'},{id:'p2',name:'Project 2'}]; const listeners=new Set(); let epoch=0; let snap; const events=[]; const pending=[];",
+        "const choose=id=>{epoch++;const project=projects.find(p=>p.id===id);snap={tickets:[],realtime:'polling',projectId:id,workspace:{projects},board:{project,tasks:[],agents:[],assignments:[],approvals:[]}};listeners.forEach(f=>f())};choose('p1');",
+        "const idle=async()=>{}; const store={snapshot:()=>snap,subscribe:f=>{listeners.add(f);return()=>listeners.delete(f)},selectionGeneration:()=>epoch,projectGuard:()=>{const captured=epoch;return()=>captured===epoch},loadContext:idle,selectProject:async id=>choose(id),connect:idle,attachSession:idle,refresh:idle,canCreateScenarioTicket:()=>false,loadPolicy:idle,setAutonomy:idle,createFromDraft:input=>new Promise(resolve=>pending.push({input,resolve})),select:async id=>events.push(['select',id]),notify:message=>events.push(['notice',message])};",
+        "window.fixture={choose,events,pending,complete:(i,id)=>pending[i].resolve({ticketId:id})};createRoot(document.querySelector('#surface')).render(<SuperagentBoard store={store} services={{}} sessionId='fixture'/>);",
+      ].join('\n') },
+      nodePaths: [join(pkg, 'node_modules')], platform: 'browser', bundle: true, format: 'iife', jsx: 'automatic', write: false,
+      define: { 'process.env.NODE_ENV': '"production"' },
+    })
+    const css = await readFile(join(pkg, 'src/superagent/client/styles.css'), 'utf8')
+    const probe = async () => {
+      const wait = () => new Promise(resolve => setTimeout(resolve, 100))
+      const fixture = (window as any).fixture
+      const audit = () => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(el => el.textContent === '只读审计')!
+      const dialog = () => document.querySelector<HTMLElement>('[role=dialog][aria-labelledby=sa-audit-title]')
+      const submit = async () => {
+        for (const el of Array.from(dialog()!.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input:not([type=number]),textarea'))) {
+          Object.getOwnPropertyDescriptor(el.tagName === 'INPUT' ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, 'value')!.set!.call(el, 'fixture')
+          el.dispatchEvent(new Event('input', { bubbles: true }))
+        }
+        await wait()
+        dialog()!.querySelector<HTMLButtonElement>('button[type=submit]')!.click()
+        await wait()
+      }
+      await wait()
+      audit().click(); await wait(); await submit()
+      fixture.choose('p2'); await wait()
+      const left = !dialog()
+      fixture.choose('p1'); await wait()
+      audit().click(); await wait()
+      const newer = dialog()
+      fixture.complete(0,'obsolete'); await wait()
+      const stale = { events: fixture.events.slice(), preserved: dialog() === newer }
+      await submit(); fixture.complete(1,'current'); await wait()
+      const closed = !dialog()
+      audit().click(); await wait(); await submit()
+      fixture.choose('p2'); fixture.choose('p1'); await wait()
+      const batchedClosed = !dialog()
+      fixture.complete(2,'batched-obsolete'); await wait()
+      audit().click(); await wait(); await submit()
+      document.querySelector<HTMLButtonElement>('.sa-write-btn')!.click(); await wait()
+      const composer = document.querySelector('.sa-modal-backdrop.req')
+      fixture.complete(3,'superseded'); await wait()
+      const supersededPreserved = Boolean(composer && composer === document.querySelector('.sa-modal-backdrop.req'))
+      document.querySelector('#result')!.textContent = JSON.stringify({ left, stale, batchedClosed, supersededPreserved, pending: fixture.pending.map((p: any) => p.input.projectId), events: fixture.events, closed })
+    }
+    const target = join(home, 'board.html')
+    await writeFile(target, '<!doctype html><meta charset="utf-8"><style>' + css + '</style><div id="surface"></div><pre id="result"></pre><script>' +
+      built.outputFiles[0].text.replaceAll('</script', '<\\/script') + ';(' + probe.toString() + ')().catch(e=>document.querySelector("#result").textContent=JSON.stringify({error:String(e)}))</script>')
+    const { stdout } = await renderFile(browser!, ['--headless','--disable-gpu','--disable-background-networking','--disable-extensions',
+      '--virtual-time-budget=5000','--window-size=1120,900','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],
+      { encoding:'utf8',timeout:20_000,maxBuffer:8_000_000,windowsHide:true })
+    const actual = JSON.parse(stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1] ?? '{}')
+    expect(actual).toEqual({ left:true, stale:{events:[],preserved:true}, batchedClosed:true, supersededPreserved:true, pending:['p1','p1','p1','p1'],
+      events:[['select','current'],['notice','只读审计已建单，确认后可从看板启动。']],closed:true })
+  } finally { await rm(home, { recursive:true,force:true,maxRetries:3 }) }
+}, 25_000)
+
+it.skipIf(!browser)('preserves the actual Board requirement composer across binding and prompt failures before one successful retry', async () => {
+  const scratch = join(root, '..', 'tmp', 'review-remediation-d5ff1771', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'requirement-real-store-'))
+  try {
+    const pkg = join(root, 'packages/dev-workbench')
+    const built = await build({
+      stdin: { resolveDir: pkg, loader: 'jsx', contents: [
+        "import React from 'react';import {createRoot} from 'react-dom/client';import {SuperagentBoard} from './src/superagent/client/BoardPanel.tsx';import {SuperagentStore} from './src/superagent/client/store.ts';",
+        "const project={id:'p1',name:'Project 1',projectRoot:'/fixture/p1'};const workspace={workspaceRoot:'/fixture',projects:[project],selectedProjectId:'p1',agents:[],maxConcurrentWorkers:1};",
+        "const ok=value=>({ok:true,value});const fail=message=>({ok:false,error:{message}});let mode='binding';const prompts=[];const api={workspace:async()=>ok(workspace),board:async()=>ok({project,tickets:[],tasks:[],agents:[],assignments:[],approvals:[]}),workflow:async()=>fail('no workflow'),projectPolicy:async()=>fail('no policy'),workbenchContext:async()=>ok([{kind:'requirement',id:'REQ-1',title:'Existing source',summary:'seed',moduleId:'core'}]),orchestratorId:async()=>ok({sessionId:'fixture'}),ensureOrchestrator:async(_,sessionId)=>mode==='binding'?fail('binding unavailable'):ok({sessionId,created:false})};",
+        "const store=new SuperagentStore(api);const idle=async()=>{};const service={uiWorkspace:{openSession:()=>{},openWorkspace:idle},workspaces:{create:async()=>({workspaceId:'ws'}),sessionState:()=>({archived:new Set(),pinned:new Set()}),unarchiveSession:idle,pinSession:idle},sessions:{create:async x=>x.sessionId,refresh:idle,rename:idle,prompt:async(id,text)=>{prompts.push({id,text,mode});if(mode==='prompt')throw Error('prompt unavailable')}},openBoardTab:()=>{},openConversation:()=>{}};",
+        "window.fixture={store,prompts,mode:x=>mode=x};createRoot(document.querySelector('#surface')).render(<SuperagentBoard store={store} services={service} sessionId='fixture'/>);",
+      ].join('\n') },
+      nodePaths: [join(pkg, 'node_modules')], platform: 'browser', bundle: true, format: 'iife', jsx: 'automatic', write: false,
+      define: { 'process.env.NODE_ENV': '"production"' },
+    })
+    const css = await readFile(join(pkg, 'src/superagent/client/styles.css'), 'utf8')
+    const probe = async () => {
+      const wait = () => new Promise(resolve => setTimeout(resolve, 100))
+      const fixture = (window as any).fixture
+      const dialog = () => document.querySelector<HTMLElement>('[role=dialog][aria-labelledby=sa-req-title]')
+      const intent = 'keep the original requirement draft'
+      const ac = 'retry without losing content'
+      const openAndFill = async () => {
+        document.querySelector<HTMLButtonElement>('.sa-write-btn')!.click(); await wait()
+        const inputs = dialog()!.querySelectorAll<HTMLTextAreaElement>('textarea')
+        for (const [input, value] of [[inputs[0], intent], [inputs[1], ac]] as const) {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value)
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+        }
+        dialog()!.querySelector<HTMLInputElement>('input[type=checkbox]')!.click(); await wait()
+      }
+      const submit = async () => { dialog()!.querySelector<HTMLButtonElement>('button.primary')!.click(); await wait(); await wait() }
+      const preserved = (original: HTMLElement | null, failure: string) => {
+        const current=dialog()
+        return Boolean(current && original===current && current.querySelectorAll('textarea')[0]?.value===intent &&
+          current.querySelectorAll('textarea')[1]?.value===ac && current.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked &&
+          !current.querySelector<HTMLButtonElement>('button.primary')?.disabled && current.querySelector('.sa-app-error')?.textContent?.includes(failure))
+      }
+      await wait(); await wait(); await openAndFill()
+      const original = dialog()
+      await submit()
+      const bindingPreserved = preserved(original, '主控会话创建失败')
+      fixture.mode('prompt')
+      if (!dialog()) await openAndFill()
+      const promptDialog=dialog()
+      await submit()
+      const promptPreserved=preserved(promptDialog,'prompt unavailable')
+      fixture.mode('success')
+      if (!dialog()) await openAndFill()
+      await submit()
+      document.querySelector('#result')!.textContent=JSON.stringify({bindingPreserved,promptPreserved,closed:!dialog(),
+        notice:document.querySelectorAll('.sa-app-notice').length, prompts:fixture.prompts.map((p:any)=>({mode:p.mode,id:p.id,hasDraft:p.text.includes(intent)&&p.text.includes(ac)&&p.text.includes('REQ-1')}))})
+    }
+    const target = join(home, 'board.html')
+    await writeFile(target, '<!doctype html><meta charset="utf-8"><style>' + css + '</style><div id="surface"></div><pre id="result"></pre><script>' +
+      built.outputFiles[0].text.replaceAll('</script', '<\\/script') + ';(' + probe.toString() + ')().catch(e=>document.querySelector("#result").textContent=JSON.stringify({error:String(e)}))</script>')
+    const { stdout } = await renderFile(browser!, ['--headless','--disable-gpu','--disable-background-networking','--disable-extensions',
+      '--virtual-time-budget=5000','--window-size=1120,900','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],
+      { encoding:'utf8',timeout:20_000,maxBuffer:8_000_000,windowsHide:true })
+    const actual = JSON.parse(stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1] ?? '{}')
+    expect(actual).toEqual({bindingPreserved:true,promptPreserved:true,closed:true,notice:1,
+      prompts:[{mode:'prompt',id:'fixture',hasDraft:true},{mode:'success',id:'fixture',hasDraft:true}]})
+  } finally { await rm(home, { recursive:true,force:true,maxRetries:3 }) }
+}, 25_000)
+it.skipIf(!browser)('never applies a completed Work draft to a different Work or project and keeps the new draft actionable', async () => {
+  const scratch = join(root, '..', 'tmp', 'review-remediation-d5ff1771', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'work-draft-scope-'))
+  try {
+    const pkg=join(root,'packages/dev-workbench')
+    const built=await build({stdin:{resolveDir:pkg,loader:'jsx',contents:`
+      import React from 'react';import {createRoot} from 'react-dom/client';import {SuperagentBoard} from './src/superagent/client/BoardPanel.tsx';import {SuperagentStore} from './src/superagent/client/store.ts';
+      const projects=['p1','p2'].map(id=>({id,name:id,projectRoot:'/fixture/'+id})),workspace={workspaceRoot:'/fixture',projects,selectedProjectId:'p1',agents:[],maxConcurrentWorkers:1}
+      const ok=value=>({ok:true,value}),fail=message=>({ok:false,error:{message}}),reads=[],pending=[],drafts={}
+      const project=id=>projects.find(p=>p.id===id),projectOf=id=>id==='w3'?'p2':'p1';
+      const api={workspace:async()=>ok(workspace),board:async id=>ok({project:project(id),tickets:[],tasks:[],agents:[],assignments:[],approvals:[]}),workflow:async()=>fail('no workflow'),projectPolicy:async()=>fail('no policy'),ticket:async id=>{reads.push(id);return ok({ticket:{ticketId:id,projectId:'p1',projectRoot:'/fixture/p1'}})}}
+      const store=new SuperagentStore(api),root=createRoot(document.querySelector('#surface')),readWorkProject=async sessionId=>projectOf(sessionId.replace('session-',''))
+      const service={scenarioDraft:async id=>drafts[id]===null?null:({draftId:'draft-'+id,projectId:projectOf(id),title:'Draft '+id,goal:'goal',acceptance:[],instructions:[],preview:{resolution:'resolved',diagnostics:[]}}),
+        confirmScenarioDraft:(id,draftId)=>new Promise(resolve=>pending.push({id,draftId,resolve}))}
+      const services={};const render=id=>root.render(<SuperagentBoard store={store} services={services} sessionId={'session-'+id} workId={id} readWorkProject={readWorkProject} workDraftService={service}/>)
+      window.fixture={store,reads,pending,render,complete:(index,id)=>{drafts[pending[index].id]=null;pending[index].resolve({ticketId:id})}};render('w1')
+    `},nodePaths:[join(pkg,'node_modules')],platform:'browser',bundle:true,format:'iife',jsx:'automatic',write:false,define:{'process.env.NODE_ENV':'"production"'}})
+    const probe=async()=>{
+      const f=(window as any).fixture
+      const tick=()=>new Promise(resolve=>setTimeout(resolve,70))
+      const current=()=>document.querySelector<HTMLElement>('.sa-work-draft-preview')
+      const title=()=>current()?.querySelector('h3')?.textContent
+      const until=async (fn:()=>boolean)=>{for(let i=0;i<35;i++){if(fn())return;await tick()}throw Error('fixture timeout '+title())}
+      const click=()=>current()!.querySelector<HTMLButtonElement>('button.primary')!.click()
+      await until(()=>title()==='Draft w1'); click(); await tick()
+      f.render('w2');await until(()=>title()==='Draft w2')
+      const sameWorkEnabled=!current()!.querySelector<HTMLButtonElement>('button.primary')!.disabled
+      f.complete(0,'old-w1');await tick();await tick()
+      const sameWorkPreserved=title()==='Draft w2'&&!f.store.snapshot().selectedTicketId&&!document.querySelector('.sa-main .sa-app-notice')
+      await until(()=>title()==='Draft w2');click();await tick()
+      f.render('w3');await until(()=>title()==='Draft w3')
+      const otherProjectEnabled=!current()!.querySelector<HTMLButtonElement>('button.primary')!.disabled
+      f.complete(1,'old-w2');await tick();await tick()
+      const otherProjectPreserved=title()==='Draft w3'&&!f.store.snapshot().selectedTicketId&&!document.querySelector('.sa-main .sa-app-notice')
+      document.querySelector('#result')!.textContent=JSON.stringify({sameWorkEnabled,sameWorkPreserved,otherProjectEnabled,otherProjectPreserved,reads:f.reads,pending:f.pending.map((p:any)=>p.id)})
+    }
+    const css=await readFile(join(pkg,'src/superagent/client/styles.css'),'utf8'),target=join(home,'board.html')
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><div id="surface"></div><pre id="result"></pre><script>'+
+      built.outputFiles[0].text.replaceAll('</script','<\\/script')+';('+probe.toString()+')().catch(e=>document.querySelector("#result").textContent=JSON.stringify({error:String(e)}))</script>')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--virtual-time-budget=12000','--window-size=1120,900','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:25000,maxBuffer:8000000,windowsHide:true})
+    expect(JSON.parse(stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1]??'{}')).toEqual({sameWorkEnabled:true,sameWorkPreserved:true,otherProjectEnabled:true,otherProjectPreserved:true,reads:[],pending:['w1','w2']})
+  } finally {await rm(home,{recursive:true,force:true,maxRetries:3})}
+},30000)
+it.skipIf(!browser)('keeps GitHub sync scope bound and disables sync after a lost save receipt until authoritative reload',async()=>{
+  const scratch=join(root,'..','tmp','review-remediation-d5ff1771','scratch');await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'issues-receipt-'))
+  try {
+    const pkg=join(root,'packages/dev-workbench')
+    const built=await build({stdin:{loader:'jsx',resolveDir:pkg,contents:`
+      import React from 'react';import {createRoot} from 'react-dom/client';import {Feedback} from './src/client/modules/Feedback.tsx';
+      const root=createRoot(document.querySelector('main'));let project='A',generation=0,resolveSync;
+      const settings={A:{mode:'manual',intervalMinutes:30,labels:[],repository:'qa/a'},B:{mode:'manual',intervalMinutes:30,labels:[],repository:'qa/b'}};
+      const forced=[],syncs=[];const state=()=>({filters:{projectId:project},workspace:{workspaceRoot:'/fixture'},contextGeneration:generation,loading:[]});
+      const view=(id,imported=0)=>({ok:true,value:{settings:settings[id],repositorySource:'configured',imported,skipped:0}});
+      const store={getSnapshot:state,viewFilter:()=>({query:'',module:'',status:'',priority:''}),loadAssets:async force=>{if(force)forced.push(project)},
+        api:{issuesSettings:async id=>view(id),syncIssues:async id=>{syncs.push(id);return id==='A'?new Promise(resolve=>resolveSync=()=>resolve(view(id,1))):view(id)},
+        setIssuesSettings:async({projectId,...values})=>{settings[projectId]=values;throw Error('Host wrote settings, response lost')}}};
+      const render=id=>{project=id;generation++;root.render(<Feedback store={store} state={state()} onAgent={()=>{}}/>)};
+      window.fixture={render,complete:()=>resolveSync(),forced,syncs};render('A');
+    `},platform:'browser',bundle:true,format:'iife',write:false})
+    const probe=async()=>{
+      const f=(window as any).fixture;const tick=()=>new Promise(resolve=>setTimeout(resolve,60))
+      const field=()=>document.querySelector<HTMLInputElement>('[aria-label="GitHub 仓库"]')!
+      const button=(label:string)=>Array.from(document.querySelectorAll<HTMLButtonElement>('.twb-issues-github button')).find(b=>b.textContent===label)
+      const until=async(fn:()=>boolean)=>{for(let i=0;i<35;i++){if(fn())return;await tick()}throw Error('fixture timeout')}
+      const edit=(repo:string)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field(),repo);field().dispatchEvent(new Event('input',{bubbles:true}))}
+      await until(()=>field()?.value==='qa/a');button('立即同步')!.click();await tick()
+      f.render('B');await until(()=>field()?.value==='qa/b');f.complete();await tick()
+      const stalePreserved=f.forced.length===0&&field().value==='qa/b'
+      edit('qa/host-committed');await tick();button('保存设置')!.click();await tick();await tick()
+      const uncertainBlocked=field().disabled&&button('立即同步')!.disabled&&button('保存设置')!.disabled
+      const reload=button('重新读取设置')
+      let authoritative=false
+      if(reload){reload.click();await until(()=>field()?.value==='qa/host-committed'&&!field().disabled);authoritative=!button('立即同步')!.disabled}
+      else {edit('qa/b');await tick();button('立即同步')!.click()}
+      document.querySelector('#result')!.textContent=JSON.stringify({stalePreserved,uncertainBlocked,authoritative,forced:f.forced,syncs:f.syncs})
+    }
+    const target=join(home,'fixture.html')
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><main></main><pre id="result"></pre><script>'+built.outputFiles[0].text+
+      ';('+probe.toString()+')().catch(e=>document.querySelector("#result").textContent=JSON.stringify({error:String(e)}))</script>')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--virtual-time-budget=5000','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+    expect(JSON.parse(stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1]??'{}')).toEqual({stalePreserved:true,uncertainBlocked:true,authoritative:true,forced:[],syncs:['A']})
+  }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
+},25000)

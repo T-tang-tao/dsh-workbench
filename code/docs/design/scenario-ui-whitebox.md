@@ -10,7 +10,7 @@ status: draft
 
 在 `code/` 执行 `node tools/scenario-ui/build.mjs`，打开仓库 `tmp/scene-194/artifacts/index.html`。原型读取当前导航与独立看板，按[逐页操作表](../../tools/scenario-ui/pages.json)检查入口增删。右栏描述所选入口，窄屏从「查看详情」打开，Esc 关闭并返回焦点。预览内跳转不改变走查入口。界面使用真实组件与本地模拟数据，覆盖空态及部分宿主接口缺失，刷新即重置。交互清单按源码位置检索组件、编辑器、状态和断点，包含重复使用点及候选匹配，不能证明动态分支均可达。
 
-截图复现需安装 Playwright CLI。在产物目录用 `python -m http.server 49364 --bind 127.0.0.1` 提供临时预览，另一个终端在同目录运行 `playwright-cli -s=scene194 open http://127.0.0.1:49364/` 和 `playwright-cli -s=scene194 run-code --filename=../../../code/tools/scenario-ui/capture.js`。检查结果及 `screens.html` 的双宽度截图，完成后关闭该浏览器会话与临时服务。该检查仅覆盖首屏、整页溢出、异常和首个键盘焦点。真实数据、权限、全部编辑及异常流程由集成验收覆盖。
+截图复现需安装 Playwright CLI。在产物目录用 `python -m http.server 49364 --bind 127.0.0.1` 提供临时预览，另一个终端在同目录运行 `playwright-cli -s=scene194 open http://127.0.0.1:49364/` 和 `playwright-cli -s=scene194 run-code --filename=../../../code/tools/scenario-ui/capture.js`。检查结果及 `screens.html` 的双宽度截图，完成后关闭该浏览器会话与临时服务。截图检查核对实际入口、首屏、整页溢出、渲染异常和首个键盘焦点。现有浏览器测试也按注册入口在 390 和 1366 像素宽度检查路由与布局，执行 `pnpm exec vitest run workbench-layout.browser.test.ts -t "renders every registered route"`，需提供 Edge 或通过 `DSH_LAYOUT_BROWSER` 指定 Chromium。真实数据、权限、全部编辑及异常流程由集成验收覆盖。
 
 ### 历史设计依据
 
