@@ -9,10 +9,10 @@
  *
  * 用法：node tools/install-smoke.mjs [--tgz <path>] [--previous <path>] [--skip-runtime] [--keep]
  */
-import { defaultHostVersion, preparePackages, runInstallCycle } from './install-cycle.mjs'
+import { defaultHostVersion, preparePackages, runInstallCycle, seedProtectedAssets } from './install-cycle.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -237,7 +237,14 @@ async function locatePackage() {
 async function main() {
   await mkdir(home, { recursive: true })
   await mkdir(userData, { recursive: true })
-  await writeFile(join(userData, 'SMOKE.txt'), 'keep me\n', 'utf8')
+  const template = join(repoRoot, 'code', 'packages', 'dev-workbench', 'templates', 'projects', '_template')
+  const checkData = await seedProtectedAssets(userData, {
+    'DEV_WORKSPACE.yaml': 'schema_version: 2\nprojects:\n  sample:\n    path: sample\n    enabled: true\n',
+    'sample/TEST_PROJECT.yaml': await readFile(join(template, 'TEST_PROJECT.yaml')),
+    'sample/docs/功能模块/requirements.yaml': await readFile(join(template, 'docs', '功能模块', 'requirements.yaml')),
+    'sample/docs/SMOKE.md': '# Protected example project\n',
+    'sample/reports/SMOKE.json': '{"result":"historical-smoke-fixture"}\n',
+  })
   const tgz = await locatePackage()
   const plan = preparePackages(tgz, option('--previous'), join(work, 'archives'), DSH_VERSION)
   log(`插件包：${tgz}`)
@@ -265,9 +272,7 @@ async function main() {
       try { if (installed) await waitRuntime(runtimeTimeout) }
       finally { await stopWeb(web.child) }
     },
-    async checkData() {
-      if (await readFile(join(userData, 'SMOKE.txt'), 'utf8') !== 'keep me\n') throw new Error('示例项目内容变化')
-    },
+    checkData,
   })
   console.log(JSON.stringify({ ok: true, tgz, work, hostVersion: DSH_VERSION, results, runtimeSkipped: skipRuntime }, null, 2))
 }

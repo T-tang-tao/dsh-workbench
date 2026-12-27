@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { compareInstalledArchive, materializeImmutableArchive } from './package-integrity.mjs'
@@ -37,18 +39,44 @@ export async function runInstallCycle(plan, profile) {
   for (const [step, pkg] of plan) {
     profile.begin(step)
     verifyHash(pkg)
-    if (results.length) await profile.remove()
+    // DSH plugin add forwards to pnpm add; test an actual in-place version switch.
+    if (step === 'reinstall') {
+      await profile.remove()
+      await profile.checkData()
+    }
     await profile.install(pkg.packagePath)
     verifyHash(pkg)
     const { fileCount, mismatches } = compareInstalledArchive(pkg.packagePath, profile.installedRoot)
     if (mismatches.length) throw new Error('安装内容与归档不一致 ' + mismatches.slice(0, 8).join(', '))
+    await profile.checkData()
     await profile.bootAndStop(true)
     await profile.checkData()
     results.push({ step, version: pkg.version, sha256: pkg.packageHash, fileCount })
   }
   profile.begin('uninstall')
   await profile.remove()
+  await profile.checkData()
   await profile.bootAndStop(false)
   await profile.checkData()
   return results
+}
+
+// Fixtures belong only to the newly created, isolated smoke workspace.
+// Compare original bytes rather than accepting files recreated during startup.
+export async function seedProtectedAssets(root, assets) {
+  const expected = Object.entries(assets).map(([name, content]) => [name, Buffer.from(content)])
+  for (const [name, bytes] of expected) {
+    if (name.split('/').some(part => !part || part === '.' || part === '..') || /[\\:]/.test(name)) {
+      throw new Error('Unsafe smoke asset: ' + name)
+    }
+    const path = join(root, name)
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, bytes, { flag: 'wx' })
+  }
+  return async () => {
+    for (const [name, bytes] of expected) {
+      const actual = await readFile(join(root, name)).catch(() => null)
+      if (!actual?.equals(bytes)) throw new Error('Protected smoke asset changed or missing: ' + name)
+    }
+  }
 }
