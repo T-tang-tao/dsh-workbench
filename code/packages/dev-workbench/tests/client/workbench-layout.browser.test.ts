@@ -828,3 +828,57 @@ it.skipIf(!browser)('keeps real automation case titles readable and the narrow t
     }
   } finally { await rm(home,{recursive:true,force:true,maxRetries:12,retryDelay:200}) }
 },30000)
+
+it.skipIf(!browser)('cycles and restores keyboard focus across standalone SuperAgent dialogs', async () => {
+  const scratch = join(root, '..', 'tmp', 'scene-194', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'focus-'))
+  try {
+    const pkg = join(root, 'packages/dev-workbench')
+    const built = await build({
+      entryPoints: [join(root, 'tools/scenario-ui/fixture.jsx')], nodePaths: [join(pkg, 'node_modules')],
+      platform: 'browser', bundle: true, format: 'iife', jsx: 'automatic', write: false,
+      define: { 'process.env.NODE_ENV': '"production"' },
+    })
+    const css = await readFile(join(pkg, 'src/superagent/client/styles.css'), 'utf8')
+    const probe = async () => {
+      const wait = () => new Promise(resolve => setTimeout(resolve, 80))
+      const result = document.querySelector('#result')!
+      await wait()
+      const rows = []
+      for (const selector of ['.sa-policy-head-btn', '.sa-write-btn', '.sa-app-tools button']) {
+        const trigger = document.querySelector<HTMLButtonElement>(selector)!
+        trigger.focus()
+        trigger.click()
+        await wait()
+        const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
+        const initial = dialog.contains(document.activeElement)
+        const controls = Array.from(dialog.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], summary, [tabindex]'))
+          .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length && getComputedStyle(el).visibility === 'visible')
+        const first = controls[0], last = controls.at(-1)!
+        const key = (key: string, shiftKey = false) => document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }),
+        )
+        first.focus()
+        key('Tab', true)
+        const back = document.activeElement === last
+        key('Tab')
+        const forward = document.activeElement === first
+        key('Escape')
+        await wait()
+        rows.push({ initial, back, forward, closed: !dialog.isConnected, restored: document.activeElement === trigger })
+      }
+      result.textContent = JSON.stringify(rows)
+    }
+    const target = join(home, 'board.html')
+    await writeFile(target, '<!doctype html><meta charset="utf-8"><style>' + css +
+      '</style><div id="surface"></div><pre id="result"></pre><script>' +
+      built.outputFiles[0].text.replaceAll('</script', '<\\/script') +
+      ';(' + probe.toString() + ')().catch(e => document.querySelector("#result").textContent = e.message)</script>')
+    const { stdout } = await renderFile(browser!, ['--headless', '--disable-gpu', '--disable-background-networking', '--disable-extensions',
+      '--virtual-time-budget=4000', '--window-size=390,900', '--user-data-dir=' + join(home, 'profile'), '--dump-dom',
+      pathToFileURL(target).href + '#superagent'], { encoding: 'utf8', timeout: 20_000, maxBuffer: 8_000_000, windowsHide: true })
+    const result = stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1]
+    expect(result).toBe(JSON.stringify(Array(3).fill({ initial: true, back: true, forward: true, closed: true, restored: true })))
+  } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
+}, 25_000)

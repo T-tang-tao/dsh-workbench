@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { dialogKeys, useDialogFocus } from '../../client/ui.js'
+import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import type { SuperagentStore } from './store.ts'
 import { sendToOrchestrator, type SuperagentServices } from './session.ts'
 
@@ -54,21 +55,13 @@ export function RequirementComposer({ store, services, onClose, onSent }: {
   const [refs, setRefs] = useState<string[]>([])
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
-  const textarea = useRef<HTMLTextAreaElement>(null)
+  const dialog = useDialogFocus<HTMLElement>()
 
   useEffect(() => {
     void store.connect()
     void store.loadContext()
   }, [store])
 
-  useEffect(() => {
-    textarea.current?.focus()
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !sending) onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, sending])
 
   const contextItems = snap.contextItems ?? []
   const modules = Array.from(new Set(contextItems.map(item => item.moduleId).filter((id): id is string => Boolean(id))))
@@ -105,7 +98,7 @@ export function RequirementComposer({ store, services, onClose, onSent }: {
       className="sa-modal-backdrop req"
       onMouseDown={event => { if (event.target === event.currentTarget && !sending) onClose() }}
     >
-      <section className="sa-modal sa-req-form" role="dialog" aria-modal="true" aria-labelledby="sa-req-title">
+      <section ref={dialog} onKeyDown={dialogKeys(dialog, () => { if (!sending) onClose() })} className="sa-modal sa-req-form" role="dialog" aria-modal="true" aria-labelledby="sa-req-title">
         <header className="sa-modal-head">
           <div>
             <p className="sa-kicker">交给主控 Agent</p>
@@ -131,7 +124,7 @@ export function RequirementComposer({ store, services, onClose, onSent }: {
         <label className="sa-field">
           <span>一句话需求 <em>至少 {INTENT_MIN} 字</em></span>
           <textarea
-            ref={textarea}
+            data-dialog-initial-focus
             value={intent}
             onChange={event => setIntent(event.target.value)}
             rows={3}

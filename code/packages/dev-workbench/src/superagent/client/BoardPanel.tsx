@@ -3,6 +3,7 @@ import type {
   AgentView, AttachContextInput, Autonomy, BoardView, NextAction, ProjectPolicy, StageName, TaskWorkflow,
   TicketStatus, WorkflowNode, WorkbenchContextItem, WorkspaceCapabilities, WorkScenarioDraft,
 } from '../shared/api.ts'
+import { dialogKeys, useDialogFocus } from '../../client/ui.js'
 import type { PolicySaveResult, SuperagentStore } from './store.ts'
 import { reopenOrchestrator, switchProject, type SuperagentServices } from './session.ts'
 import { TechnicalAuditDialog } from './TechnicalAuditDialog.tsx'
@@ -954,6 +955,7 @@ export function PolicyDialog({
     baselineRef.current = policy
   }, [policy])
 
+  const policyDialog = useDialogFocus<HTMLDivElement>()
   const dirty = isPolicyDirty(draft, policy)
   const unavailableReviews = draft
     ? POLICY_REVIEW_MODES.filter(item => draft[item.key] === 'automatic' && !reviewAgent(item, agents))
@@ -973,7 +975,7 @@ export function PolicyDialog({
     setDraft(prev => prev ? ({ ...prev, [key]: value }) : prev)
   }
   const requestClose = (): void => {
-    if (shouldClosePolicy(dirty, () => window.confirm('团队运行设置还有未保存修改，确定关闭？'))) onClose()
+    if (!saving && shouldClosePolicy(dirty, () => window.confirm('团队运行设置还有未保存修改，确定关闭？'))) onClose()
   }
 
   const save = async (): Promise<void> => {
@@ -997,7 +999,7 @@ export function PolicyDialog({
 
   return (
     <div className="sa-modal-backdrop" role="presentation" onMouseDown={requestClose}>
-      <div className="sa-modal sa-policy" role="dialog" aria-modal="true" aria-label="团队运行设置" onMouseDown={event => event.stopPropagation()}>
+      <div ref={policyDialog} onKeyDown={dialogKeys(policyDialog, requestClose)} className="sa-modal sa-policy" role="dialog" aria-modal="true" aria-label="团队运行设置" onMouseDown={event => event.stopPropagation()}>
         <button className="sa-modal-close" onClick={requestClose} aria-label="关闭" disabled={saving}>×</button>
         <header className="sa-policy-head">
           <p className="sa-kicker">项目级运行边界</p>
@@ -1543,11 +1545,8 @@ function ContextDrawer({ store, task, onClose }: {
   const [busy, setBusy] = useState(false)
 
   useEffect(() => { void store.loadContext(true) }, [store])
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  const drawer = useDialogFocus<HTMLElement>()
+  const requestClose = () => { if (!busy) onClose() }
 
   const items = snap.contextItems ?? []
   const submit = async (): Promise<void> => {
@@ -1580,14 +1579,14 @@ function ContextDrawer({ store, task, onClose }: {
   }
 
   return (
-    <div className="sa-drawer-backdrop" role="presentation" onMouseDown={onClose}>
-      <aside className="sa-drawer" role="dialog" aria-modal="true" aria-label="补充上下文" onMouseDown={event => event.stopPropagation()}>
+    <div className="sa-drawer-backdrop" role="presentation" onMouseDown={requestClose}>
+      <aside ref={drawer} onKeyDown={dialogKeys(drawer, requestClose)} className="sa-drawer" role="dialog" aria-modal="true" aria-label="补充上下文" onMouseDown={event => event.stopPropagation()}>
         <header>
           <div>
             <p className="sa-kicker">{task.ticket.ticketId}</p>
             <h3>补充上下文</h3>
           </div>
-          <button className="sa-modal-close" onClick={onClose} aria-label="关闭">×</button>
+          <button className="sa-modal-close" disabled={busy} onClick={requestClose} aria-label="关闭">×</button>
         </header>
         <p className="sa-sub">
           {task.context.status === 'complete'
@@ -1639,7 +1638,7 @@ function ContextDrawer({ store, task, onClose }: {
         )}
 
         <footer>
-          <button className="sa-btn" onClick={onClose}>取消</button>
+          <button className="sa-btn" disabled={busy} onClick={requestClose}>取消</button>
           {(task.context.stale.length > 0 || (task.context.status === 'complete' && task.ticket.status === 'BLOCKED')) && (
             <button className="sa-btn" disabled={busy} onClick={() => {
               setBusy(true)
