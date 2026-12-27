@@ -882,3 +882,77 @@ it.skipIf(!browser)('cycles and restores keyboard focus across standalone SuperA
     expect(result).toBe(JSON.stringify(Array(3).fill({ initial: true, back: true, forward: true, closed: true, restored: true })))
   } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
 }, 25_000)
+
+it.skipIf(!browser)('renders every registered route at desktop and phone widths without fallback or page overflow', async () => {
+  const scratch = join(root, '..', 'tmp', 'scene-194', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'routes-'))
+  try {
+    const pkg = join(root, 'packages/dev-workbench')
+    const built = await build({
+      entryPoints: [join(root, 'tools/scenario-ui/fixture.jsx')], nodePaths: [join(pkg, 'node_modules')],
+      platform: 'browser', bundle: true, format: 'iife', jsx: 'automatic', write: false,
+      define: { 'process.env.NODE_ENV': '"production"' },
+    })
+    const pages = Object.keys(JSON.parse(await readFile(join(root, 'tools/scenario-ui/pages.json'), 'utf8')))
+    const { domains } = await import('../../src/client/navigation.js')
+    const ids = [...domains.flatMap(domain => domain.sections.map(section => section.id)), 'superagent']
+    expect(pages.sort()).toEqual(ids.sort())
+    const css = (await Promise.all(['client', 'superagent/client'].map(name =>
+      readFile(join(pkg, 'src', name, 'styles.css'), 'utf8')))).join('\n')
+    const measure = () => {
+      const errors: string[] = []
+      window.addEventListener('error', event => errors.push(event.message))
+      window.addEventListener('unhandledrejection', event => errors.push(String(event.reason)))
+      window.addEventListener('load', () => setTimeout(() => {
+        const section = document.querySelector<HTMLElement>('[data-twb-section]')?.dataset.twbSection
+          ?? (document.querySelector('.sa-hub') ? 'superagent' : null)
+        const text = document.body.innerText
+        const overflow = document.documentElement.scrollWidth - innerWidth
+        if (section !== location.hash.slice(1)) errors.push('unexpected route ' + section)
+        if (!text.trim() || /is not a function|原型载入失败|undefined|NaN/.test(text)
+          || document.querySelector('[data-twb-render-error]')) errors.push('render error')
+        if (overflow > 0) errors.push('overflow ' + overflow)
+        parent.postMessage({ id: location.hash.slice(1), width: innerWidth, errors }, '*')
+      }, 100))
+    }
+    await writeFile(join(home, 'bundle.js'), built.outputFiles[0].text)
+    await writeFile(join(home, 'style.css'), css)
+    await writeFile(join(home, 'page.html'), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="style.css">' +
+      '<style>body{margin:0;font:14px system-ui}#surface{height:100vh}</style><div id="surface"></div>' +
+      '<script>(' + measure.toString() + ')()</script><script src="bundle.js"></script>')
+    const run = (pages: string[]) => {
+      const pending = pages.flatMap(id => [390, 1366].map(width => ({ id, width })))
+      const failures: unknown[] = []
+      let completed = 0
+      const next = () => {
+        const pair = pending.shift()
+        if (!pair) return
+        const frame = document.createElement('iframe')
+        frame.width = String(pair.width)
+        frame.height = '900'
+        frame.src = 'page.html#' + pair.id
+        const receive = (event: MessageEvent) => {
+          if (event.source !== frame.contentWindow || !Array.isArray(event.data?.errors)) return
+          window.removeEventListener('message', receive)
+          if (event.data.id !== pair.id || event.data.width !== pair.width || event.data.errors.length) {
+            failures.push({ pair, actual: event.data })
+          }
+          frame.remove()
+          document.querySelector('pre')!.textContent = JSON.stringify({ completed: ++completed, failures })
+          next()
+        }
+        window.addEventListener('message', receive)
+        document.body.append(frame)
+      }
+      for (let i = 0; i < 3; i++) next()
+    }
+    const target = join(home, 'index.html')
+    await writeFile(target, '<!doctype html><meta charset="utf-8"><body><pre></pre><script>(' +
+      run.toString() + ')(' + JSON.stringify(ids) + ')</script>')
+    const { stdout } = await renderFile(browser!, ['--headless', '--disable-gpu', '--disable-background-networking', '--disable-extensions',
+      '--virtual-time-budget=30000', '--user-data-dir=' + join(home, 'profile'), '--dump-dom', pathToFileURL(target).href],
+    { encoding: 'utf8', timeout: 70_000, maxBuffer: 2_000_000, windowsHide: true })
+    expect(stdout.match(/<pre>(.*?)<\/pre>/)?.[1]).toBe(JSON.stringify({ completed: ids.length * 2, failures: [] }))
+  } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
+}, 85_000)
