@@ -130,3 +130,55 @@ it.skipIf(!existsSync(browser))('switches project and reopens the exact Work wit
     expect(JSON.parse(raw!)).toEqual({cleared:true,qOnly:true,reopened:true,retained:[sa,sb,sa],binds:[[a,sa],[b,sb],[a,sa]]})
   } finally {await rm(home,{recursive:true,force:true,maxRetries:12,retryDelay:200})}
 },40_000)
+
+it.skipIf(!existsSync(browser))('retries only the retained initialization conversation and drops stale session references', async () => {
+  const scratch = join(root, '..', 'tmp', 'remaining216', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'init-session-'))
+  try {
+    const bundle = await build({ stdin: { loader: 'jsx', resolveDir: join(root, 'packages/dev-workbench'), contents: `
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { WorkConversation } from './src/superagent/client/ImmersiveProgress.tsx'
+      const retained = [], released = [], pending = [], shown = []
+      const sessions = { retain(id, options) {
+        if (!options.facets.conversation) throw Error('missing conversation facet')
+        const i = retained.push(id) - 1
+        return {
+          sessionId: i === 3 ? 'wrong' : id,
+          ready: new Promise((resolve, reject) => pending.push({resolve, reject})),
+          release: () => released.push(i),
+        }
+      } }
+      const root = createRoot(document.querySelector('main'))
+      const Provider = ({session, children}) => { shown.push(session.sessionId); return <section>{children}</section> }
+      const render = id => root.render(<WorkConversation sessions={sessions} sessionId={id}
+        SessionProvider={Provider} renderConversation={() => 'first turn'} />)
+      const tick = () => new Promise(resolve => setTimeout(resolve, 70))
+      async function test() {
+        render('init-a'); await tick()
+        pending[0].reject(Error('offline')); await tick()
+        document.querySelector('[role=alert] button').click(); await tick()
+        pending[1].resolve(); await tick()
+        const first = document.querySelector('main').textContent
+        render('init-b'); await tick()
+        const cleared = !document.querySelector('main section')
+        render('init-c'); await tick()
+        pending[2].resolve(); pending[3].resolve(); await tick()
+        const rejected = !!document.querySelector('[role=alert] button')
+        root.unmount()
+        document.querySelector('pre').textContent = JSON.stringify({retained, released, shown, first, cleared, rejected})
+      }
+      test().catch(e => document.querySelector('pre').textContent = e.message)
+    ` }, platform: 'browser', bundle: true, format: 'iife', write: false })
+    const file = join(home, 'init.html')
+    await writeFile(file, '<!doctype html><meta charset="utf-8"><main></main><pre></pre><script>' + bundle.outputFiles[0].text + '</script>')
+    const { stdout } = await promisify(execFile)(browser, ['--headless', '--disable-gpu', '--disable-extensions',
+      '--disable-background-networking', '--virtual-time-budget=3000', '--user-data-dir=' + join(home, 'profile'),
+      '--dump-dom', pathToFileURL(file).href], { encoding: 'utf8', timeout: 20_000, maxBuffer: 5_000_000, windowsHide: true })
+    expect(stdout.match(/<pre>(.*?)<\/pre>/)?.[1]).toBe(JSON.stringify({
+      retained: ['init-a', 'init-a', 'init-b', 'init-c'], released: [0, 1, 2, 3], shown: ['init-a'],
+      first: 'first turn', cleared: true, rejected: true,
+    }))
+  } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
+}, 25_000)

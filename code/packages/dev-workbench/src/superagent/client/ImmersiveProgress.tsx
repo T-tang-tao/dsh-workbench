@@ -39,26 +39,40 @@ type Props = {
 }
 
 export function WorkConversation({ sessionId, sessions, SessionProvider, renderConversation }: Pick<Props, 'sessions' | 'SessionProvider' | 'renderConversation'> & { sessionId: string }) {
-  const [reference, setReference] = useState<SessionReference>()
-  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [result, setResult] = useState<{ sessionId: string; sessions: ISessions; attempt: number; reference?: SessionReference }>()
   useEffect(() => {
     const lifetime = new AbortController()
+    const scope = { sessionId, sessions, attempt }
     let held: SessionReference | undefined
+    const release = () => {
+      const current = held
+      held = undefined
+      current?.release()
+    }
+    const fail = () => {
+      if (lifetime.signal.aborted) return
+      release()
+      setResult(scope)
+    }
     try {
       held = sessions.retain(sessionId as SessionReference['sessionId'], { source: 'workbenchMode', facets: { conversation: true }, signal: lifetime.signal })
       const current = held
       void current.ready.then(() => {
-        if (!lifetime.signal.aborted) setReference(current)
-      }, () => {
-        if (!lifetime.signal.aborted) setFailed(true)
-      })
+        if (lifetime.signal.aborted) return
+        if (current.sessionId !== sessionId) { fail(); return }
+        setResult({ ...scope, reference: current })
+      }, fail)
     } catch {
-      setFailed(true)
+      fail()
     }
-    return () => { lifetime.abort(); held?.release() }
-  }, [sessionId, sessions])
-  if (!reference) return <p role={failed ? 'alert' : 'status'}>{failed ? '这条会话暂时无法打开。' : '正在打开当前会话…'}</p>
-  return <SessionProvider session={reference} empty={() => <p>没有可显示的会话。</p>}>{renderConversation()}</SessionProvider>
+    return () => { lifetime.abort(); release() }
+  }, [sessionId, sessions, attempt])
+  if (!result || result.sessionId !== sessionId || result.sessions !== sessions || result.attempt !== attempt) {
+    return <p role="status">正在打开当前会话…</p>
+  }
+  if (!result.reference) return <div role="alert">这条会话暂时无法打开。<button type="button" onClick={() => setAttempt(n => n + 1)}>重试打开会话</button></div>
+  return <SessionProvider session={result.reference} empty={() => <p>没有可显示的会话。</p>}>{renderConversation()}</SessionProvider>
 }
 
 /** A persisted SessionReference is not a current Host authorization. Bind first, never queue a prompt. */
