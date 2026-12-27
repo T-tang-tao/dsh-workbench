@@ -287,6 +287,12 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
   it('preserves the queue timestamp of a blocked write and dispatches another project', async () => {
     const otherRoot = join(root, 'other-project')
     await mkdir(otherRoot)
+    const workbench = (service as unknown as { deps: { workbench: WorkbenchPort } }).deps.workbench
+    const first = await workbench.project('demo')
+    if (!first) throw new Error('Missing demo fixture')
+    const second = { ...first, id: 'second', name: 'Second', projectRoot: otherRoot, sourceCheckoutPath: otherRoot }
+    workbench.projects = async () => [first, second]
+    workbench.project = async id => [first, second].find(project => project.id === id)
     const leaseRoot = await mkdtemp(join(tmpdir(), 'sa-queue-lease-'))
     const manager = new ExecutionIsolationManager(store, { root: leaseRoot })
     const held = await manager.acquire({ ticketId: 'SA-HELD', assignmentId: 'old-assignment', sessionId: 'old-session', projectRoot: root, intent: 'write' })
