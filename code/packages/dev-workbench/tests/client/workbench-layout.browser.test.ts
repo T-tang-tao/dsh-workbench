@@ -798,7 +798,7 @@ it.skipIf(!browser)('keeps real automation case titles readable and the narrow t
       "import React from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';import {Cases} from './src/client/modules/Cases.tsx';",
       "const id='width_acceptance_long_identifier_for_width_validation_001',title='SYNTHETIC automation asset 001 - long identifier table layout';const row={caseId:id,title,module:'acceptance-long-identifier-for-width-validation',priority:'P2',suite:'api',implemented:true,source:'testcases/width/data/width.yaml:2'};const state={caseTab:'automation',filters:{projectId:'fixture'},project:{cases:[row]},assets:{functionalCases:[],errors:[]},loading:[]};const store={loadAssets:async()=>{},viewFilter:()=>({query:'',module:'',priority:'',status:''}),setViewFilter:()=>{},setCaseTab:()=>{}};",
       "for(const host of document.querySelectorAll('.twb-page'))flushSync(()=>createRoot(host).render(<div className='twb-shell'><Cases store={store} state={state} navigate={()=>{}} onAgent={()=>{}}/></div>));",
-      "const rows=[...document.querySelectorAll('.twb-page')].map(host=>{const w=host.querySelector('.twb-table-scroll'),r=w.querySelector('tbody tr'),t=r.cells[0].querySelector('strong'),c=r.cells[0].querySelector('code');w.focus();const focused=document.activeElement===w;const sel=window.getSelection(),range=document.createRange();range.selectNodeContents(c);sel.removeAllRanges();sel.addRange(range);const selectable=sel.toString()===id;sel.removeAllRanges();return {width:host.clientWidth,globalOverflow:host.scrollWidth-host.clientWidth,localScroll:w.scrollWidth-w.clientWidth,wrapperFits:w.getBoundingClientRect().right<=host.getBoundingClientRect().right+1,titleWidth:t.getBoundingClientRect().width,titleHeight:t.getBoundingClientRect().height,rowHeight:r.getBoundingClientRect().height,focused,role:w.getAttribute('role'),label:w.getAttribute('aria-label'),tabIndex:w.tabIndex,selectable}});document.querySelector('#result').textContent=JSON.stringify(rows);"
+      "const rows=[...document.querySelectorAll('.twb-page')].map(host=>{const w=host.querySelector('.twb-table-scroll'),r=w.querySelector('tbody tr'),t=r.cells[0].querySelector('strong'),c=r.cells[0].querySelector('code');w.focus();const focused=document.activeElement===w;w.scrollLeft=0;const key=(target,k)=>target.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));const rightCanceled=!key(w,'ArrowRight'),afterRight=w.scrollLeft;const child=r.querySelector('button');const childCanceled=!key(child,'ArrowRight'),childUnchanged=w.scrollLeft===afterRight;const leftCanceled=!key(w,'ArrowLeft'),afterLeft=w.scrollLeft;const sel=window.getSelection(),range=document.createRange();range.selectNodeContents(c);sel.removeAllRanges();sel.addRange(range);const selectable=sel.toString()===id;sel.removeAllRanges();return {width:host.clientWidth,globalOverflow:host.scrollWidth-host.clientWidth,localScroll:w.scrollWidth-w.clientWidth,wrapperFits:w.getBoundingClientRect().right<=host.getBoundingClientRect().right+1,titleWidth:t.getBoundingClientRect().width,titleHeight:t.getBoundingClientRect().height,rowHeight:r.getBoundingClientRect().height,focused,role:w.getAttribute('role'),label:w.getAttribute('aria-label'),tabIndex:w.tabIndex,selectable,rightCanceled,afterRight,childCanceled,childUnchanged,leftCanceled,afterLeft}});document.querySelector('#result').textContent=JSON.stringify(rows);"
     ].join('\n') }, bundle: true, write: false, platform: 'browser', define: { 'process.env.NODE_ENV': '"production"' } })
     await writeFile(target, '<!doctype html><meta charset="utf-8"><style>'+css+'</style>'+[390,420,1100].map(w=>`<main class="twb twb-page" style="width:${w}px;max-width:none"></main>`).join('')+'<pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>', 'utf8')
     const { stdout } = await renderFile(browser!, ['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--no-first-run','--window-size=1400,1000','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href], { encoding:'utf8', timeout:20000, maxBuffer:4000000, windowsHide:true })
@@ -816,7 +816,15 @@ it.skipIf(!browser)('keeps real automation case titles readable and the narrow t
       expect(row.role).toBe('region')
       expect(row.label).toBeTruthy()
       expect(row.focused).toBe(true)
-      if(row.width<=420) expect(row.localScroll).toBeGreaterThan(0)
+      if(row.width<=420) {
+        expect(row.localScroll).toBeGreaterThan(0)
+        expect(row.rightCanceled).toBe(true)
+        expect(row.afterRight, JSON.stringify(row)).toBeGreaterThan(0)
+        expect(row.childCanceled).toBe(false)
+        expect(row.childUnchanged).toBe(true)
+        expect(row.leftCanceled).toBe(true)
+        expect(row.afterLeft).toBe(0)
+      }
     }
   } finally { await rm(home,{recursive:true,force:true,maxRetries:12,retryDelay:200}) }
 },30000)
