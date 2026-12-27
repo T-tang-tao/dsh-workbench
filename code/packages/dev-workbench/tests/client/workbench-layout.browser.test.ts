@@ -956,3 +956,70 @@ it.skipIf(!browser)('renders every registered route at desktop and phone widths 
     expect(stdout.match(/<pre>(.*?)<\/pre>/)?.[1]).toBe(JSON.stringify({ completed: ids.length * 2, failures: [] }))
   } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
 }, 85_000)
+
+
+it.skipIf(!browser)('drops delayed audit completion after a project roundtrip without hiding the new dialog', async () => {
+  const scratch = join(root, '..', 'tmp', 'handoff-216-20261227', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'board-dialog-'))
+  try {
+    const pkg = join(root, 'packages/dev-workbench')
+    const built = await build({
+      stdin: { resolveDir: pkg, loader: 'jsx', contents: [
+        "import React from 'react';import {createRoot} from 'react-dom/client';import {SuperagentBoard} from './src/superagent/client/BoardPanel.tsx';",
+        "const projects=[{id:'p1',name:'Project 1'},{id:'p2',name:'Project 2'}]; const listeners=new Set(); let epoch=0; let snap; const events=[]; const pending=[];",
+        "const choose=id=>{epoch++;const project=projects.find(p=>p.id===id);snap={tickets:[],realtime:'polling',projectId:id,workspace:{projects},board:{project,tasks:[],agents:[],assignments:[],approvals:[]}};listeners.forEach(f=>f())};choose('p1');",
+        "const idle=async()=>{}; const store={snapshot:()=>snap,subscribe:f=>{listeners.add(f);return()=>listeners.delete(f)},projectGuard:()=>{const captured=epoch;return()=>captured===epoch},loadContext:idle,selectProject:async id=>choose(id),connect:idle,attachSession:idle,refresh:idle,canCreateScenarioTicket:()=>false,loadPolicy:idle,setAutonomy:idle,createFromDraft:input=>new Promise(resolve=>pending.push({input,resolve})),select:async id=>events.push(['select',id]),notify:message=>events.push(['notice',message])};",
+        "window.fixture={choose,events,pending,complete:(i,id)=>pending[i].resolve({ticketId:id})};createRoot(document.querySelector('#surface')).render(<SuperagentBoard store={store} services={{}} sessionId='fixture'/>);",
+      ].join('\n') },
+      nodePaths: [join(pkg, 'node_modules')], platform: 'browser', bundle: true, format: 'iife', jsx: 'automatic', write: false,
+      define: { 'process.env.NODE_ENV': '"production"' },
+    })
+    const css = await readFile(join(pkg, 'src/superagent/client/styles.css'), 'utf8')
+    const probe = async () => {
+      const wait = () => new Promise(resolve => setTimeout(resolve, 100))
+      const fixture = (window as any).fixture
+      const audit = () => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(el => el.textContent === '只读审计')!
+      const dialog = () => document.querySelector<HTMLElement>('[role=dialog][aria-labelledby=sa-audit-title]')
+      const submit = async () => {
+        for (const el of Array.from(dialog()!.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input:not([type=number]),textarea'))) {
+          Object.getOwnPropertyDescriptor(el.tagName === 'INPUT' ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, 'value')!.set!.call(el, 'fixture')
+          el.dispatchEvent(new Event('input', { bubbles: true }))
+        }
+        await wait()
+        dialog()!.querySelector<HTMLButtonElement>('button[type=submit]')!.click()
+        await wait()
+      }
+      await wait()
+      audit().click(); await wait(); await submit()
+      fixture.choose('p2'); await wait()
+      const left = !dialog()
+      fixture.choose('p1'); await wait()
+      audit().click(); await wait()
+      const newer = dialog()
+      fixture.complete(0,'obsolete'); await wait()
+      const stale = { events: fixture.events.slice(), preserved: dialog() === newer }
+      await submit(); fixture.complete(1,'current'); await wait()
+      const closed = !dialog()
+      audit().click(); await wait(); await submit()
+      fixture.choose('p2'); fixture.choose('p1'); await wait()
+      const batchedClosed = !dialog()
+      fixture.complete(2,'batched-obsolete'); await wait()
+      audit().click(); await wait(); await submit()
+      document.querySelector<HTMLButtonElement>('.sa-write-btn')!.click(); await wait()
+      const composer = document.querySelector('.sa-modal-backdrop.req')
+      fixture.complete(3,'superseded'); await wait()
+      const supersededPreserved = Boolean(composer && composer === document.querySelector('.sa-modal-backdrop.req'))
+      document.querySelector('#result')!.textContent = JSON.stringify({ left, stale, batchedClosed, supersededPreserved, pending: fixture.pending.map((p: any) => p.input.projectId), events: fixture.events, closed })
+    }
+    const target = join(home, 'board.html')
+    await writeFile(target, '<!doctype html><meta charset="utf-8"><style>' + css + '</style><div id="surface"></div><pre id="result"></pre><script>' +
+      built.outputFiles[0].text.replaceAll('</script', '<\\/script') + ';(' + probe.toString() + ')().catch(e=>document.querySelector("#result").textContent=JSON.stringify({error:String(e)}))</script>')
+    const { stdout } = await renderFile(browser!, ['--headless','--disable-gpu','--disable-background-networking','--disable-extensions',
+      '--virtual-time-budget=5000','--window-size=1120,900','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],
+      { encoding:'utf8',timeout:20_000,maxBuffer:8_000_000,windowsHide:true })
+    const actual = JSON.parse(stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1] ?? '{}')
+    expect(actual).toEqual({ left:true, stale:{events:[],preserved:true}, batchedClosed:true, supersededPreserved:true, pending:['p1','p1','p1','p1'],
+      events:[['select','current'],['notice','只读审计已建单，确认后可从看板启动。']],closed:true })
+  } finally { await rm(home, { recursive:true,force:true,maxRetries:3 }) }
+}, 25_000)

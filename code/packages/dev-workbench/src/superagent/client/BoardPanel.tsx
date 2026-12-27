@@ -43,11 +43,15 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
 }) {
   const snap = useSyncExternalStore(store.subscribe, () => store.snapshot())
   const [modal, setModal] = useState<string>()
-  const [dialog, setDialog] = useState<{
+  type BoardDialog = {
     kind: 'context' | 'composer' | 'audit' | 'policy' | 'scenario'
     projectId: string
     ticketId?: string
-  }>()
+    isCurrentProject: () => boolean
+  }
+  const [dialog, setDialog] = useState<BoardDialog>()
+  const dialogRef = useRef<BoardDialog | undefined>(undefined)
+  useEffect(() => () => { dialogRef.current = undefined }, [])
   const [runCenterOpen, setRunCenterOpen] = useState(false)
   const runCenterDialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -104,12 +108,26 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
   const [guideKey, setGuideKey] = useState(0)
   const mainRef = useRef<HTMLElement | null>(null)
   const activeTicketId = task?.ticket.ticketId
-  const openDrawer = () => setDialog({ kind: 'context', projectId: snap.projectId, ticketId: activeTicketId })
-  const closeDialog = () => setDialog(current => current === dialog ? undefined : current)
-  const activeDialog = dialog && dialog.projectId === snap.projectId
+  const openDialog = (kind: BoardDialog['kind'], projectId: string, ticketId?: string) => {
+    if (store.snapshot().projectId !== projectId) return
+    const next = { kind, projectId, ticketId, isCurrentProject: store.projectGuard() }
+    dialogRef.current = next
+    setDialog(next)
+  }
+  const openDrawer = () => openDialog('context', snap.projectId, activeTicketId)
+  const closeDialog = () => {
+    if (dialogRef.current !== dialog) return
+    dialogRef.current = undefined
+    setDialog(current => current === dialog ? undefined : current)
+  }
+  const currentDialog = () => Boolean(dialog && dialogRef.current === dialog && dialog.isCurrentProject())
+  const activeDialog = dialog && dialog.projectId === snap.projectId && dialog.isCurrentProject()
     && (dialog.kind !== 'context' || dialog.ticketId === activeTicketId) ? dialog.kind : undefined
   useEffect(() => {
-    if (dialog && !activeDialog) setDialog(undefined)
+    if (dialog && !activeDialog && dialogRef.current === dialog) {
+      dialogRef.current = undefined
+      setDialog(current => current === dialog ? undefined : current)
+    }
   }, [dialog, activeDialog])
   useEffect(() => {
     if (!workId || workRouteState !== 'ready' || project?.id !== boundProject || !activeTicketId || snap.selectedTicketId === activeTicketId) return
@@ -230,7 +248,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
     void store.setAutonomy(next)
   }
   const openPolicy = (): void => {
-    setDialog({ kind: 'policy', projectId: project.id })
+    openDialog('policy', project.id)
     void store.loadPolicy()
   }
   /**
@@ -325,8 +343,8 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
               <option key={item.id} value={item.id}>{item.name}</option>
             ))}
           </select>
-          <button className="sa-btn" onClick={() => setDialog({ kind: 'audit', projectId: project.id })}>只读审计</button>
-          {store.canCreateScenarioTicket() && <button className="sa-btn" onClick={() => setDialog({ kind: 'scenario', projectId: project.id })}>新建场景任务</button>}
+          <button className="sa-btn" onClick={() => openDialog('audit', project.id)}>只读审计</button>
+          {store.canCreateScenarioTicket() && <button className="sa-btn" onClick={() => openDialog('scenario', project.id)}>新建场景任务</button>}
           <button className="sa-btn sa-run-center-btn" onClick={() => setRunCenterOpen(true)} title="查看项目所有执行、日志事件、资源和恢复状态">运行中心</button>
           <button
             className="sa-btn sa-policy-head-btn"
@@ -337,7 +355,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
             <span aria-hidden="true">⚙</span>
             <span>运行设置</span>
           </button>
-          <button className="sa-btn sa-write-btn" onClick={() => setDialog({ kind: 'composer', projectId: project.id })}>＋ 写需求</button>
+          <button className="sa-btn sa-write-btn" onClick={() => openDialog('composer', project.id)}>＋ 写需求</button>
           <button className="sa-icon-btn" onClick={() => void store.refresh()} title="刷新" aria-label="刷新任务">↻</button>
           <button className="sa-icon-btn" onClick={() => { try { window.localStorage.removeItem(GUIDE_KEY) } catch { /* 隐私模式忽略 */ } setGuideKey(key => key + 1) }} title="查看使用引导" aria-label="查看使用引导">?</button>
           <button className="sa-icon-btn" onClick={openOrchestrator} title="回到主控会话" aria-label="回到主控会话" disabled={!orchestratorSession}>◫</button>
@@ -355,7 +373,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
         </p>
       )}
 
-      <BoardGuide key={guideKey} onOpenSession={openOrchestrator} onCompose={() => setDialog({ kind: 'composer', projectId: project.id })} />
+      <BoardGuide key={guideKey} onOpenSession={openOrchestrator} onCompose={() => openDialog('composer', project.id)} />
 
       <div className="sa-app-body">
         <aside className="sa-side">
@@ -573,13 +591,13 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
         />
       )}
       {activeDialog === 'audit' && <TechnicalAuditDialog key={project.id} projectId={project.id} store={store} onClose={closeDialog} onCreated={ticketId => {
-        if (store.snapshot().projectId !== project.id) return
+        if (!currentDialog()) return
         closeDialog()
         void store.select(ticketId)
         store.notify('只读审计已建单，确认后可从看板启动。')
       }} />}
       {activeDialog === 'scenario' && <ScenarioTicketDialog key={project.id} projectId={project.id} projectName={project.name} store={store} onClose={closeDialog} onCreated={ticketId => {
-        if (store.snapshot().projectId !== project.id) return
+        if (!currentDialog()) return
         closeDialog()
         setModal(ticketId)
       }} />}
@@ -589,7 +607,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
           services={services}
           onClose={closeDialog}
           onSent={() => {
-            if (store.snapshot().projectId !== project.id) return
+            if (!currentDialog()) return
             closeDialog()
             store.notify('已把需求交给主控 Agent，接下来由它判断是否建单和如何下发。')
           }}
