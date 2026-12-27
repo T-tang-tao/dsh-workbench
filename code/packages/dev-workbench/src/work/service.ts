@@ -26,7 +26,18 @@ function workKeyOf(input: unknown): string | undefined {
 const artifactEvidenceKinds = new Set<string>(['output', 'test_result', 'report', 'review'])
 const agentEvidenceKinds = new Set<string>(['report', 'eval', 'review'])
 
-function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletionGate {
+function requiresUiBaseline(work: Work): boolean {
+  const uiImpact = (work.artifacts ?? [])
+    .map(artifact => ({ artifact, version: artifact.versions[artifact.versions.length - 1] }))
+    .filter(item => item.version?.metadata.uiKind === 'impact')
+    .sort((left, right) => right.artifact.updatedAt.localeCompare(left.artifact.updatedAt)
+      || (right.version?.version ?? 0) - (left.version?.version ?? 0)
+      || left.artifact.artifactId.localeCompare(right.artifact.artifactId))[0]
+  const uiLevel = uiImpact?.version?.metadata.level
+  return uiLevel === 'major' || uiLevel === 'new'
+}
+
+function evaluateCompletionGate(work: Work, evaluatedAt: string, uiBaselineVerified: boolean): WorkCompletionGate {
   const blockers: WorkCompletionGate['blockers'] = []
   const plans = [...(work.plans ?? [])].sort((left, right) => right.version - left.version)
   const plan = plans[0]
@@ -100,16 +111,12 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
   // UI 设计工作台：major/new 的 Work 必须有已接受的设计基线；没有 impact 记录的 Work 不受影响。
   // 取最新一条 impact：updatedAt 倒序后取首项（此前 sort 倒序再 .at(-1) 实际取到最旧记录）。
   // updatedAt 相同时按版本号、再按 artifactId 兜底，保证门禁结果稳定。
-  const uiImpact = (work.artifacts ?? [])
-    .map(artifact => ({ artifact, version: artifact.versions[artifact.versions.length - 1] }))
-    .filter(item => item.version?.metadata.uiKind === 'impact')
-    .sort((left, right) => right.artifact.updatedAt.localeCompare(left.artifact.updatedAt)
-      || (right.version?.version ?? 0) - (left.version?.version ?? 0)
-      || left.artifact.artifactId.localeCompare(right.artifact.artifactId))[0]
-  const uiLevel = uiImpact?.version?.metadata.level
-  if ((uiLevel === 'major' || uiLevel === 'new')
-    && !(work.artifacts ?? []).some(artifact => artifact.status === 'accepted' && artifact.versions[artifact.versions.length - 1]?.metadata.uiKind === 'prototype')) {
-    add('ui-baseline-required', 'major/new UI work requires an accepted design baseline before completion')
+  if (requiresUiBaseline(work)) {
+    if (!(work.artifacts ?? []).some(artifact => artifact.status === 'accepted' && artifact.versions[artifact.versions.length - 1]?.metadata.uiKind === 'prototype')) {
+      add('ui-baseline-required', 'major/new UI work requires an accepted design baseline before completion')
+    } else if (!uiBaselineVerified) {
+      add('ui-baseline-integrity-required', 'Accepted UI baseline files changed or cannot be verified; review a new design version')
+    }
   }
   if (!['in_progress', 'completed'].includes(work.status)) add('WORK_COMPLETION_STATUS_INVALID', 'Work must be in_progress before it can be completed')
   return workCompletionGateSchema.parse({
@@ -192,6 +199,7 @@ export class WorkService {
     private readonly projectExists: (projectId: string) => Promise<boolean> = async () => true,
     private readonly legacyTickets: () => Promise<LegacyTicketSnapshot[]> = async () => [],
     private readonly projectAccess: WorkProjectAccessResolver = async () => true,
+    private readonly verifyUiBaseline: (work: Work) => Promise<boolean> = async () => false,
   ) {}
 
   private async hasProjectAccess(projectId: string, actorId: string, action: 'read' | 'link' | 'unlink'): Promise<boolean> {
@@ -1801,10 +1809,15 @@ export class WorkService {
     }, workKeyOf(input))
   }
 
+  private async verifyCompletionBaseline(work: Work): Promise<boolean> {
+    if (!requiresUiBaseline(work)) return true
+    try { return await this.verifyUiBaseline(work) } catch { return false }
+  }
+
   async getCompletionGate(workId: string): Promise<WorkCompletionGate> {
     const work = await this.get(workId)
     if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
-    return evaluateCompletionGate(work, this.now())
+    return evaluateCompletionGate(work, this.now(), await this.verifyCompletionBaseline(work))
   }
 
   /** Read-only legacy Plan/Step projection. It reuses the exact Ticket association rules and never persists or mutates either domain. */
@@ -1828,7 +1841,8 @@ export class WorkService {
         throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedRevision + ', current ' + current.revision)
       }
       const currentPublic = publicWork(current)
-      const gate = request.to === 'completed' ? evaluateCompletionGate(currentPublic, this.now()) : undefined
+      const baselineVerified = request.to === 'completed' && await this.verifyCompletionBaseline(currentPublic)
+      const gate = request.to === 'completed' ? evaluateCompletionGate(currentPublic, this.now(), baselineVerified) : undefined
       if (request.to === 'completed' && !gate?.canComplete) {
         const detail = gate?.blockers.map(item => item.code + ': ' + item.message).join('; ') ?? 'Completion gate unavailable'
         throw new WorkServiceError('WORK_COMPLETION_GATE_REQUIRED', detail)
@@ -1843,7 +1857,7 @@ export class WorkService {
         if (stored.revision !== request.expectedRevision) {
           throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedRevision + ', current ' + stored.revision)
         }
-        const storedGate = request.to === 'completed' ? evaluateCompletionGate(publicWork(stored), this.now()) : undefined
+        const storedGate = request.to === 'completed' ? evaluateCompletionGate(publicWork(stored), this.now(), baselineVerified) : undefined
         if (request.to === 'completed' && !storedGate?.canComplete) {
           throw new WorkServiceError('WORK_COMPLETION_GATE_REQUIRED', storedGate?.blockers.map(item => item.code + ': ' + item.message).join('; ') ?? 'Completion gate unavailable')
         }
