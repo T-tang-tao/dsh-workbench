@@ -4,11 +4,12 @@
  * 1) 用临时 HOME/DSH_HOME 创建 Profile，安装插件包；
  * 2) 启动 DSH Web，确认入口可访问；
  * 3) 等待 Workbench 自动准备托管 Python Runtime 并变为 ready；
- * 4) 重复安装一次（升级/重装路径），再次启动确认；
+ * 4) 重装并可选验证旧包升级、回退和再次升级；
  * 5) 卸载插件，确认 Profile 仍可启动、用户 project/ 数据保留。
  *
  * 用法：node tools/install-smoke.mjs [--tgz <path>] [--previous <path>] [--skip-runtime] [--keep]
  */
+import { defaultHostVersion, preparePackages, runInstallCycle } from './install-cycle.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
@@ -16,13 +17,15 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const DSH_VERSION = process.env.DSH_INSTALL_SMOKE_VERSION || '0.2.2-rc.5'
+const DSH_VERSION = process.env.DSH_INSTALL_SMOKE_VERSION || defaultHostVersion
 const PNPM_VERSION = '10.18.3'
 
 const argv = process.argv.slice(2)
 const option = (name, fallback) => {
   const index = argv.indexOf(name)
-  return index >= 0 ? argv[index + 1] : fallback
+  if (index < 0) return fallback
+  if (!argv[index + 1] || argv[index + 1].startsWith('--')) throw new Error(name + ' 缺少参数')
+  return argv[index + 1]
 }
 const flag = name => argv.includes(name)
 const runtimeTimeout = Number(option('--runtime-timeout', '900000'))
@@ -101,7 +104,9 @@ async function stopWeb(child) {
   if (!child || child.exitCode !== null) return
   const exited = new Promise(resolveExit => child.once('exit', resolveExit))
   killTree(child)
-  await Promise.race([exited, new Promise(resolveWait => setTimeout(resolveWait, 8000))])
+  await Promise.race([exited, new Promise(resolveWait => setTimeout(resolveWait, 8000).unref())])
+  if (child.exitCode === null && child.signalCode === null) throw new Error('临时 Web 进程未退出，停止切换插件')
+  if (activeWeb === child) activeWeb = undefined
 }
 
 async function installTooling() {
@@ -156,12 +161,13 @@ async function startWeb(bin) {
     detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
   })
+  activeWeb = child
   let output = ''
   const onData = chunk => { output = (output + chunk.toString()).slice(-2 * 1024 * 1024) }
   child.stdout?.on('data', onData)
   child.stderr?.on('data', onData)
   const url = await new Promise((resolveUrl, reject) => {
-    const timer = setTimeout(() => reject(new Error(`DSH Web 启动超时：${output.slice(-2000)}`)), 180_000)
+    const timer = setTimeout(() => { clearInterval(poll); reject(new Error('DSH Web 启动超时')) }, 180_000)
     timer.unref()
     const poll = setInterval(() => {
       const match = output.match(/dsh web: (http:\/\/[^\s]+)/)
@@ -169,7 +175,6 @@ async function startWeb(bin) {
       else if (child.exitCode !== null) { clearInterval(poll); clearTimeout(timer); reject(new Error(`DSH Web 提前退出：${output.slice(-2000)}`)) }
     }, 200)
   })
-  activeWeb = child
   // DSH 用 launch token 换 HttpOnly cookie 后 303 回首页；Node fetch 不带 cookie jar，需手动携带。
   const handshake = await fetch(url, { signal: AbortSignal.timeout(60_000), redirect: 'manual' })
   const cookie = handshake.headers.getSetCookie?.()[0]?.split(';')[0]
@@ -194,7 +199,7 @@ async function waitRuntime(timeout) {
         lastPhase = state.phase
         log(`Runtime ${state.state} / ${state.phase}${typeof state.progress === 'number' ? ` ${state.progress}%` : ''}`)
       }
-      if (state?.state === 'ready') {
+      if (state?.state === 'ready' && state.executable && existsSync(state.executable)) {
         log(`Runtime ready：Python ${state.pythonVersion || '?'}，${state.executable}`)
         return state
       }
@@ -234,47 +239,37 @@ async function main() {
   await mkdir(userData, { recursive: true })
   await writeFile(join(userData, 'SMOKE.txt'), 'keep me\n', 'utf8')
   const tgz = await locatePackage()
+  const plan = preparePackages(tgz, option('--previous'), join(work, 'archives'), DSH_VERSION)
   log(`插件包：${tgz}`)
   const { dshBin: bin } = await installTooling()
   await ensurePnpm()
 
   step = 'create-profile'
   log('创建临时 Profile')
-  await dsh(bin, ['--profile', 'smoke', '--from-default-profile', 'web', '--dump-config'], 180_000)
+  const created = await dsh(bin, ['--profile', 'smoke', '--from-default-profile', 'web', '--dump-config'], 180_000)
+  if (created.code !== 0) throw new Error('创建临时 Profile 失败')
   await assertPluginInstalled(bin, false)
-
-  step = 'install'
-  log('安装插件')
-  await installPlugin(bin, tgz)
-  await assertPluginInstalled(bin, true)
-
-  step = 'boot'
-  let web = await startWeb(bin)
-  await waitRuntime(runtimeTimeout)
-
-  step = 'reinstall'
-  log('重复安装（升级/重装路径）')
-  await removePlugin(bin)
-  await installPlugin(bin, tgz)
-  await assertPluginInstalled(bin, true)
-  await stopWeb(web.child)
-  web = await startWeb(bin)
-  if (!skipRuntime) {
-    const state = JSON.parse(await readFile(runtimeState, 'utf8'))
-    if (state.state !== 'ready') throw new Error(`重装后 Runtime 不再 ready：${state.state}`)
-  }
-
-  step = 'uninstall'
-  log('卸载插件')
-  await stopWeb(web.child)
-  await removePlugin(bin)
-  await assertPluginInstalled(bin, false)
-  if (!existsSync(join(userData, 'SMOKE.txt'))) throw new Error('卸载插件后用户 project/ 数据丢失')
-  web = await startWeb(bin)
-  await stopWeb(web.child)
-  log('卸载后 Profile 仍可启动，用户数据保留')
-
-  console.log(JSON.stringify({ ok: true, tgz, work, runtimeSkipped: skipRuntime }, null, 2))
+  const results = await runInstallCycle(plan, {
+    installedRoot: join(dshHome, 'profiles', 'smoke', 'node_modules', 'dsh-dev-workbench'),
+    begin(name) { step = name; log(name) },
+    async install(archive) {
+      await installPlugin(bin, archive)
+      await assertPluginInstalled(bin, true)
+    },
+    async remove() {
+      await removePlugin(bin)
+      await assertPluginInstalled(bin, false)
+    },
+    async bootAndStop(installed) {
+      const web = await startWeb(bin)
+      try { if (installed) await waitRuntime(runtimeTimeout) }
+      finally { await stopWeb(web.child) }
+    },
+    async checkData() {
+      if (await readFile(join(userData, 'SMOKE.txt'), 'utf8') !== 'keep me\n') throw new Error('示例项目内容变化')
+    },
+  })
+  console.log(JSON.stringify({ ok: true, tgz, work, hostVersion: DSH_VERSION, results, runtimeSkipped: skipRuntime }, null, 2))
 }
 
 try {

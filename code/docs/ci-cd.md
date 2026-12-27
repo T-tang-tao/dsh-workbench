@@ -20,7 +20,7 @@ pnpm pack:plugin
 node tools/check-package.mjs
 ```
 
-在交付记录保留完整源码 Commit、安装包名或制品定位、SHA-256 及实际完成的验证。产物不提交源码仓库。需要干净安装验证且获准后，可运行 `node tools/install-smoke.mjs --tgz <package.tgz>`；临时 Profile 和真实环境验收不是同一个门槛。只打包未跑测试时，按事实记录。
+在交付记录保留完整源码 Commit、安装包名或制品定位、SHA-256 及实际完成的验证。产物不提交源码仓库。需要干净安装验证且获准后，可运行 `node tools/install-smoke.mjs --tgz <package.tgz>`；临时 Profile 和真实环境验收不是同一个门槛。可追加 `--previous <上一良好包.tgz>`，用相同宿主依次验证旧包、升级、重装、回退、再次升级和卸载。两个包须声明相同的目标宿主且内容不同。每次安装核对归档摘要、安装文件与示例数据，结果只覆盖临时 Profile。未指定旧包时只测安装、重装和卸载。
 
 ## 本地 test Profile
 
