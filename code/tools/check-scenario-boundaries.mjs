@@ -151,3 +151,8 @@ if (process.argv.includes('--methods') && !process.exitCode) {
   const { printMethodAudit } = await import('./scenario-method-audit.mjs')
   printMethodAudit(result.rows, shared.rows)
 }
+
+if (process.argv.includes('--cross-class') && !process.exitCode) {
+  const { printCrossClassAudit } = await import('./scenario-crossclass-audit.mjs')
+  printCrossClassAudit(result.rows, shared.rows)
+}
