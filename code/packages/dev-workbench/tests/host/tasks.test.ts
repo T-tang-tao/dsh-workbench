@@ -35,6 +35,23 @@ it('reserves one slot before asynchronous launch and persists cancellation befor
   expect(result.status).toBe('cancelled');expect(result.effectivePass).toBe(false)
   expect((await f.tasks.logs(first.taskId,0)).text).toContain('live log')
 })
+it('persists the exact registered project and asset roots for tool scope without changing the public Task view',async()=>{
+  const f=await fixture()
+  let scopeEnv:string|undefined
+  const tasks=new TaskManager(f.store,spec=>{scopeEnv=spec.env?.TSTWB_TOOL_PROJECT_SCOPE;return f.spawn()},()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))
+  const identity={projectRoot:join(f.workspaceRoot,'source'),projectPath:join(f.workspaceRoot,'assets')}
+  const first=await tasks.start(request,undefined,'00000000-0000-4000-8000-000000000302',undefined,undefined,undefined,identity)
+  expect(f.store.get(first.taskId)?.projectIdentity).toEqual(identity)
+  expect(first).not.toHaveProperty('projectIdentity')
+  expect(tasks.record(first.taskId).projectIdentity).toEqual(identity)
+  await vi.waitFor(()=>expect(f.store.get(first.taskId)?.status).toBe('running'))
+  expect(JSON.parse(scopeEnv!)).toEqual({workspaceRoot:f.workspaceRoot,projects:[{id:request.projectId,...identity}]})
+  await expect(tasks.start(request,undefined,'00000000-0000-4000-8000-000000000302',undefined,undefined,undefined,{...identity,projectPath:join(f.workspaceRoot,'replacement-assets')})).rejects.toThrow(/idempotency conflict/)
+  const stopping=tasks.stop(first.taskId)
+  await vi.waitFor(()=>expect(f.terminated).toBe(true))
+  f.release()
+  await stopping
+})
 it('replays a Work Run hand-off to the same Task without a second spawn',async()=>{
   const f=await fixture();let launches=0
   const tasks=new TaskManager(f.store,()=>{launches++;return f.spawn()},()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))

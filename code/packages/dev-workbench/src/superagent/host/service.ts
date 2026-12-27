@@ -1,7 +1,8 @@
 import { prRequirementVersionProofs } from './requirement-run-proof.ts'
 import { captureRequirementScope, sameRequirementScope, requirementScopeStatus } from './requirement-bindings.ts'
 import { confirmedMergeActor } from './gh.ts'
-import type { RequirementActivationEvent, WorkbenchProject } from '../../shared/ports.ts'
+import type { RequirementActivationEvent, WorkbenchProject, WorkbenchToolScope } from '../../shared/ports.ts'
+import { sameWorkbenchPath } from '../../shared/workbench-tool-project-scope.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { buildAgentExtensions } from './extensions.ts'
@@ -247,6 +248,7 @@ export class SuperagentService {
         await this.approvalDesk.revalidate(ticket)
       },
       versionSourceRoot: ticket=>this.versionSourceRoot(ticket),
+      captureWorkbenchScope: ticket => this.captureTicketWorkbenchScope(ticket),
       captureRequirements: ticket=>this.captureAssignmentRequirements(ticket),
       assertRequirements: async (ticket,assignment)=>{
         if(assignment.requirementScope&&!sameRequirementScope(assignment.requirementScope,await this.captureAssignmentRequirements(ticket)))throw new Error('需求生效版本已变化，保留原执行证据；请新建执行计划，不得复用旧分派')
@@ -950,6 +952,48 @@ export class SuperagentService {
     }
   }
 
+  /** Capture the Host workspace before the new session is registered. A legacy ticket
+   * may use the verified registration at dispatch, never a root learned from a tool call. */
+  private async captureTicketWorkbenchScope(ticket: TicketRecord): Promise<WorkbenchToolScope | undefined> {
+    const summary = await this.workbench.summary?.()
+    const workspaceRoot = summary?.workspaceRoot ?? (await this.workbench.state?.())?.workspaceRoot
+    const listed = summary?.projects.find(project => project.id === ticket.projectId)
+    const registered = !summary || listed ? await this.workbench.project(ticket.projectId) : undefined
+    const savedRoot = ticket.scenarioComposition?.workspaceIdentity
+    if (registered && !sameWorkbenchPath(registered.projectRoot, ticket.projectRoot)) throw new Error('任务项目根已变化，拒绝派发会话')
+    if (workspaceRoot && savedRoot && !sameWorkbenchPath(workspaceRoot, savedRoot)) throw new Error('任务所属工作区已变化，拒绝派发会话')
+    if (!workspaceRoot || !registered?.projectRoot) return undefined
+    return { workspaceRoot, projects: [{ id: ticket.projectId, projectRoot: ticket.projectRoot, projectPath: registered.projectPath }] }
+  }
+
+  /** Resolve at actual tool execution; never infer an old session's grant from current IDs. */
+  async workbenchProjectScope(sessionId: string): Promise<WorkbenchToolScope | undefined> {
+    const identity = this.policy.identity(sessionId)
+    if (!identity) return undefined
+    const denied: WorkbenchToolScope = { workspaceRoot: '', projects: [] }
+    const bound = identity.workbenchScope
+    if (identity.role === 'worker') {
+      const ticket = this.store.ticket(identity.ticketId)
+      if (!ticket?.projectRoot) return denied
+      const saved = ticket.scenarioComposition?.workspaceIdentity
+      if (bound) {
+        if (saved && !sameWorkbenchPath(bound.workspaceRoot, saved)) return denied
+        const project = bound.projects.find(project => project.id === ticket.projectId && sameWorkbenchPath(project.projectRoot, ticket.projectRoot))
+        if (!project) return denied
+        return { workspaceRoot: bound.workspaceRoot, projects: [project] }
+      }
+      return denied
+    }
+    if (!bound?.workspaceRoot) return denied
+    const projects = bound.projects.filter(project => identity.projectIds?.includes(project.id))
+    if (!identity.workId) return { workspaceRoot: bound.workspaceRoot, projects }
+    const current = await this.deps.workControl?.context(identity.workId)
+    if (!current || current.archived || !sameWorkbenchPath(current.workbenchWorkspaceRoot, bound.workspaceRoot)) return denied
+    return { workspaceRoot: bound.workspaceRoot, projects: projects.filter(project =>
+      current.projects.some(candidate => candidate.id === project.id && sameWorkbenchPath(candidate.projectRoot, project.projectRoot)
+        && (!project.projectPath || sameWorkbenchPath(candidate.projectPath, project.projectPath)))) }
+  }
+
   private latestGate(ticket: TicketRecord): EvalGate | undefined {
     const evaluation = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
     return evaluation && evaluation.ticketId === ticket.ticketId && (!evaluation.stage || evaluation.stage === ticket.stage) ? evaluation.gate : undefined
@@ -1042,7 +1086,14 @@ export class SuperagentService {
   async ensureOrchestrator(projectId: string, requestedSessionId: string): Promise<{ sessionId: string; created: boolean }> {
     const project = await this.requireProject(projectId)
     const sessionId = requestedSessionId || Runtime.orchestratorSessionId(project.id, project.projectRoot)
-    if (this.policy.identity(sessionId)) {
+    const workspaceRoot = (await this.workbench.summary?.())?.workspaceRoot ?? (await this.workbench.state?.())?.workspaceRoot ?? ''
+    const existing = this.policy.identity(sessionId)
+    if (existing) {
+      if (existing.workbenchScope && (!sameWorkbenchPath(existing.workbenchScope.workspaceRoot, workspaceRoot)
+        || !existing.workbenchScope.projects.some(item => item.id === project.id && sameWorkbenchPath(item.projectRoot, project.projectRoot)
+          && (!item.projectPath || sameWorkbenchPath(item.projectPath, project.projectPath))))) {
+        throw new Error('主控会话所属工作区或项目根已变化，请重新建立主控会话')
+      }
       await this.ensureControlMembership(project.projectRoot, sessionId)
       return { sessionId, created: false }
     }
@@ -1063,6 +1114,7 @@ export class SuperagentService {
       role: 'orchestrator',
       preset: 'workbench-orchestrator',
       projectIds: [project.id],
+      ...(workspaceRoot ? { workbenchScope: { workspaceRoot, projects: [{ id: project.id, projectRoot: project.projectRoot, projectPath: project.projectPath }] } } : {}),
     })
     return { sessionId, created: true }
   }
@@ -1095,6 +1147,15 @@ export class SuperagentService {
     const sessionId = Runtime.workSessionId(context.workId)
     if (requestedSessionId && requestedSessionId !== sessionId) throw new Error('主控会话与工作任务不匹配：' + requestedSessionId)
     const identity = this.policy.identity(sessionId)
+    const workspaceRoot = context.workbenchWorkspaceRoot ?? (await this.workbench.state?.())?.workspaceRoot ?? ''
+    const workbenchScope: WorkbenchToolScope | undefined = workspaceRoot
+      ? { workspaceRoot, projects: context.projects.map(project => ({ id: project.id, projectRoot: project.projectRoot, projectPath: project.projectPath })) } : undefined
+    if (identity?.workbenchScope && (!workbenchScope || !sameWorkbenchPath(identity.workbenchScope.workspaceRoot, workspaceRoot)
+      || identity.workbenchScope.projects.some(project => workbenchScope.projects.some(candidate =>
+        candidate.id === project.id && (!sameWorkbenchPath(candidate.projectRoot, project.projectRoot)
+          || Boolean(project.projectPath && !sameWorkbenchPath(candidate.projectPath, project.projectPath))))))) {
+      throw new Error('主控会话所属工作区或项目根已变化，请重新建立主控会话')
+    }
     let agent = this.runtime.agent(sessionId)
     if (!identity || !agent) {
       agent = await this.runtime.ensureSession({
@@ -1105,13 +1166,17 @@ export class SuperagentService {
         title: `工作任务主控 · ${context.title.slice(0, 60)}`,
         roleText: ORCHESTRATOR_PROMPT,
       })
-      this.policy.register({ sessionId, ticketId: '', assignmentId: '', agentId: agent.id, role: 'orchestrator', preset: 'workbench-orchestrator', workId: context.workId, projectIds: context.projectIds })
+      this.policy.register({ sessionId, ticketId: '', assignmentId: '', agentId: agent.id, role: 'orchestrator', preset: 'workbench-orchestrator', workId: context.workId, projectIds: context.projectIds, workbenchScope })
     } else if (identity.workId !== context.workId) {
       throw new Error('主控会话已被其他工作任务占用：' + sessionId)
     }
     await this.ensureControlMembership(context.workspaceRoot, sessionId)
     this.runtime.section(agent, buildWorkControlPrompt(context), 'dsh-workbench-work-control')
     await this.bindWorkControl(context, sessionId, boundBy)
+    const boundIdentity = this.policy.identity(sessionId)
+    if (boundIdentity?.workId === context.workId) {
+      this.policy.register({ ...boundIdentity, projectIds: [...context.projectIds], workbenchScope })
+    }
     const workspaceId = await this.runtime.workspaceId(context.workspaceRoot)
     return { sessionId, workspaceId, title: context.title }
   }

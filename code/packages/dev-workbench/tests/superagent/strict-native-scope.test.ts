@@ -55,6 +55,24 @@ describe('strict native tool scope (not an OS read sandbox)',()=>{
       }
     }finally{rmSync(temp,{recursive:true,force:true})}
   })
+  for (const strict of [false,true]) it(`enforces explicit project scope without changing unrelated professional calls (${strict})`,()=>{
+    const {engine,ticket}=fixture('C:/synthetic-project','requirements',strict)
+    const main='sa-multi-project';engine.register({sessionId:main,ticketId:'',assignmentId:'',agentId:'agent-orchestrator',role:'orchestrator',preset:'workbench-orchestrator',projectIds:['P','Q']})
+    const noProject='sa-no-project';engine.register({sessionId:noProject,ticketId:'',assignmentId:'',agentId:'agent-orchestrator',role:'orchestrator',preset:'workbench-orchestrator',projectIds:[]})
+    expect(engine.check(worker.sessionId,'dsh_dev_get_feedback',{projectId:'P'})).toBeUndefined()
+    for(const args of [{projectId:'Q'},{request:{projectId:'Q'}},{projectId:'P',request:{projectId:'Q'}},{projectId:''},{projectId:null}])reject(engine,'dsh_dev_get_feedback',args)
+    expect(engine.check(main,'dsh_dev_get_feedback',{projectId:'Q'})).toBeUndefined()
+    expect(engine.check(main,'dsh_dev_get_overview',{request:{projectIds:['P','Q']}})).toBeUndefined()
+    expect(engine.check(worker.sessionId,'dsh_dev_get_overview',{request:{projectIds:['P']}})).toBeUndefined()
+    for(const args of [{request:{projectIds:[]}},{request:{projectIds:['P','X']}},{request:{projectIds:['P',null]}},{request:{projectIds:'P'}},{projectId:'P'},{},{projectIds:['P'],request:{projectIds:['X']}}])expect(engine.check(main,'dsh_dev_get_overview',args)?.hard).toBe(true)
+    expect(engine.check(noProject,'dsh_dev_get_feedback',{projectId:'P'})?.hard).toBe(true)
+    expect(engine.check(noProject,'dsh_dev_get_overview',{request:{projectIds:['P']}})?.hard).toBe(true)
+    for(const tool of ['dsh_dev_get_cockpit','dsh_dev_preview_project'])expect(engine.check(main,tool,{})?.hard).toBe(true)
+    expect(engine.check('professional-session','dsh_dev_get_overview',{request:{projectIds:[]}})).toBeUndefined()
+    expect(engine.check(main,'dsh_dev_create_feedback',{projectId:'P'})?.hard).toBe(true)
+    ticket.stage='design'
+    expect(engine.check(worker.sessionId,'dsh_dev_create_proposal',{request:{projectId:'Q'}})?.hard).toBe(true)
+  })
   it('does not confer broad project or native filesystem access on a strict orchestrator',()=>{
     const store={ticket:(id:string)=>({ticketId:id,projectId:id==='A'?'P':'Q'})} as unknown as Store
     const engine=new PolicyEngine(store,{...DEFAULT_CONFIG,strictNativeToolScope:true});engine.register({sessionId:'sa-control',ticketId:'',assignmentId:'',agentId:'agent-orchestrator',role:'orchestrator',preset:'workbench-orchestrator',projectIds:['P']})

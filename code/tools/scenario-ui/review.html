@@ -1,0 +1,104 @@
+<title>开发工作台 · 设计走查</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--twb-bg,#f4f6fa);color:var(--twb-ink,#192738);font:14px/1.65 system-ui}
+header,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 20px}
+header,aside,dialog,button,input,select{background:var(--twb-panel,white);color:inherit}
+header{border-bottom:1px solid #d8dfe7}
+strong{font-size:17px} small{color:var(--twb-muted,#526277)}
+button,input,select{border:1px solid #aab8c7;border-radius:7px;padding:4px 10px;font:inherit;max-width:100%;min-height:34px}
+button,select{cursor:pointer}
+button:hover{border-color:#2361a2}
+[aria-pressed=true]{background:var(--twb-accent,#155596);color:white}
+:focus-visible{outline:3px solid #367ccb;outline-offset:2px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:16px;padding:0 20px 16px}
+#preview{overflow:auto}
+iframe{display:block;border:1px solid #ccd5df;background:white;border-radius:10px;width:100%;height:max(540px,calc(100dvh - 144px));margin:auto}
+.narrow iframe{width:390px;max-width:100%}
+aside,dialog{border:1px solid #ccd5df;border-radius:10px;padding:18px;overflow-wrap:anywhere}
+h2{font-size:18px;margin:0 0 12px}
+h3{font-size:13px;color:var(--twb-muted,#526277);margin:18px 0 4px}
+p{margin:0}
+dialog{width:min(830px,95vw);max-height:90dvh}
+dialog::backdrop{background:#13254066}
+dialog form{float:right}
+#open{display:none}
+#search{width:100%;margin:8px 0}
+li{padding:6px 0;border-bottom:1px solid #d8dfe7}
+@media(max-width:850px){
+  main{display:block;padding:0 8px}
+  header,nav{padding:8px}
+  aside{display:none}
+  #open{display:block}
+  button,input,select{min-height:44px}
+}
+</style>
+<header><strong>开发工作台 · 设计走查</strong><small>本地组件预览　模拟数据 · 部分接口不可用 · 无真实写入 · 切换页面重置</small></header>
+<nav aria-label="预览控制">
+<select id="page" aria-label="选择入口"></select>
+<button id="wide" aria-pressed="true">自适应</button><button id="phone" aria-pressed="false">窄屏 390</button>
+<button id="open">查看详情</button><button id="inspect">交互清单</button>
+</nav>
+<main><div id="preview"></div><aside aria-live="polite"></aside></main>
+<dialog id="detail" aria-labelledby="name"><form method="dialog"><button>关闭</button></form><section></section></dialog>
+<dialog id="list" aria-labelledby="heading">
+<form method="dialog"><button>关闭</button></form>
+<h2 id="heading">全站交互清单</h2>
+<small>源码匹配结果含复用点。动态分支、业务权限及真实设备需另行验证。</small>
+<input id="search" type="text" role="searchbox" aria-label="搜索交互清单" placeholder="按组件、路径、状态或断点筛选">
+<p role="status" id="count"></p><ol></ol><button id="more">显示更多</button>
+</dialog>
+<script>
+const {pages,audit} = /*INVENTORY*/
+const $ = selector => document.querySelector(selector)
+const make = (tag, text) => {
+  const node = document.createElement(tag)
+  node.textContent = text
+  return node
+}
+for (const p of pages) $('#page').add(new Option(p.area + ' / ' + p.label, p.id))
+function switchPage() {
+  const p = pages[$('#page').selectedIndex]
+  const frame = make('iframe','')
+  frame.title = p.label + ' · 模拟数据'
+  frame.setAttribute('sandbox','allow-scripts')
+  frame.src = 'surface.html#' + encodeURIComponent(p.id)
+  $('#preview').replaceChildren(frame)
+  for (const node of [$('aside'),$('#detail section')]) {
+    const title = make('h2',p.label)
+    if (node.tagName === 'SECTION') title.id = 'name'
+    node.replaceChildren(make('small',p.area + ' / ' + p.id),title)
+    for (const [label,body] of [['用户目标',p.description],['主要操作',p.action],['潜在问题',p.risk],['检查要点',p.check]]) {
+      node.append(make('h3',label),make('p',body))
+    }
+  }
+}
+$('#page').onchange = switchPage
+switchPage()
+for (const id of ['wide','phone']) {
+  $('#' + id).onclick = () => {
+    $('#preview').classList.toggle('narrow',id === 'phone')
+    for (const button of ['wide','phone']) $('#' + button).setAttribute('aria-pressed', String(button === id))
+  }
+}
+$('#open').onclick = () => $('#detail').showModal()
+$('#inspect').onclick = () => {
+  $('#list').showModal()
+  $('#search').focus()
+}
+let limit = 40
+function filter() {
+  const text = $('#search').value.trim().toLowerCase()
+  const rows = audit.filter(row => row.join(' ').toLowerCase().includes(text))
+  $('#count').textContent = '显示 ' + Math.min(limit,rows.length) + ' / ' + rows.length + ' 项'
+  $('ol').replaceChildren(...rows.slice(0,limit).map(([path,line,kind,name]) => {
+    const li = make('li',kind + ' · ' + name)
+    li.append(make('br',''),make('small',path + ' L' + line))
+    return li
+  }))
+  $('#more').hidden = rows.length <= limit
+}
+$('#search').oninput = () => { limit = 40; filter() }
+$('#more').onclick = () => { limit += 40; filter() }
+filter()
+</script></html>

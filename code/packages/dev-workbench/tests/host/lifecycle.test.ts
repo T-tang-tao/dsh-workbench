@@ -32,7 +32,7 @@ it.each(['false','throw'])('reports query cleanup returning %s and still stops t
   let spawned=false;let finish!:()=>void;let release!:()=>void
   const done=new Promise<{exitCode:number;signal:null}>(resolve=>{finish=()=>resolve({exitCode:0,signal:null})})
   const cleanup=new Promise<void>(resolve=>{release=resolve})
-  const target={
+  const target=Object.assign(Object.create(TestWorkbench.prototype),{
     closing:false,queries:new Set<AbortController>(),queryCompletions:new Set<Promise<unknown>>(),
     initialization:Promise.resolve(),ready:async()=>{},manager:{close:vi.fn(async()=>{})},domain:{close:vi.fn(async()=>{})},
     snapshot:()=>({workspaceRoot:'C:/workspace',pythonExecutable:'python',runtimeRoot:'C:/runtime'}),
@@ -41,7 +41,7 @@ it.each(['false','throw'])('reports query cleanup returning %s and still stops t
       spawned=true;spec.signal.addEventListener('abort',finish)
       return {done,terminate:finish,waitForExit:async()=>{await cleanup;if(failure==='throw')throw new Error('cleanup failed');return false},collected:{stdout:{readFrom:()=>({text:'{}',lossy:false})},stderr:{readFrom:()=>({text:''})}}}
     }}}
-  }
+  })
   const methods=TestWorkbench.prototype as unknown as {query:(this:typeof target,action:string,args:string[],signal:AbortSignal)=>Promise<unknown>;close:(this:typeof target)=>Promise<void>}
   const queried=methods.query.call(target,'workspace',[],new AbortController().signal)
   const queryResult=queried.catch(error=>error)
@@ -73,7 +73,7 @@ it('keeps tracking subprocess cleanup after the last cached-query subscriber can
   const done=new Promise<{exitCode:number;signal:null}>(resolve=>{finish=()=>resolve({exitCode:0,signal:null})})
   const cleanup=new Promise<boolean>(resolve=>{release=()=>resolve(true)})
   const cache=new QueryCache()
-  const target={
+  const target=Object.assign(Object.create(TestWorkbench.prototype),{
     closing:false,cache,queries:new Set<AbortController>(),queryCompletions:new Set<Promise<unknown>>(),
     initialization:Promise.resolve(),ready:async()=>{},manager:{close:vi.fn(async()=>{})},domain:{close:vi.fn(async()=>{})},
     snapshot:()=>({workspaceRoot:'C:/workspace',pythonExecutable:'python',runtimeRoot:'C:/runtime'}),
@@ -82,7 +82,7 @@ it('keeps tracking subprocess cleanup after the last cached-query subscriber can
       spawned=true;spec.signal.addEventListener('abort',finish)
       return {done,terminate:finish,waitForExit:()=>cleanup,collected:{stdout:{readFrom:()=>({text:'{}',lossy:false})},stderr:{readFrom:()=>({text:''})}}}
     }}}
-  }
+  })
   const methods=TestWorkbench.prototype as unknown as {query:(this:typeof target,action:string,args:string[],signal:AbortSignal)=>Promise<unknown>;close:(this:typeof target)=>Promise<void>}
   const caller=new AbortController()
   const read=cache.read('workspace','scope','inputs',signal=>methods.query.call(target,'workspace',[],signal),caller.signal).catch(error=>error)

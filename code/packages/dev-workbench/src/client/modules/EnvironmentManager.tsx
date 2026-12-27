@@ -28,6 +28,7 @@ export function checkText(message: string): string {
 }
 
 type Tab = 'variables' | 'accounts' | 'http' | 'db' | 'advanced'
+interface FieldIssue { message: string; raw?: string }
 interface Draft {
   document: EnvironmentDocument
   raw: string
@@ -35,6 +36,13 @@ interface Draft {
   dirty: boolean
   rawEdited: boolean
   tab: Tab
+  validation?: Record<string, FieldIssue>
+}
+const hasUnsaved = (draft?: Draft): boolean => !!draft && (draft.dirty || Object.keys(draft.validation ?? {}).length > 0)
+export function environmentWriteError(message: string): string {
+  if (!/Environment YAML is invalid/i.test(message)) return message
+  const location = message.match(/line (\d+), column (\d+)/i)
+  return '环境 YAML 格式无效' + (location ? `（第 ${location[1]} 行，第 ${location[2]} 列）` : '') + '，请修正高级配置后重试。'
 }
 const object = (value: unknown): EnvironmentData => value && typeof value === 'object' && !Array.isArray(value) ? value as EnvironmentData : {}
 const mapping = (value: unknown) => value === undefined || value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -52,9 +60,7 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
   const [busy, setBusy] = useState(false)
   const [reading, setReading] = useState(false)
   const [remove, setRemove] = useState(false)
-  const [port, setPort] = useState(() => environmentHttpPort(text(object(draft?.data?.http).base_url)))
-  const [portInvalid, setPortInvalid] = useState(false)
-  const [invalidFields, setInvalidFields] = useState<Record<string, string>>({})
+  const draftRef = useRef(draft)
   const dialog = useRef<HTMLElement>(null)
   const generation = useRef(0)
   const mounted = useRef(true)
@@ -66,24 +72,35 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
   const current = draft?.document.id === selected ? draft : undefined
   const data = current?.data
   const http = object(data?.http)
+  const validation = current?.validation ?? {}
+  const invalidFields = Object.fromEntries(Object.entries(validation).map(([id, issue]) => [id, issue.message]))
+  const port = validation['url:port']?.raw ?? environmentHttpPort(text(http.base_url))
+  const portInvalid = !!validation['url:port']
+  const unsaved = hasUnsaved(current)
   const httpParts = environmentHttpParts(text(http.base_url))
   const probe = object(http.probe)
   const db = object(data?.db)
   const canForm = !!data && !current?.rawEdited
   const isDefault = selected === (environments?.defaultEnv || state.project?.defaultEnv)
 
-  const remember = (next: Draft) => { setDraft(next); store.saveEditorDraft(key(next.document.id), next) }
+  const remember = (next: Draft) => { draftRef.current = next; setDraft(next); store.saveEditorDraft(key(next.document.id), next) }
+  const editValidation = (update: (issues: Record<string, FieldIssue>) => void) => {
+    const latest = draftRef.current
+    if (!latest || latest.document.id !== selected) return
+    const validation = { ...latest.validation }
+    update(validation)
+    remember({ ...latest, validation })
+  }
   const read = async (id: string, discard = false) => {
     const token = ++generation.current
-    setError(''); setRemove(false); setReading(true); setPortInvalid(false); setInvalidFields({})
+    setError(''); setRemove(false); setReading(true)
     const cached = discard ? undefined : store.editorDraft<Draft | undefined>(key(id), undefined)
-    if (cached) { setDraft(cached); setPort(environmentHttpPort(text(object(cached.data?.http).base_url))) }
-    else setDraft(undefined)
-    if (cached?.dirty && !discard) { setReading(false); return }
+    draftRef.current = cached; setDraft(cached)
+    if (hasUnsaved(cached) && !discard) { setReading(false); return }
     const document = await store.environmentDocument(projectId, id)
     if (token !== generation.current || !mounted.current) return
     setReading(false)
-    if (document) { const next = initial(document); remember(next); setPort(environmentHttpPort(text(object(next.data?.http).base_url))) }
+    if (document) remember(initial(document))
   }
   useEffect(() => {
     mounted.current = true
@@ -120,13 +137,33 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
     remember({ ...current, data: next, raw: JSON.stringify(next, null, 2) + '\n', dirty: true, rawEdited: false })
     setError('')
   }
-  const validate = (id: string, action: () => void) => {
-    try { action(); setInvalidFields(previous => { const next = { ...previous }; delete next[id]; return next }); return true }
-    catch (cause) { setInvalidFields(previous => ({ ...previous, [id]: cause instanceof Error ? cause.message : String(cause) })); return false }
+  const validate = (id: string, action: () => void, raw?: string) => {
+    try { action(); editValidation(issues => { delete issues[id] }); return true }
+    catch (cause) { editValidation(issues => { issues[id] = { message: cause instanceof Error ? cause.message : String(cause), raw } }); return false }
   }
   const field = (section: string, name: string, value: string, numeric = false) => {
     if (!data) return
     changeData(updateEnvironmentSection(data, section, name, numeric && /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : value))
+  }
+  const changeBaseUrl = (next: string) => {
+    // The full URL may change only one component; invalid drafts of other components
+    // are not represented in data.base_url and must not silently disappear.
+    const before = environmentHttpParts(text(http.base_url))
+    const after = environmentHttpParts(next)
+    field('http', 'base_url', next)
+    if (before && after) editValidation(issues => {
+      for (const part of ['protocol', 'host', 'port', 'path'] as const) {
+        const id = 'url:' + part
+        if (!issues[id] || before[part] === after[part]) continue
+        try {
+          if (part === 'port') withEnvironmentHttpPort(next, after.port)
+          else withEnvironmentHttpPart(next, part, after[part])
+          delete issues[id]
+        } catch (cause) {
+          issues[id] = { message: cause instanceof Error ? cause.message : String(cause), raw: after[part] }
+        }
+      }
+    })
   }
   const operate = async (operation: EnvironmentWrite['operation'], id: string, extra: Partial<EnvironmentWrite> = {}) => {
     const expectedRevision = operation === 'save' ? current?.document.revision : environments?.revision
@@ -138,7 +175,7 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
     if (!updated) {
       // 失败（如项目忙碌）由 store 写进页面级 state.error；搬到抽屉内提示并清掉页面级副本，避免同一文本渲染两条（系统测试 TP-07）。
       const failure = store.getSnapshot().error
-      if (failure) { setError(failure); store.clearError() }
+      if (failure) { setError(environmentWriteError(failure)); store.clearError() }
       return
     }
     setRemove(false)
@@ -155,21 +192,16 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
   }
   const select = (id: string) => { setSelected(id); store.updateFilters({ env: id }); setRemove(false) }
   const save = () => {
-    if (!current) return
-    let raw = current.raw
-    if (current.tab === 'http' && canForm && data && port !== environmentHttpPort(text(http.base_url))) {
-      try { raw = JSON.stringify(updateEnvironmentSection(data, 'http', 'base_url', withEnvironmentHttpPort(text(http.base_url), port)), null, 2) + '\n' }
-      catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); return }
-    }
-    void operate('save', selected, { raw })
+    if (!current || !environmentDraftCanSave(current, portInvalid, invalidFields)) return
+    void operate('save', selected, { raw: current.raw })
   }
 
   // 禁用状态要看得出原因：条件散落在各个按钮上，用户只看到一个灰按钮会当成界面坏了。
   const busyReason = locked ? '正在提交上一个操作，请稍后。' : '正在读取环境，请稍后。'
   const createReason = locked || !environments ? busyReason : !newId.trim() ? '先填写环境名称，再新建。' : ''
-  const copyReason = createReason || (!current ? '先选择一个环境。' : current.dirty ? '先保存或放弃当前草稿，再复制。' : current.document.error ? '当前环境配置有误，先在“高级配置”中修复。' : '')
+  const copyReason = createReason || (!current ? '先选择一个环境。' : unsaved ? '先保存或放弃当前草稿，再复制。' : current.document.error ? '当前环境配置有误，先在“高级配置”中修复。' : '')
   // 无效值不会进入草稿，dirty 可能仍是 false：禁用原因要先报字段错误，再报没有修改，否则红框和「没有需要保存的修改」互相矛盾。
-  const saveReason = locked || reading ? busyReason : portInvalid ? 'HTTP 端口格式不正确，先修正标红的输入。' : Object.keys(invalidFields).length ? '有字段格式不正确，先修正标红的输入。' : !current?.dirty ? '没有需要保存的修改。' : ''
+  const saveReason = locked || reading ? busyReason : portInvalid ? 'HTTP 端口格式不正确，先修正标红的输入。' : Object.keys(invalidFields).length ? '有字段格式不正确，先修正标红的输入。' : !unsaved ? '没有需要保存的修改。' : ''
   const tabs = [
     { id: 'variables', label: '参数' }, { id: 'accounts', label: '账号' }, { id: 'http', label: 'HTTP' },
     { id: 'db', label: '数据库' }, { id: 'advanced', label: '高级配置' },
@@ -181,7 +213,7 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
           {rows.map(row => <button key={row.id} className={`twb-env-list-item ${row.id === selected ? 'is-active' : ''}`} aria-pressed={row.id === selected} disabled={busy} onClick={() => select(row.id)}><strong>{row.id}</strong>{row.id === (environments?.defaultEnv || state.project?.defaultEnv) && <Badge tone="blue">默认</Badge>}{'error' in row && !!row.error && <Badge tone="red">需修复</Badge>}<small>{row.address || '未填写地址'}</small></button>)}
           <Field title="环境名称"><input value={newId} placeholder="如 staging" disabled={locked} onChange={event => setNewId(event.target.value)} /></Field>
           <p className="twb-muted">使用字母、数字、下划线或短横线，创建后不可重命名。</p>
-          <div className="twb-inline-actions"><button title={createReason || undefined} disabled={locked || !newId.trim() || !environments} onClick={() => { void operate('create', newId.trim(), { raw: 'variables: {}\nhttp:\n  base_url: ""\n  timeout: 10\ndb: {}\n' }) }}><Plus size={14} />新建</button><button title={copyReason || undefined} disabled={locked || !newId.trim() || !current || current.dirty || !!current.document.error || !environments} onClick={() => { void operate('copy', newId.trim(), { sourceId: selected }) }}><Copy size={14} />复制当前</button></div>
+          <div className="twb-inline-actions"><button title={createReason || undefined} disabled={locked || !newId.trim() || !environments} onClick={() => { void operate('create', newId.trim(), { raw: 'variables: {}\nhttp:\n  base_url: ""\n  timeout: 10\ndb: {}\n' }) }}><Plus size={14} />新建</button><button title={copyReason || undefined} disabled={locked || !newId.trim() || !current || unsaved || !!current.document.error || !environments} onClick={() => { void operate('copy', newId.trim(), { sourceId: selected }) }}><Copy size={14} />复制当前</button></div>
         </aside>
         <div className="twb-env-editor">
           {task && <p className="twb-env-error" role="status">当前项目正在执行任务，完成或停止后可修改环境。</p>}
@@ -189,10 +221,10 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
         {(error || state.error) && <p className="twb-env-error" role="alert">{error || state.error}</p>}
           {reading && <Loading label="正在读取环境…" />}
           {current && <>
-            <div className="twb-section-head"><div><h3>{selected} {current.dirty && <Badge tone="amber">未保存草稿</Badge>}</h3><p className="twb-muted">修改后保存生效。</p></div><button disabled={locked || reading} onClick={() => { void read(selected, true) }}><RefreshCw size={14} />{current.dirty ? '放弃草稿并重新读取' : '重新读取'}</button></div>
+            <div className="twb-section-head"><div><h3>{selected} {unsaved && <Badge tone="amber">未保存草稿</Badge>}</h3><p className="twb-muted">修改后保存生效。</p></div><button disabled={locked || reading} onClick={() => { void read(selected, true) }}><RefreshCw size={14} />{unsaved ? '放弃草稿并重新读取' : '重新读取'}</button></div>
             {current.document.error && <p className="twb-env-error" role="alert">配置格式有误，请在“高级配置”中修复。</p>}
-            {current.dirty && environments && environments.revision !== current.document.revision && <p className="twb-env-error" role="status">配置已在其他窗口更新。当前草稿仍保留，重新读取后可合并修改。</p>}
-            <div className="twb-inline-actions"><button disabled={!!current.dirty || locked || state.loading.includes('check')} onClick={() => { store.updateFilters({ env: selected }); void store.check(false) }}><Settings2 size={14} />配置检查</button><button disabled={!!current.dirty || locked || state.loading.includes('check')} onClick={() => { store.updateFilters({ env: selected }); void store.check(true) }}><Radio size={14} />检查服务</button><span className="twb-muted">配置检查通过不代表服务已经连通。</span></div>
+            {unsaved && environments && environments.revision !== current.document.revision && <p className="twb-env-error" role="status">配置已在其他窗口更新。当前草稿仍保留，重新读取后可合并修改。</p>}
+            <div className="twb-inline-actions"><button disabled={!!unsaved || locked || state.loading.includes('check')} onClick={() => { store.updateFilters({ env: selected }); void store.check(false) }}><Settings2 size={14} />配置检查</button><button disabled={!!unsaved || locked || state.loading.includes('check')} onClick={() => { store.updateFilters({ env: selected }); void store.check(true) }}><Radio size={14} />检查服务</button><span className="twb-muted">配置检查通过不代表服务已经连通。</span></div>
             {state.check?.env === selected && <section className="twb-env-check" role="status"><h3>{state.check.title} · <Status value={state.check.result.status} /></h3><p className="twb-muted">{state.check.probe ? '已检查服务连通性' : '配置检查'} · {state.check.at}</p>{[...state.check.result.errors, ...state.check.result.warnings, ...state.check.result.notes].map((message, index) => <div className="twb-inline-actions" key={index}><span>{checkText(message)}</span>{environmentCheckTab(message) === 'http' && <button type="button" onClick={event => {
               const target = current.document.error || !canForm ? 'advanced' : 'http'
               remember({ ...current, tab: target })
@@ -223,19 +255,19 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
               </>}
               {current.tab === 'http' && (!mapping(data?.http) ? <p className="twb-env-error">HTTP 配置格式不正确，请到高级配置中编辑。</p> : <>
                 <div className="twb-form-grid">
-                  <Field title="服务地址"><input value={text(http.base_url)} disabled={!simple(http.base_url)} placeholder="http://localhost:8080 或 ${BASE_URL}" onChange={event => { field('http', 'base_url', event.target.value); setPort(environmentHttpPort(event.target.value)); setPortInvalid(false); setInvalidFields(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => !key.startsWith('url:')))) }} /></Field>
+                  <Field title="服务地址"><input value={text(http.base_url)} disabled={!simple(http.base_url)} placeholder="http://localhost:8080 或 ${BASE_URL}" onChange={event => changeBaseUrl(event.target.value)} /></Field>
                   <Field title="HTTP 协议"><select disabled={!httpParts} value={httpParts?.protocol || ''} onChange={event => validate('url:protocol', () => field('http', 'base_url', withEnvironmentHttpPart(text(http.base_url), 'protocol', event.target.value)))}><option value="" disabled>通过完整服务地址设置</option><option value="http">http</option><option value="https">https</option></select></Field>
-                  <ValidatedInput title="HTTP 主机" value={httpParts?.host || ''} disabled={!httpParts} placeholder="localhost、[::1] 或 ${HOST}" onChange={value => validate('url:host', () => field('http', 'base_url', withEnvironmentHttpPart(text(http.base_url), 'host', value)))} />
-                  <Field title="HTTP 端口"><input value={port} disabled={!httpParts} placeholder="8080 或 ${PORT}" aria-invalid={portInvalid} onChange={event => { const next = event.target.value; setPort(next); const valid = validate('url:port', () => field('http', 'base_url', withEnvironmentHttpPort(text(http.base_url), next))); setPortInvalid(!valid) }} /></Field>
-                  <ValidatedInput title="基础路径" value={httpParts?.path || ''} disabled={!httpParts} placeholder="/api/v1" onChange={value => validate('url:path', () => field('http', 'base_url', withEnvironmentHttpPart(text(http.base_url), 'path', value)))} />
+                  <ValidatedInput title="HTTP 主机" issue={validation['url:host']} value={httpParts?.host || ''} disabled={!httpParts} placeholder="localhost、[::1] 或 ${HOST}" onChange={value => validate('url:host', () => field('http', 'base_url', withEnvironmentHttpPart(text(http.base_url), 'host', value)), value)} />
+                  <Field title="HTTP 端口"><input value={port} disabled={!httpParts} placeholder="8080 或 ${PORT}" aria-invalid={portInvalid} onChange={event => validate('url:port', () => field('http', 'base_url', withEnvironmentHttpPort(text(http.base_url), event.target.value)), event.target.value)} /></Field>
+                  <ValidatedInput title="基础路径" issue={validation['url:path']} value={httpParts?.path || ''} disabled={!httpParts} placeholder="/api/v1" onChange={value => validate('url:path', () => field('http', 'base_url', withEnvironmentHttpPart(text(http.base_url), 'path', value)), value)} />
                   <Field title="超时时间（秒）"><input value={text(http.timeout)} disabled={!simple(http.timeout)} placeholder="10 或 ${TIMEOUT}" onChange={event => field('http', 'timeout', event.target.value, true)} /></Field>
                 </div>
                 <p className="twb-muted">完整 URL 占位符请直接修改服务地址或对应变量。</p>
-                <h4>请求头</h4>{!mapping(http.headers) ? <p className="twb-env-error">请求头配置格式不正确，请到高级配置中编辑。</p> : <KeyValueEditor label="请求头" values={object(http.headers)} disabled={!canForm || locked} validate={(name, action) => validate(`headers:${name}`, action)} onChange={next => { if (data) changeData(updateEnvironmentSection(data, 'http', 'headers', next)) }} />}
+                <h4>请求头</h4>{!mapping(http.headers) ? <p className="twb-env-error">请求头配置格式不正确，请到高级配置中编辑。</p> : <KeyValueEditor label="请求头" values={object(http.headers)} disabled={!canForm || locked} issue={name => validation[`headers:${name}`]} validate={(name, action, raw) => validate(`headers:${name}`, action, raw)} onChange={next => { if (data) changeData(updateEnvironmentSection(data, 'http', 'headers', next)) }} />}
                 <h4>服务检查</h4>{!mapping(http.probe) ? <p className="twb-env-error">服务检查配置格式不正确，请在高级配置中修复。</p> : <div className="twb-form-grid">
                   <Field title="检查路径"><input value={text(probe.path)} disabled={!simple(probe.path)} placeholder="/health" onChange={event => { if (data) changeData({ ...data, http: updateEnvironmentSection(http, 'probe', 'path', event.target.value) }) }} /></Field>
                   <Field title="检查方法"><select value={text(probe.method)} disabled={!simple(probe.method)} onChange={event => { if (data) changeData({ ...data, http: updateEnvironmentSection(http, 'probe', 'method', event.target.value) }) }}><option value="">默认 GET</option>{!!probe.method && !['GET', 'HEAD'].includes(text(probe.method)) && <option value={text(probe.method)}>{text(probe.method)}（自定义值）</option>}<option value="GET">GET</option><option value="HEAD">HEAD</option></select></Field>
-                  <ValidatedInput title="预期状态码" value={Array.isArray(probe.expected_status) ? probe.expected_status.join(', ') : text(probe.expected_status)} disabled={!simple(probe.expected_status) && !(Array.isArray(probe.expected_status) && probe.expected_status.every(simple))} placeholder="200, 204" onChange={value => validate('probe:status', () => { if (data) changeData({ ...data, http: withEnvironmentProbeStatuses(http, value) }) })} />
+                  <ValidatedInput title="预期状态码" issue={validation['probe:status']} value={Array.isArray(probe.expected_status) ? probe.expected_status.join(', ') : text(probe.expected_status)} disabled={!simple(probe.expected_status) && !(Array.isArray(probe.expected_status) && probe.expected_status.every(simple))} placeholder="200, 204" onChange={value => validate('probe:status', () => { if (data) changeData({ ...data, http: withEnvironmentProbeStatuses(http, value) }) }, value)} />
                   <Field title="检查超时（秒）"><input value={text(probe.timeout)} disabled={!simple(probe.timeout)} placeholder="3" onChange={event => { if (data) changeData({ ...data, http: updateEnvironmentSection(http, 'probe', 'timeout', /^\d+(?:\.\d+)?$/.test(event.target.value) ? Number(event.target.value) : event.target.value) }) }} /></Field>
                   <Field title="允许检查重定向"><select value={probe.allow_redirects === undefined ? '' : text(probe.allow_redirects)} disabled={probe.allow_redirects !== undefined && typeof probe.allow_redirects !== 'boolean'} onChange={event => { if (data) changeData({ ...data, http: updateEnvironmentSection(http, 'probe', 'allow_redirects', event.target.value === 'true') }) }}><option value="" disabled>默认 false</option><option value="false">false</option><option value="true">true</option>{probe.allow_redirects !== undefined && typeof probe.allow_redirects !== 'boolean' && <option value={text(probe.allow_redirects)}>{text(probe.allow_redirects)}（自定义值）</option>}</select></Field>
                 </div>}
@@ -250,11 +282,11 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
                 </div>
                 <p className="twb-muted">复杂值请在高级配置中编辑。</p>
               </>)}
-              {current.tab === 'advanced' && <Field title="高级配置"><textarea rows={24} spellCheck={false} value={current.raw} onChange={event => { setPortInvalid(false); setInvalidFields({}); setError(''); remember({ ...current, raw: event.target.value, dirty: true, rawEdited: true }) }} /></Field>}
+              {current.tab === 'advanced' && <Field title="高级配置"><textarea rows={24} spellCheck={false} value={current.raw} onChange={event => { setError(''); remember({ ...current, raw: event.target.value, dirty: true, rawEdited: true, validation: {} }) }} /></Field>}
             </fieldset></div>
             {Object.values(invalidFields).map((message, index) => <p key={index} className="twb-env-error" role="alert">{message}</p>)}
-            <div className="twb-editor-footer"><div className="twb-inline-actions"><button disabled={locked || current.dirty || isDefault || !!current.document.error || !environments} onClick={() => { void operate('default', selected) }}><Check size={14} />{isDefault ? '默认环境' : '设为默认'}</button><button disabled={locked || isDefault || rows.length <= 1 || !environments} onClick={() => setRemove(!remove)}><Trash2 size={14} />删除环境</button></div><button className="twb-primary" title={saveReason || undefined} disabled={locked || reading || !environmentDraftCanSave(current, portInvalid, invalidFields)} onClick={save}><Save size={14} />保存环境</button></div>
-            {!!saveReason && current.dirty && <p className="twb-hint" role="status">{saveReason}</p>}
+            <div className="twb-editor-footer"><div className="twb-inline-actions"><button disabled={locked || unsaved || isDefault || !!current.document.error || !environments} onClick={() => { void operate('default', selected) }}><Check size={14} />{isDefault ? '默认环境' : '设为默认'}</button><button disabled={locked || isDefault || rows.length <= 1 || !environments} onClick={() => setRemove(!remove)}><Trash2 size={14} />删除环境</button></div><button className="twb-primary" title={saveReason || undefined} disabled={locked || reading || !environmentDraftCanSave(current, portInvalid, invalidFields)} onClick={save}><Save size={14} />保存环境</button></div>
+            {!!saveReason && unsaved && <p className="twb-hint" role="status">{saveReason}</p>}
             {remove && <div className="twb-env-error"><p>删除环境 {selected}？未保存的草稿也会丢失。</p><div className="twb-inline-actions"><button disabled={locked} onClick={() => { void operate('delete', selected) }}>确认删除 {selected}</button><button onClick={() => setRemove(false)}>取消</button></div></div>}
 
           </>}
@@ -265,29 +297,24 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
     : <div className="twb-env-backdrop" onClick={event => { if (event.target === event.currentTarget && !busy) onClose?.() }}><section ref={dialog} className="twb-env-drawer" role="dialog" aria-modal="true" aria-labelledby="twb-env-title" tabIndex={-1}><div className="twb-section-head"><div><h2 id="twb-env-title"><Settings2 size={18} />环境管理</h2></div><button aria-label="关闭环境管理" disabled={busy} onClick={onClose}><X size={18} /></button></div>{body}</section></div>
 }
 
-function ValidatedInput({ title, value, disabled, placeholder, onChange }: { title: string; value: string; disabled?: boolean; placeholder?: string; onChange: (value: string) => boolean }) {
-  const [raw, setRaw] = useState(value)
-  const [invalid, setInvalid] = useState(false)
-  useEffect(() => { setRaw(value); setInvalid(false) }, [value])
-  return <Field title={title}><input value={raw} disabled={disabled} placeholder={placeholder} aria-invalid={invalid} onChange={event => { setRaw(event.target.value); setInvalid(!onChange(event.target.value)) }} /></Field>
+function ValidatedInput({ title, value, issue, disabled, placeholder, onChange }: { title: string; value: string; issue?: FieldIssue; disabled?: boolean; placeholder?: string; onChange: (value: string) => boolean }) {
+  return <Field title={title}><input value={issue?.raw ?? value} disabled={disabled} placeholder={placeholder} aria-invalid={!!issue} onChange={event => onChange(event.target.value)} /></Field>
 }
 
 const scalarType = (value: unknown): EnvironmentScalarType | 'complex' => typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'boolean' : typeof value === 'string' ? 'string' : 'complex'
-function ScalarEditor({ label, value, onChange, validate }: { label: string; value: unknown; onChange: (value: unknown) => void; validate: (action: () => void) => boolean }) {
+function ScalarEditor({ label, value, issue, onChange, validate }: { label: string; value: unknown; issue?: FieldIssue; onChange: (value: unknown) => void; validate: (action: () => void, raw?: string) => boolean }) {
   const type = scalarType(value)
-  const [raw, setRaw] = useState(text(value))
-  const [invalid, setInvalid] = useState(false)
-  useEffect(() => { setRaw(text(value)); setInvalid(false) }, [value])
-  const change = (raw: string) => { setRaw(raw); if (type !== 'complex') setInvalid(!validate(() => onChange(environmentScalarValue(type, raw)))) }
+  const raw = issue?.raw ?? text(value)
+  const change = (raw: string) => { if (type !== 'complex') validate(() => onChange(environmentScalarValue(type, raw)), raw) }
   return <>
-    <Field title={`${label}类型`}><select value={type} disabled={type === 'complex'} onChange={event => { const next = event.target.value as EnvironmentScalarType; const raw = next === 'boolean' ? String(value === true || value === 'true') : next === 'number' && (!text(value).trim() || !Number.isFinite(Number(value))) ? '0' : text(value); validate(() => onChange(environmentScalarValue(next, raw))); setInvalid(false) }}><option value="string">字符串</option><option value="number">数字</option><option value="boolean">布尔值</option>{type === 'complex' && <option value="complex">复杂值（高级配置）</option>}</select></Field>
-    <Field title={`${label}的值`}>{type === 'boolean' ? <select value={text(value)} onChange={event => change(event.target.value)}><option value="true">true</option><option value="false">false</option></select> : <input value={raw} disabled={type === 'complex'} aria-invalid={invalid} onChange={event => change(event.target.value)} />}</Field>
+    <Field title={`${label}类型`}><select value={type} disabled={type === 'complex'} onChange={event => { const next = event.target.value as EnvironmentScalarType; const converted = issue?.raw ?? (next === 'boolean' ? String(value === true || value === 'true') : next === 'number' && (!text(value).trim() || !Number.isFinite(Number(value))) ? '0' : text(value)); validate(() => onChange(environmentScalarValue(next, converted)), converted) }}><option value="string">字符串</option><option value="number">数字</option><option value="boolean">布尔值</option>{type === 'complex' && <option value="complex">复杂值（高级配置）</option>}</select></Field>
+    <Field title={`${label}的值`}>{type === 'boolean' ? <select value={text(value)} onChange={event => change(event.target.value)}><option value="true">true</option><option value="false">false</option></select> : <input value={raw} disabled={type === 'complex'} aria-invalid={!!issue} onChange={event => change(event.target.value)} />}</Field>
   </>
 }
-function KeyValueEditor({ label, values, disabled, onChange, validate }: { label: string; values: EnvironmentData; disabled: boolean; onChange: (next: EnvironmentData) => void; validate: (name: string, action: () => void) => boolean }) {
+function KeyValueEditor({ label, values, disabled, onChange, issue, validate }: { label: string; values: EnvironmentData; disabled: boolean; onChange: (next: EnvironmentData) => void; issue: (name: string) => FieldIssue | undefined; validate: (name: string, action: () => void, raw?: string) => boolean }) {
   const [error, setError] = useState('')
   return <>
-    <div className="twb-env-variables">{Object.entries(values).map(([name, value]) => <div className="twb-env-variable" key={name}><Field title={`${label}名`}><input value={name} readOnly /></Field><ScalarEditor label={`${label} ${name} `} value={value} validate={action => validate(name, action)} onChange={value => onChange({ ...values, [name]: value })} /><button aria-label={`删除${label} ${name}`} onClick={() => { const next = { ...values }; delete next[name]; validate(name, () => onChange(next)) }}><Trash2 size={14} /></button></div>)}</div>
+    <div className="twb-env-variables">{Object.entries(values).map(([name, value]) => <div className="twb-env-variable" key={name}><Field title={`${label}名`}><input value={name} readOnly /></Field><ScalarEditor label={`${label} ${name} `} value={value} issue={issue(name)} validate={(action, raw) => validate(name, action, raw)} onChange={value => onChange({ ...values, [name]: value })} /><button aria-label={`删除${label} ${name}`} onClick={() => { const next = { ...values }; delete next[name]; validate(name, () => onChange(next)) }}><Trash2 size={14} /></button></div>)}</div>
     <VariableAdder label={label} disabled={disabled} onAdd={(name, value) => { if (Object.prototype.hasOwnProperty.call(values, name)) { setError(`${label}名已存在。`); return false }; onChange({ ...values, [name]: value }); setError(''); return true }} />
     {error && <p className="twb-env-error" role="alert">{error}</p>}
   </>

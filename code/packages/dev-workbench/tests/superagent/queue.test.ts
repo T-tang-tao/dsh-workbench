@@ -164,6 +164,25 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
 
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
+  it('captures the registered workspace and asset roots at real Worker dispatch, never from future lookups', async () => {
+    const workbench = (service as unknown as {deps:{workbench:WorkbenchPort}}).deps.workbench
+    let workspaceRoot = join(root,'workspace')
+    const registeredRoot = workspaceRoot
+    const projectPath = join(root,'assets')
+    workbench.state = async () => ({workspaceRoot})
+    workbench.project = async () => ({id:'demo',name:'Demo',projectRoot:root,projectPath})
+    const id = 'SA-BOUND-SCOPE'
+    await store.putTicket(ticketOf(id))
+    const running = await service.startTicket(id)
+    const assignment = store.assignment(running.activeAssignmentId!)!
+    const sessionId = assignment.currentSessionId!
+    expect(await service.workbenchProjectScope(sessionId)).toEqual({workspaceRoot:registeredRoot,projects:[{id:'demo',projectRoot:root,projectPath}]})
+    workspaceRoot = join(root,'another-workspace')
+    expect(await service.workbenchProjectScope(sessionId)).toEqual({workspaceRoot:registeredRoot,projects:[{id:'demo',projectRoot:root,projectPath}]})
+    await store.updateTicket(id,current=>({...current,projectRoot:join(root,'replacement-root')}))
+    expect(await service.workbenchProjectScope(sessionId)).toEqual({workspaceRoot:'',projects:[]})
+  })
+
   it('pauses an idle READY ticket after resume without rewriting historical attempts or dispatching', async () => {
     const id = 'SA-IDLE-RESUME'
     await store.putTicket(ticketOf(id, { status: 'PAUSED', activeAssignmentId: 'asg-old', attempt: 3 }))
@@ -268,6 +287,12 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
   it('preserves the queue timestamp of a blocked write and dispatches another project', async () => {
     const otherRoot = join(root, 'other-project')
     await mkdir(otherRoot)
+    const workbench = (service as unknown as { deps: { workbench: WorkbenchPort } }).deps.workbench
+    const first = await workbench.project('demo')
+    if (!first) throw new Error('Missing demo fixture')
+    const second = { ...first, id: 'second', name: 'Second', projectRoot: otherRoot, sourceCheckoutPath: otherRoot }
+    workbench.projects = async () => [first, second]
+    workbench.project = async id => [first, second].find(project => project.id === id)
     const leaseRoot = await mkdtemp(join(tmpdir(), 'sa-queue-lease-'))
     const manager = new ExecutionIsolationManager(store, { root: leaseRoot })
     const held = await manager.acquire({ ticketId: 'SA-HELD', assignmentId: 'old-assignment', sessionId: 'old-session', projectRoot: root, intent: 'write' })

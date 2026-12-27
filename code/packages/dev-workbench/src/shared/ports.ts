@@ -6,6 +6,7 @@ import type { ProjectContextRequest, ProjectContextView, ReleasesView } from './
 
 export interface WorkbenchProject {
   sourceCheckoutPath?: string
+  projectPath?: string
   id: string
   name: string
   projectRoot: string
@@ -216,8 +217,16 @@ export interface SuperagentExecutionPort {
   cancelTicket(ticketId: string, reason?: string): Promise<LegacySuperagentExecutionSnapshot>
 }
 
+/** Immutable authorization identity captured when the Host binds a session. */
+export interface WorkbenchToolScope {
+  workspaceRoot: string
+  projects: readonly { id: string; projectRoot: string; projectPath?: string }[]
+}
+
 /** Read-only SuperAgent surface; consumers cannot mutate Ticket, Assignment or Session state. */
 export interface RawSuperagent {
+  /** undefined means unrelated caller; empty scope means a registered caller with no access. */
+  workbenchProjectScope?(sessionId: string): Promise<WorkbenchToolScope | undefined>
   tickets(): LegacyTicketSnapshot[]
   requirementTrace?(projectId:string,projectRoot:string,requirementId:string,cursor?:string,limit?:number):RequirementDeliveryTrace
   formalRunSourceLocation?(sessionId:string,projectId:string,projectRoot:string):Promise<RunSourceLocation|undefined>
@@ -229,6 +238,7 @@ export interface WorkControlProject {
   id: string
   name: string
   projectRoot: string
+  projectPath?: string
 }
 
 /**
@@ -250,6 +260,8 @@ export interface WorkControlContext {
   archived: boolean
   /** Session workspace: primary Project root, else the workbench workspace root. */
   workspaceRoot: string
+  /** Actual registered Workbench workspace, distinct from the session execution directory. */
+  workbenchWorkspaceRoot?: string
   /** Linked and accessible Project IDs. */
   projectIds: string[]
   projects: WorkControlProject[]
