@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { TASK_KIND_LABELS } from '../../shared/task-labels.js'
 import type {
   ContextRequirement, ContextStatus, EvalGate, ImportedStage, NextAction, ReviewDispatchMode, StageName,
   TaskContextView, TaskOrigin, TicketLink,
@@ -166,13 +167,20 @@ const KIND_SUBJECT: Record<string, string> = {
 /** 历史票据把 `Error: ` 写进 blockedReason；下一步提示展示前统一去掉运行时前缀。 */
 function cleanFailure(value?: string): string { return (value || '').trim().replace(/(^|：)\s*Error:\s*/gi, '$1') }
 
+/** Keep the board workflow title and next action summary in the same vocabulary. */
+export function taskFlowLabel(kind: string): string {
+  if (kind === 'requirement') return '研发流程'
+  if (kind === 'bug' || kind === 'defect') return '缺陷修复流程'
+  if (kind === 'analysis') return '分析流程'
+  return Object.prototype.hasOwnProperty.call(TASK_KIND_LABELS, kind) ? `${TASK_KIND_LABELS[kind]}流程` : '任务流程'
+}
 export function nextActionFor(
   ticket: TicketRecord,
   context: TaskContextView,
   options: { pendingApprovals?: number; gate?: EvalGate; reviewMode?: ReviewDispatchMode } = {},
 ): NextAction {
   const stage = stageLabel(ticket.stage)
-  const flow = `${ticket.kind === 'requirement' ? '研发流程' : ticket.kind === 'bug' ? '缺陷修复流程' : '分析流程'} · 当前阶段 ${stage}`
+  const flow = `${taskFlowLabel(ticket.kind)} · 当前阶段 ${stage}`
   const pending = options.pendingApprovals ?? 0
   if (ticket.queuedAt && ticket.queuedRetry && !pending) {
     return { kind: 'wait', label: '重试排队中', detail: '等待槽位后续接原 Assignment，不创建新的分派' }
