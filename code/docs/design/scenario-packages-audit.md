@@ -196,8 +196,14 @@ prompt-packs/skill-catalog.json（schemaVersion 1）列出 15 个 Skill：
 
 保存场景配置经 assertCompositionScope 核实工作区与项目，项目级保存经 projectOperation 核对登记，默认 mode=false 不触发正式运行忙碌拦截，实际写入为 compositions.write；读取走 compositions.read。两者均额外拒绝 Agent 会话。refresh 则只对指定项目缓存失效。跨类服务内部、动态回调、二级页面和真实业务授权须分别核对。
 
-### CLI 分发验证（#170）
+## CLI 分发验证（#170）
 
 [分发测试](../../tests/python/test_cli_boundaries.py) 将 parser 的 95 个操作与独立预期逐项比对。28 个专用入口检查委派目标，其中 overview 和 cockpit 同时核对快照。其余 67 个操作包含 28 个快照、34 个项目租约、5 个条件分支。条件分支覆盖 check 探测、OpenAPI 确认导入、限定测试资产与功能用例草稿写入，以及需求版本的 6 个写动作。ledger-normalize 指定文件时独立核对预览及显式写入分流。
 
 在 `code/` 运行 `python -m pytest tests/python/test_cli_boundaries.py -q`。44 个租约用例各核对一次重新查验后使用新项目上下文、一次登记消失后拒绝委派并退出租约。真实 parser 和 dispatch 配合模拟上下文、租约、快照及业务处理器，仅证明分发顺序与目标。专用入口内部锁、真实进程竞争、业务授权与外部写入另验。
+
+## 直接调用的身份边界回归
+
+在 code 目录执行 `pnpm exec vitest run remote-principal.test.ts remote-boundary.test.ts`。新增的 `tests/host/remote-principal.test.ts` 从两个类的 Remote 装饰器解析公开别名与实际方法名，逐个调用真实方法。基线 bd586451 共 177 个工作台方法和 52 个 SuperAgent 方法。每个方法测试已登记的模拟 Agent 和缺失会话标识的 Agent，均须在业务分派前返回身份拒绝；参数错误不算通过。覆盖范围随装饰器声明更新。
+
+测试用模拟 Peer、就绪状态与身份查询，不启动真实服务。它不证明网络层身份绑定、人工入口可用性、工具桥的项目级权限或业务写入结果。相关正向路径仍由各模块测试和场景验收覆盖。

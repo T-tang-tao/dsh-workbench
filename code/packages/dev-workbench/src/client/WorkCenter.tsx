@@ -624,6 +624,42 @@ export function WorkRow({ work, projects, busy, onOpen, onArchive, onRestore, on
   </div>
 }
 
+function WorkSourceRevision({ api, work, projects }: {
+  api: WorkbenchRemote; work: Work; projects: readonly ProjectLabel[]
+}) {
+  const { sourceRef: ref, sourceRevision: saved, sourceType, sourceId } = work.origin
+  const projectId = ref?.projectId
+  const assetId = ref?.assetId
+  const field = ref?.assetType === 'requirement' ? 'requirements'
+    : ref?.assetType === 'proposal' ? 'proposals' : ref?.assetType === 'defect' ? 'defects' : undefined
+  const visible = !!projectId && projects.some(p => p.id === projectId)
+    && work.projectLinks.some(link => link.projectId === projectId)
+    && (!sourceType || sourceType === ref?.assetType) && (!sourceId || sourceId === assetId)
+  const [current, setCurrent] = useState<string | null>()
+  useEffect(() => {
+    if (!visible || !field || !projectId || !assetId || !saved) return
+    let active = true
+    const check = async () => {
+      try {
+        const assets = await value(api.assets(projectId))
+        const rows = assets.projectId === projectId ? assets[field].filter(row => row.id === assetId) : []
+        const revision = rows.length === 1 ? rows[0].revision : undefined
+        if (active) setCurrent(typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 ? String(revision) : null)
+      } catch {
+        if (active) setCurrent(null)
+      }
+    }
+    void check()
+    return () => { active = false }
+  }, [api, visible, field, projectId, assetId, saved])
+  const message = !saved ? '未记录来源修订'
+    : !visible || !field || current === null ? '来源修订未核实 · 续接时 ' + saved
+    : current === undefined ? '正在核对来源修订…'
+    : current === saved ? '来源快照修订一致 · ' + saved
+    : '来源已过期 · 修订 ' + saved + ' → ' + current + '，请从最新资产重新发起。'
+  return <p className="twb-work-source-revision" role="status">{originText(work)} · {message}</p>
+}
+
 function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated, refreshToken }: { refreshToken: number; api: WorkbenchRemote; services?: AgentServices; work: Work; projects: readonly ProjectLabel[]; onTransition: (to: WorkStatus, reason: string) => Promise<void>; onWorkUpdated: (work: Work) => void }) {
   const [target, setTarget] = useState<WorkStatus | ''>('')
   const [reason, setReason] = useState('')
@@ -751,6 +787,10 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
       <div><dt>最近更新</dt><dd><Clock3 size={13} />{formatTime(work.updatedAt)}</dd></div>
       {work.dueAt && <div><dt>期望完成</dt><dd>{formatTime(work.dueAt)}</dd></div>}
     </dl>
+    {work.origin.kind === 'project_asset' && <WorkSourceRevision
+      key={JSON.stringify([work.workId, work.origin, refreshToken, projects.map(p => p.id), work.projectLinks.map(p => p.projectId)])}
+      api={api} work={work} projects={projects}
+    />}
     <details className="twb-identity twb-work-identity"><summary>技术信息</summary><dl className="twb-work-detail-meta">
       <div><dt>任务编号</dt><dd><code>{work.workId}</code></dd></div>
       <div><dt>创建人</dt><dd>{work.createdBy}</dd></div>
