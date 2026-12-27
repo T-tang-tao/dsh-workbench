@@ -226,7 +226,7 @@ export function apply(ctx: Context): void {
     }, ({ renderSlot }) => React.createElement(WorkbenchModeShell, {
       mode,
       exit: () => { scoped.layout.selectPanel(null); mode.exit() },
-      renderDomain: domain => React.createElement(Workbench, { key: domain, store, domain, navigate, form, agentServices, immersive: true }),
+      renderDomain: (domain, rail) => React.createElement(Workbench, { key: domain, store, domain, navigate, form, agentServices, immersive: true, rail }),
       renderProgress: () => renderSlot('workbench.mode.progress', { manageWork: () => navigate('work-center'), initializations: React.createElement(ProgressInitializations) }),
       renderProjectInit: () => renderSlot('workbench.mode.init', {}),
     })))

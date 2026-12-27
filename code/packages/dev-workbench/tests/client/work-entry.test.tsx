@@ -126,3 +126,13 @@ describe('ProjectWork 成果导航', () => {
     expect(navigate).not.toHaveBeenCalled()
   })
 })
+
+it('keeps the goal and explicit actions in focus while secondary work history stays collapsed', () => {
+  const html=renderToStaticMarkup(React.createElement(WorkEntry,props()))
+  expect(html).toMatch(/<textarea[^>]*data-home-goal[^>]*aria-label="工作目标"/)
+  expect(html).toContain('交给主控安排')
+  expect(html).toContain('仅创建工作任务')
+  expect(html).toMatch(/<details class="twb-card twb-home-secondary">/)
+  expect(html.indexOf('工作目标')).toBeLessThan(html.indexOf('工作记录与进度'))
+  expect(html).not.toContain('<details class="twb-card twb-home-secondary" open')
+})

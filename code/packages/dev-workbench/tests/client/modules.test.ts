@@ -1028,3 +1028,17 @@ describe('domain navigation', () => {
     expect(html).toContain('初始化第一个项目')
   })
 })
+
+it('matches the prototype overview: decision summary before projects, exact source actions and unavailable completion count', async () => {
+  const {store,props}=await fixture();await store.loadCockpit()
+  const html=renderToStaticMarkup(React.createElement(ProjectOverview,{...props,state:store.getSnapshot()}))
+  expect(html).toContain('class="twb-prototype-overview-metrics"')
+  expect(html).toContain('待我决定')
+  expect(html).toContain('已完成任务单')
+  expect(html).toContain('任务单完成状态暂不可用')
+  expect(html).toContain('aria-label="待我决定预览"')
+  expect(html.indexOf('aria-label="待我决定预览"')).toBeLessThan(html.indexOf('aria-label="项目状态"'))
+  expect(html).toContain('登录失败缺少业务提示')
+  expect(html).toContain('aria-label="查看问题：登录失败缺少业务提示"')
+  expect(html).toContain('只显示已读取的事项')
+})

@@ -151,7 +151,7 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
     const draft = intentDraft(title)
     setGoal(draft)
     window.requestAnimationFrame(() => {
-      const input = document.querySelector<HTMLInputElement>('[data-home-goal]')
+      const input = document.querySelector<HTMLTextAreaElement>('[data-home-goal]')
       if (!input) return
       input.focus()
       input.setSelectionRange(draft.length, draft.length)
@@ -168,13 +168,12 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
         <button onClick={() => { void load() }} disabled={entryLocked || listLoading} aria-busy={listLoading || undefined}><RefreshCw size={14} />{listLoading ? '正在刷新…' : '刷新'}</button>
       </div>
       <div className="twb-home-goal">
-        <input data-home-goal aria-label="工作目标" value={goal} disabled={entryLocked} onChange={event => setGoal(event.target.value)} placeholder="例如：分析登录接口偶发超时并提出修复方案" />
+        <textarea rows={4} data-home-goal aria-label="工作目标" value={goal} disabled={entryLocked} onChange={event => setGoal(event.target.value)} placeholder="例如：分析登录接口偶发超时并提出修复方案" />
         <select aria-label="工作项目" value={projectId} disabled={entryLocked} onChange={event => onProjectChange(event.target.value)}>
           <option value="">不关联项目</option>
           {state.workspace?.projects.map(project => <option key={project.id} value={project.id}>{project.name || project.id}</option>)}
         </select>
-        <button className="twb-primary" disabled={!goal.trim() || entryLocked} onClick={() => { void create(goal, true) }}><Bot size={14} />交给主控安排</button>
-        <button disabled={!goal.trim() || entryLocked} onClick={() => { void create(goal, false) }}><Plus size={14} />仅创建工作任务</button>
+        <div className="twb-home-goal-actions"><button disabled={!goal.trim() || entryLocked} onClick={() => { void create(goal, false) }}><Plus size={14} />仅创建工作任务</button><button className="twb-primary" disabled={!goal.trim() || entryLocked} onClick={() => { void create(goal, true) }}><Bot size={14} />交给主控安排</button></div>
       </div>
       {createError && <div className="twb-alert" role="alert"><strong>工作创建失败</strong><span>{createError}</span></div>}
       {listError && <div className="twb-alert" role="status"><strong>工作列表刷新失败</strong><span>{listError}。已有列表快照会保留，可以重试刷新。</span></div>}
@@ -192,13 +191,13 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
       <div className="twb-home-intent-grid">{intents.map(item => { const Icon = item.icon; return <button key={item.id} className="twb-home-intent" disabled={entryLocked} onClick={() => chooseIntent(item.title)}><Icon size={18} /><strong>{item.title}</strong><span>{item.description}</span></button> })}</div>
     </section>
     {scenarioEntries}
-    <section className="twb-home-columns">
+    <details className="twb-card twb-home-secondary"><summary className="twb-home-history-summary">工作记录与进度</summary><div className="twb-home-secondary-body"><section className="twb-home-columns">
       <HomeList loading={listPending} title="等你处理的工作" empty="暂无需要处理的工作" works={works?.filter(work => work.status === 'waiting_human')} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} footer={<p className="twb-muted twb-home-list-note">问题、缺陷、方案、用例与任务单的待决事项在「待我决定」。<button className="twb-link" onClick={() => navigate('cockpit')}>去查看<ArrowRight size={13} /></button></p>} />
       <HomeList loading={listPending} title="阻塞" empty="暂无阻塞工作任务" works={blocked} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />
       <HomeList loading={listPending} title="正在进行" empty="暂无进行中的工作任务" works={active} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />
       {!!handedOff?.length && <HomeList loading={listPending} title="已交给主控" empty="暂无已交给主控的工作任务" works={handedOff} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />}
     </section>
-    <HomeList collapsed loading={listPending} title="最近成果" empty="暂无已完成工作任务" works={recent} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />
+    <HomeList loading={listPending} title="最近成果" empty="暂无已完成工作任务" works={recent} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} /></div></details>
   </div>
 }
 

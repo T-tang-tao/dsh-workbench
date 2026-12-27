@@ -75,6 +75,6 @@ export function WorkEntry(props: WorkEntryProps) {
     <Home {...props} projectId={projectId} onProjectChange={setProjectId} scenarioEntries={scenarioEntries} />
     {projectId
       ? <ProjectWork {...props} projectId={projectId} />
-      : <section className="twb-card"><p className="twb-muted">项目是可选上下文。关联项目后，这里会显示该项目的 SuperAgent 任务单和执行记录；未关联项目也可以直接创建 Work。</p></section>}
+      : <p className="twb-muted twb-work-context-note">项目是可选上下文。未关联项目也可以直接创建工作。</p>}
   </>
 }
