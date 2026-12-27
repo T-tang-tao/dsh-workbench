@@ -18,7 +18,7 @@ import { value as workbenchValue } from '../../client/api.js'
 import { ImmersiveProgress } from './ImmersiveProgress.js'
 import { SuperagentHome } from './Home.js'
 import { SuperagentStore, type SuperagentApi } from './store.js'
-import { sendToOrchestrator, type SuperagentServices } from './session.js'
+import { sendToOrchestrator, type SessionPromptHooks, type SuperagentServices } from './session.js'
 import { createProjectService, type SuperagentProjectService } from './project.js'
 import { createAgentCenterService, type AgentCenterService } from './agentCenter.ts'
 import { taskHandoffMessage } from './draft.js'
@@ -150,10 +150,93 @@ export function apply(ctx: Context): void {
             await reference.binding.session.rename(title)
           })
         },
-        prompt: async (sessionId: string, text: string): Promise<void> => {
-          await scoped.sessions.using(sessionId as never, { source: 'testWorkbenchTask' }, async reference => {
-            await reference.binding.session.prompt([{ type: 'text', text }], 'queue')
-          })
+        prompt: async (sessionId: string, text: string, hooks?: SessionPromptHooks): Promise<void> => {
+          let invoked = false
+          let classified = false
+          let accepted = false
+          const markAccepted = (): void => {
+            if (accepted) return
+            accepted = true
+            try {
+              hooks?.onAccept?.()
+            } catch {
+              // Keep acceptance latched even if observer callback throws.
+            }
+          }
+          const makeError = (message: string, outcome: 'refused' | 'unknown', cause?: unknown): Error => {
+            const error = new Error(message) as Error & {
+              kickoffOutcome?: 'refused' | 'unknown'
+              cause?: unknown
+            }
+            error.kickoffOutcome = outcome
+            if (cause !== undefined) error.cause = cause
+            return error
+          }
+          try {
+            await scoped.sessions.using(sessionId as never, { source: 'testWorkbenchTask' }, async reference => {
+              const session = reference.binding.session
+              const submission = session.beginSubmission({
+                mode: 'queue',
+                text,
+                attachments: [],
+                onAccept: markAccepted,
+              })
+              try {
+                await hooks?.beforeSend?.(String(submission.requestId))
+              } catch (error) {
+                submission.abandon()
+                throw error
+              }
+              invoked = true
+              const result: unknown = await session.prompt(
+                [{ type: 'text', text }],
+                'queue',
+                undefined,
+                submission.requestId,
+              )
+              if (accepted) return
+              if (result !== null && typeof result === 'object' && 'ok' in result) {
+                const remote = result as {
+                  ok?: unknown
+                  value?: unknown
+                  error?: unknown
+                }
+                if (remote.ok === true) {
+                  if (
+                    remote.value !== null
+                    && typeof remote.value === 'object'
+                    && (remote.value as { accepted?: unknown }).accepted === true
+                  ) {
+                    markAccepted()
+                    return
+                  }
+                  classified = true
+                  throw makeError(`session prompt returned unconfirmed result for ${sessionId}`, 'unknown')
+                }
+                if (remote.ok === false) {
+                  const err = remote.error !== null && typeof remote.error === 'object'
+                    ? remote.error as { code?: unknown; message?: unknown }
+                    : undefined
+                  const code = typeof err?.code === 'string' ? err.code : ''
+                  const detail = typeof err?.message === 'string' && err.message.trim()
+                    ? err.message.trim()
+                    : 'session prompt failed'
+                  const message = code ? `${code}: ${detail}` : detail
+                  classified = true
+                  throw makeError(message, code === 'gateway/bad-request' ? 'refused' : 'unknown')
+                }
+              }
+              classified = true
+              throw makeError(`session prompt returned malformed result for ${sessionId}`, 'unknown')
+            })
+          } catch (error) {
+            if (accepted) return
+            if (classified) throw error
+            if (invoked) {
+              throw makeError(error instanceof Error ? error.message : String(error), 'unknown', error)
+            }
+            throw error
+          }
         },
       },
       openConversation,
@@ -179,30 +262,54 @@ export function apply(ctx: Context): void {
         return { ticketId: result.value.ticketId }
       },
       async open(workId: string, options?: { kickoff?: boolean }): Promise<{ sessionId: string }> {
+        const mismatchError = (message: string): Error => {
+          const error = new Error(message) as Error & { kickoffOutcome?: 'unknown' }
+          error.kickoffOutcome = 'unknown'
+          return error
+        }
         const api = scoped.remote.superagent as unknown as SuperagentApi
         const contextResult = await api.workControlContext(workId)
         if (!contextResult.ok) throw new Error(contextResult.error.message)
         const context = contextResult.value
-        const workspace = await services.workspaces.create({ path: context.workspaceRoot })
-        if (services.workspaces.sessionState().archived.has(context.sessionId)) {
-          await services.workspaces.unarchiveSession(context.sessionId)
+        if (context.workId !== workId) {
+          throw mismatchError('主控上下文与当前工作任务不匹配，已阻止启动或打开，请检查原工作任务状态。')
         }
-        await services.sessions.create({ workspaceId: workspace.workspaceId, agentPreset: 'workbench-orchestrator', sessionId: context.sessionId }).catch(() => undefined)
+        if (services.workspaces.sessionState().archived.has(context.sessionId)) {
+          throw new Error('主控会话已归档，请先取消归档后再打开或启动。')
+        }
         const bindResult = await api.bindWorkControl(workId, context.sessionId)
         if (!bindResult.ok) throw new Error(bindResult.error.message)
         const bound = bindResult.value
-        if (options?.kickoff) await kickoffWorkControl(workId, bound.sessionId)
-        await services.sessions.refresh().catch(() => undefined)
-        // WorkCenter can arrive here from the immersive mode's explicit handoff
-        // button. Keep that action in the Workbench instead of changing native UI.
-        const openImmersive = scoped.get('workbench.mode.openProgress', false)
-        if (typeof openImmersive === 'function') {
-          preferredProject = context.primaryProjectId ?? ''
-          preferredWork = workId
-          if (openImmersive() === true) return { sessionId: bound.sessionId }
+        if (bound.sessionId !== context.sessionId) {
+          throw mismatchError('主控会话绑定结果与预期不匹配，已阻止启动或打开，请先检查原会话。')
         }
-        // DSH 0.3 reveal the known session directly; no extra blank workspace conversation.
-        openConversation(bound.sessionId)
+        let kickoffAccepted = false
+        if (options?.kickoff) {
+          await kickoffWorkControl(workId, bound.sessionId)
+          kickoffAccepted = true
+        }
+        await services.sessions.refresh().catch(() => undefined)
+        try {
+          // WorkCenter can arrive here from the immersive mode's explicit handoff
+          // button. Keep that action in the Workbench instead of changing native UI.
+          const openImmersive = scoped.get('workbench.mode.openProgress', false)
+          if (typeof openImmersive === 'function') {
+            preferredProject = context.primaryProjectId ?? ''
+            preferredWork = workId
+            if (openImmersive() === true) return { sessionId: bound.sessionId }
+          }
+          // DSH 0.3 reveal the known session directly; no extra blank workspace conversation.
+          openConversation(bound.sessionId)
+        } catch (cause) {
+          if (!kickoffAccepted) throw cause
+          const error = new Error('规划请求已受理，但主控页面未能打开，请查看已创建工作。') as Error & {
+            kickoffOutcome?: 'accepted'
+            cause?: unknown
+          }
+          error.kickoffOutcome = 'accepted'
+          error.cause = cause
+          throw error
+        }
         return { sessionId: bound.sessionId }
       },
     }

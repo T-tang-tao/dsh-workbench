@@ -1,5 +1,12 @@
 import type { SuperagentStore } from './store.ts'
 
+export interface SessionPromptHooks {
+  /** Called with the minted submission requestId right before invoking session.prompt. */
+  beforeSend?: (requestId: string) => void | Promise<void>
+  /** Called once when the Host accepts the prompt (via receipt or inbox echo). */
+  onAccept?: () => void
+}
+
 export interface SuperagentServices {
   uiWorkspace: {
     openSession(sessionId: string): void
@@ -19,7 +26,7 @@ export interface SuperagentServices {
     refresh(): Promise<void>
     rename(sessionId: string, title: string): Promise<void>
     /** Sends a user message into an existing conversation, same path the composer uses. */
-    prompt(sessionId: string, text: string): Promise<void>
+    prompt(sessionId: string, text: string, hooks?: SessionPromptHooks): Promise<void>
   }
   openBoardTab(sessionId: string): void
   /** Opens a conversation and releases the right column for it. */
