@@ -68,6 +68,30 @@ function extractedFiles(root, directory = root) {
   return files.sort()
 }
 
+// pnpm-managed dependencies are outside the package payload. Runtime creates
+// Python bytecode for existing packaged sources; no other extra files are valid.
+function unexpectedInstalledFiles(root, expected, directory = root) {
+  const extra = []
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const full = path.join(directory, entry.name)
+    const name = path.relative(root, full).split(path.sep).join('/')
+    if (name === 'node_modules' && (entry.isDirectory() || entry.isSymbolicLink()) && !expected.has(name) && ![...expected].some(file => file.startsWith('node_modules/'))) continue
+    if (entry.isSymbolicLink() || !contained(root, fs.realpathSync(full))) {
+      extra.push(name)
+      continue
+    }
+    if (entry.isDirectory()) {
+      extra.push(...unexpectedInstalledFiles(root, expected, full))
+      continue
+    }
+    if (entry.isFile() && expected.has(name)) continue
+    const cached = /^(runtime(?:\/.+)?)\/__pycache__\/([^/]+)\.cpython-\d+(?:\.opt-\d+)?\.pyc$/.exec(name)
+    if (entry.isFile() && cached && expected.has(cached[1] + '/' + cached[2] + '.py')) continue
+    extra.push(name)
+  }
+  return extra
+}
+
 /** Compare the installed package against the exact archive (including package.json, browser, runtime and assets). */
 export function compareInstalledArchive(archive, installedRoot) {
   const archivePath = path.resolve(archive)
@@ -88,6 +112,11 @@ export function compareInstalledArchive(archive, installedRoot) {
       if (!fs.lstatSync(expected).isFile() || !contained(packedRoot, fs.realpathSync(expected))) throw new Error(`Unsafe extracted package file: ${filename}`)
       const actual = actualRoot && path.join(actualRoot, filename)
       if (!actual || !fs.existsSync(actual) || !fs.lstatSync(actual).isFile() || !contained(actualRoot, fs.realpathSync(actual)) || digest(expected) !== digest(actual)) mismatches.push(filename)
+    }
+    if (actualRoot) {
+      for (const name of unexpectedInstalledFiles(actualRoot, new Set(filenames)).sort()) {
+        if (!mismatches.includes(name)) mismatches.push('unexpected:' + name)
+      }
     }
     return { fileCount: filenames.length, mismatches }
   } finally {
