@@ -7,8 +7,9 @@
  * 4) 重装并可选验证旧包升级、回退和再次升级；
  * 5) 卸载插件，确认 Profile 仍可启动、用户 project/ 数据保留。
  *
- * 用法：node tools/install-smoke.mjs [--tgz <path>] [--previous <path>] [--skip-runtime] [--keep]
+ * 用法：node tools/install-smoke.mjs [--tgz <path>] [--previous <path>] [--bootstrap-timeout <ms>] [--runtime-timeout <ms>] [--skip-runtime] [--keep]
  */
+import { parseBootstrapTimeout } from './install-bootstrap-options.mjs'
 import { defaultHostVersion, preparePackages, runInstallCycle, seedProtectedAssets } from './install-cycle.mjs'
 import { probeRuntimeInBrowser, runtimeProbeBrowser } from './install-runtime-probe.mjs'
 import { spawn, spawnSync } from 'node:child_process'
@@ -29,6 +30,7 @@ const option = (name, fallback) => {
   return argv[index + 1]
 }
 const flag = name => argv.includes(name)
+const bootstrapTimeout = parseBootstrapTimeout(argv)
 const runtimeTimeout = Number(option('--runtime-timeout', '900000'))
 const keep = flag('--keep')
 const skipRuntime = flag('--skip-runtime')
@@ -110,8 +112,20 @@ async function stopWeb(child) {
 }
 
 async function installTooling() {
-  log(`安装 DSH CLI ${DSH_VERSION} 与 pnpm ${PNPM_VERSION}`)
-  const result = await run('npm', ['install', '--prefix', dshInstall, '--no-audit', '--no-fund', `@deepseek-ai/dsh@${DSH_VERSION}`, `pnpm@${PNPM_VERSION}`], { timeout: 300_000, env: process.env })
+  const budgetSeconds = Math.round(bootstrapTimeout / 1000)
+  log(`安装 DSH CLI ${DSH_VERSION} 与 pnpm ${PNPM_VERSION}（预算 ${budgetSeconds}s）`)
+  const startedAt = Date.now()
+  const heartbeat = setInterval(() => {
+    const elapsedSeconds = Math.floor((Date.now() - startedAt) / 1000)
+    log(`DSH CLI / pnpm bootstrap 进行中（已耗时 ${elapsedSeconds}s / 预算 ${budgetSeconds}s）`)
+  }, 30_000)
+  heartbeat.unref()
+  let result
+  try {
+    result = await run('npm', ['install', '--prefix', dshInstall, '--no-audit', '--no-fund', `@deepseek-ai/dsh@${DSH_VERSION}`, `pnpm@${PNPM_VERSION}`], { timeout: bootstrapTimeout, env: process.env })
+  } finally {
+    clearInterval(heartbeat)
+  }
   if (result.code !== 0) throw new Error(`DSH CLI 安装失败：${result.stderr.slice(-2000)}`)
   const dshBin = join(dshInstall, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
   const pnpmBin = join(dshInstall, 'node_modules', '.bin', process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm')
