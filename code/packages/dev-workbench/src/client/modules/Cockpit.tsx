@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { Activity, Bot, Bug, CheckCircle2, Clock3, FileText, Gauge, ListChecks, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
+import { Activity, Bot, Bug, CheckCircle2, Clock3, FileText, ListChecks, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
 import type { AssetSummary, CockpitProjectRow, CockpitSummary, CockpitTodo, TaskView } from '../../shared/api.js'
 import type { SectionId } from '../navigation.js'
 import { Badge, Empty, Hint, Loading, Metric, Priority, Status, formatTime, statusTone, type ModuleProps, type Tone } from '../ui.js'
@@ -239,10 +239,7 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
             {(Object.keys(ROLE_LABELS) as Role[]).map(item => <option key={item} value={item}>{ROLE_LABELS[item]}</option>)}
           </select>
         </label>
-        <div className="twb-flags">
-          <button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button>
-          <button onClick={() => navigate('config')}><Settings2 size={14} />项目设置</button>
-        </div>
+        <details className="twb-more"><summary>更多</summary><div className="twb-more-menu"><button onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button><button onClick={() => navigate('config')}><Settings2 size={14} />项目设置</button></div></details>
       </div>
     </section>
 
@@ -297,10 +294,9 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
               </tr>)}</tbody></table></div>}
         </details>
 
-        <section className="twb-card" aria-label="我负责的">
-          <div className="twb-section-head"><div><h2><Gauge size={18} />我负责的 · {ROLE_LABELS[role]}</h2></div></div>
+        <details className="twb-card twb-role-summary" aria-label="我负责的"><summary>我负责的 · {ROLE_LABELS[role]}</summary>
           <section className="twb-overview">{roleMetrics(summary, role).map(item => <Metric key={item.label} label={item.label} value={item.value === null || item.value === undefined ? <Unknown /> : item.value} note={item.note} tone={metricTone(item.value, item.tone)} />)}</section>
-        </section>
+        </details>
       </>}
   </div>
 }
