@@ -24,7 +24,7 @@ node tools/check-package.mjs
 
 ## 本地 test Profile
 
-获准更新本地 test Profile 时可从 `code/` 运行 `pnpm dev:sync`（验证、打包、停旧实例、重装、重启并核对 SHA256）。`pnpm dev:sync:fast` 跳过验证。已安装 `pnpm hooks:install` 的本地副本可在更新 `dev` 后自动同步自己的 test Profile；这不运行 GitHub Actions，也不替代维护者验收。同步工件、日志和备份在 `tmp/dev-sync/`。
+获准更新本地 test Profile 时可从 `code/` 运行 `pnpm dev:sync`（验证、打包、停旧实例、重装、重启并按 SHA256 不可变候选包安装并逐个核对全部包内文件）。`pnpm dev:sync:fast` 跳过验证。已安装 `pnpm hooks:install` 的本地副本可在更新 `dev` 后自动同步自己的 test Profile；这不运行 GitHub Actions，也不替代维护者验收。同步工件、日志和备份在 `tmp/dev-sync/`。
 
 ## 版本证据与正式发布
 
