@@ -16,6 +16,14 @@ const intents = [
 function key(): string { return `home:${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`}` }
 function stateText(work: Work): string { return work.status === 'waiting_human' ? '待我决定' : work.status === 'in_progress' ? '进行中' : work.status === 'blocked' ? '已阻塞' : work.status === 'completed' ? '已完成' : work.status }
 
+type HandoffOutcome = 'accepted' | 'unknown' | 'not-sent'
+
+function kickoffOutcomeOf(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object') return undefined
+  const outcome = (payload as { kickoffOutcome?: unknown }).kickoffOutcome
+  return typeof outcome === 'string' ? outcome : undefined
+}
+
 /** 意图卡把标题变成可继续输入的目标前缀；单独导出便于测试。 */
 export function intentDraft(title: string): string { return `${title}：` }
 
@@ -52,7 +60,7 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
   const [listError, setListError] = useState('')
   const [createError, setCreateError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [handoffError, setHandoffError] = useState('')
+  const [handoffRecovery, setHandoffRecovery] = useState<{ workId: string; outcome: HandoffOutcome } | undefined>(undefined)
   const [pendingHandoffWorkId, setPendingHandoffWorkId] = useState('')
   const [handoffBusy, setHandoffBusy] = useState(false)
   // 创建请求失败时保留同一个 key；目标或项目变化后再生成新的请求身份。
@@ -86,23 +94,44 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
   const openMainControl = async (workId: string): Promise<void> => {
     setPendingHandoffWorkId(workId)
     if (!services?.superagentWorkControl) {
-      setHandoffError('SuperAgent 主控服务未加载。工作任务已经创建，可以重试交接主控。')
+      setHandoffRecovery({ workId, outcome: 'not-sent' })
       return
     }
     setHandoffBusy(true)
-    setHandoffError('')
     try {
-      await services.superagentWorkControl.open(workId, { kickoff: true })
+      let outcome: string | undefined
+      try {
+        outcome = kickoffOutcomeOf(await services.superagentWorkControl.open(workId, { kickoff: true }))
+      } catch (reason) {
+        // Work 已存在：保留原 ID，区分已受理未打开、结果待核对与未发送，不能重新创建 Work。
+        const rawOutcome = kickoffOutcomeOf(reason)
+        setHandoffRecovery({
+          workId,
+          outcome: rawOutcome === 'accepted' ? 'accepted' : rawOutcome === 'unknown' ? 'unknown' : 'not-sent',
+        })
+        return
+      }
+      if (outcome && outcome !== 'accepted') {
+        setHandoffRecovery({ workId, outcome: outcome === 'unknown' ? 'unknown' : 'not-sent' })
+        return
+      }
       setPendingHandoffWorkId('')
-      setHandoffError('')
+      setHandoffRecovery(undefined)
       await load()
-      store.notify('工作已创建，已向 SuperAgent 主控发送规划请求。')
-    } catch (reason) {
-      // Work 已存在：保留原 ID，只允许重试打开主控，不能重新创建 Work。
-      setHandoffError(errorText(reason))
+      try {
+        store.notify('工作已创建，主控已受理规划请求。')
+      } catch {
+        // 规划请求已受理，通知提示失败不应误报为未发送或创建失败。
+      }
     } finally {
       setHandoffBusy(false)
     }
+  }
+
+  const dismissHandoffRecovery = (): void => {
+    if (handoffBusy) return
+    setPendingHandoffWorkId('')
+    setHandoffRecovery(undefined)
   }
 
   const create = async (text: string, handoff: boolean): Promise<void> => {
@@ -177,12 +206,21 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
       </div>
       {createError && <div className="twb-alert" role="alert"><strong>工作创建失败</strong><span>{createError}</span></div>}
       {listError && <div className="twb-alert" role="status"><strong>工作列表刷新失败</strong><span>{listError}。已有列表快照会保留，可以重试刷新。</span></div>}
-      {handoffError && pendingHandoffWorkId && <div className="twb-alert" role="alert">
-        <strong>工作已创建，主控交接失败</strong>
-        <span>工作编号：{pendingHandoffWorkId} · {handoffError}</span>
+      {handoffRecovery && <div className="twb-alert" role="alert">
+        <strong>{handoffRecovery.outcome === 'accepted'
+          ? '规划请求已受理，主控页面未打开'
+          : handoffRecovery.outcome === 'unknown'
+            ? '规划请求结果待核对'
+            : '工作已创建，规划未发送'}</strong>
+        <span>{handoffRecovery.outcome === 'accepted'
+          ? '工作已创建且主控已受理规划请求，仅主控页面未能自动打开。请查看已创建工作，无需重复发送。'
+          : handoffRecovery.outcome === 'unknown'
+            ? '工作已创建，但无法确认主控是否已收到规划请求。请先查看已创建工作核对状态，避免重复发送。'
+            : '主控暂未受理规划请求，不会重复创建工作。可仅重试当前工作的规划交接，或先查看已创建工作。'}</span>
         <div className="twb-inline-actions">
-          <button disabled={handoffBusy} onClick={() => { void openMainControl(pendingHandoffWorkId) }}>{handoffBusy ? '正在重试…' : '重试打开主控'}</button>
-          <button onClick={() => openWorkDetail(store, navigate, pendingHandoffWorkId)}>查看已创建工作</button>
+          {handoffRecovery.outcome === 'not-sent' && <button type="button" disabled={handoffBusy} onClick={() => { void openMainControl(handoffRecovery.workId) }}>{handoffBusy ? '正在重试…' : '重试发送规划请求'}</button>}
+          <button type="button" disabled={handoffBusy} onClick={() => openWorkDetail(store, navigate, handoffRecovery.workId)}>查看已创建工作</button>
+          <button type="button" disabled={handoffBusy} onClick={dismissHandoffRecovery}>{handoffRecovery.outcome === 'accepted' ? '继续新建' : '暂不交接，继续新建'}</button>
         </div>
       </div>}
     </section>
