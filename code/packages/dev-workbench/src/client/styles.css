@@ -3330,3 +3330,12 @@ html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; i
 .twb-overview-compact>.twb-card-body{display:flex;flex-direction:row;align-items:center;flex:1;gap:10px;justify-content:space-between;padding-block:7px;min-width:0}
 .twb-overview-compact>.twb-card-body>p{margin:0}
 @container workbench (max-width:420px){.twb-prototype-overview-metrics{grid-template-columns:1fr}.twb-overview-compact>.twb-card-body{flex:1 1 100%}}
+
+/* Overview task status switcher: one compact panel, one full-row action per ticket. */
+.twb-overview-task-panel .twb-prototype-overview-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:10px var(--twb-card-pad-x)}
+.twb .twb-overview-task-panel .twb-prototype-overview-metrics>button{display:flex;justify-content:space-between;align-items:center;gap:6px;min-width:0;min-height:44px;padding:8px 10px;text-align:start;white-space:normal;border-radius:7px;background:var(--twb-panel)}
+.twb .twb-overview-task-panel .twb-prototype-overview-metrics>button[aria-pressed=true]{background:var(--twb-soft);border-color:var(--twb-accent);color:var(--twb-accent)}
+.twb-overview-task-panel .twb-prototype-overview-metrics strong{font-size:17px;overflow-wrap:anywhere;text-align:end}.twb-overview-task-panel .twb-prototype-overview-metrics strong .twb-muted{font-size:12px}
+.twb-overview-task-rows{margin:0;padding:0;list-style:none}.twb .twb-overview-task-rows li>button{width:100%;border:0;border-top:1px solid var(--twb-border);border-radius:0;display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;text-align:start;padding:10px var(--twb-card-pad-x);min-height:54px;background:transparent;white-space:normal}.twb .twb-overview-task-rows li>button:hover{background:var(--twb-soft)}
+.twb-overview-task-main{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.twb-overview-task-main small,.twb-overview-task-meta{color:var(--twb-muted);font-size:12px;overflow-wrap:anywhere}.twb-overview-task-empty{padding:0 var(--twb-card-pad-x) 10px;margin:0}
+@container workbench (max-width:480px){.twb .twb-overview-task-panel .twb-prototype-overview-metrics>button{flex-direction:column;align-items:flex-start;padding:7px 8px;gap:2px}.twb .twb-overview-task-rows li>button{gap:6px;grid-template-columns:minmax(0,1fr) minmax(0,85px) auto}.twb-overview-task-meta{text-align:end}}

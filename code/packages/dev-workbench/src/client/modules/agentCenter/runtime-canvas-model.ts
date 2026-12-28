@@ -39,21 +39,42 @@ export function runtimeTaskBucket(summary: BoardTicketView, task: TaskWorkflow |
 
 type CountRow = { project: { id: string }; board?: { tickets: readonly BoardTicketView[]; tasks?: readonly TaskWorkflow[] }; stale?: boolean; error?: string }
 
-/** Count only readable boards within the same workspace, not test process records. */
-export function runtimeOverviewCounts(rows: readonly CountRow[], projectIds: readonly string[]) {
-  const counts = { running: 0, queued: 0 }
+export type OverviewTaskGroup = 'running' | 'queued' | 'completed'
+export type OverviewTaskRow = { projectId: string; item: BoardTicketView }
+export type OverviewTaskGroups = Record<OverviewTaskGroup, OverviewTaskRow[]>
+
+/** One scoped, fresh snapshot drives both counts and visible task rows. Never count cancelled tickets as completed. */
+export function runtimeOverviewTasks(rows: readonly CountRow[], projectIds: readonly string[]): OverviewTaskGroups | null {
+  const groups: OverviewTaskGroups = { running: [], queued: [], completed: [] }
   const byId = new Map(rows.map(row => [row.project.id, row]))
   for (const id of new Set(projectIds)) {
     const row = byId.get(id)
     if (!row?.board || row.stale || row.error) return null
-    const tasks = new Map((row.board.tasks ?? []).map(task => [task.ticket.ticketId, task]))
-    for (const ticket of row.board.tickets) {
-      if (ticket.ticket.projectId && ticket.ticket.projectId !== id) continue
-      const bucket = runtimeTaskBucket(ticket, tasks.get(ticket.ticket.ticketId), true)
-      if (bucket === 'running' || bucket === 'queued') counts[bucket]++
+    const tasks = new Map((row.board.tasks ?? []).filter(task => !task.ticket.projectId || task.ticket.projectId === id).map(task => [task.ticket.ticketId, task]))
+    const tickets = new Map<string, BoardTicketView>()
+    for (const item of row.board.tickets) {
+      const ticket = item.ticket
+      if (!ticket.ticketId || (ticket.projectId && ticket.projectId !== id)) continue
+      const previous = tickets.get(ticket.ticketId)
+      if (!previous || (ticket.revision ?? 0) > (previous.ticket.revision ?? 0) ||
+        ((ticket.revision ?? 0) === (previous.ticket.revision ?? 0) && (ticket.updatedAt || '') > (previous.ticket.updatedAt || ''))) tickets.set(ticket.ticketId, item)
+    }
+    for (const item of tickets.values()) {
+      const bucket = runtimeTaskBucket(item, tasks.get(item.ticket.ticketId), true)
+      const group = item.ticket.status === 'COMPLETED' ? 'completed' : bucket === 'running' || bucket === 'queued' ? bucket : undefined
+      if (group) groups[group].push({ projectId: id, item })
     }
   }
-  return counts
+  for (const group of Object.values(groups)) group.sort((a,b) =>
+    (b.item.ticket.updatedAt || '').localeCompare(a.item.ticket.updatedAt || '') ||
+    a.projectId.localeCompare(b.projectId) || a.item.ticket.ticketId.localeCompare(b.item.ticket.ticketId))
+  return groups
+}
+
+/** Count only readable boards within the same workspace, not test process records. */
+export function runtimeOverviewCounts(rows: readonly CountRow[], projectIds: readonly string[]) {
+  const groups = runtimeOverviewTasks(rows, projectIds)
+  return groups ? { running: groups.running.length, queued: groups.queued.length } : null
 }
 
 /** Match the decision cockpit's human-wait predicate while retaining the asset item count. */

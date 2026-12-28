@@ -74,3 +74,18 @@ it('adds one human-waiting Ticket per ID to asset pending counts in the correct 
   expect(projectPendingCounts(rows, [{ id: 'qa', pending: null }], true).total).toBeNull()
   expect(projectPendingCounts(rows, [], false).total).toBe(0)
 })
+
+
+it('projects one fresh task row per project and ticket, with separate running, queued and completed groups', async () => {
+  const model = await import('../../src/client/modules/agentCenter/runtime-canvas-model.js')
+  const ticket = (projectId: string, ticketId: string, status: string, revision: number, updatedAt: string, active = false) => ({
+    ticket: { projectId, ticketId, title: ticketId, status, revision, updatedAt }, progress: {passed:1,total:2,percent:50}, ...(active ? {activeAgent:{sessionId:'worker'}} : {})
+  })
+  const rows = [{project:{id:'P'},board:{tickets:[ticket('P','old','IN_PROGRESS',1,'2026-12-25',true),ticket('P','old','COMPLETED',2,'2026-12-26'),ticket('P','live','IN_PROGRESS',1,'2026-12-27',true),ticket('P','waiting','ASSIGNED',1,'2026-12-26'),ticket('P','cancelled','CANCELLED',1,'2026-12-28'),ticket('P','review','REVIEW',1,'2026-12-28'),ticket('X','foreign','COMPLETED',1,'2026-12-28')]}}, {project:{id:'Q'},board:{tickets:[ticket('Q','old','COMPLETED',1,'2026-12-28')]}}] as unknown as Parameters<typeof model.runtimeOverviewCounts>[0]
+  const groups = model.runtimeOverviewTasks(rows,['P','Q'])
+  expect(groups && Object.fromEntries(Object.entries(groups).map(([key,value])=>[key,value.map(row=>`${row.projectId}:${row.item.ticket.ticketId}`)]))).toEqual({running:['P:live'],queued:['P:waiting'],completed:['Q:old','P:old']})
+  expect(model.runtimeOverviewCounts(rows,['P','Q'])).toEqual({running:1,queued:1})
+  expect(model.runtimeOverviewTasks(rows,['P','missing'])).toBeNull()
+  expect(model.runtimeOverviewTasks([{...rows[0]!,stale:true}],['P'])).toBeNull()
+  expect(model.runtimeOverviewTasks([],[])).toEqual({running:[],queued:[],completed:[]})
+})
