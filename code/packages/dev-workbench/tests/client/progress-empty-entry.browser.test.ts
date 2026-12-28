@@ -1,0 +1,26 @@
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { build } from 'esbuild'
+import { promisify } from 'node:util'
+import { expect, it } from 'vitest'
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../../..')
+const browser=process.env.DSH_LAYOUT_BROWSER||(process.platform==='win32'?join(process.env['ProgramFiles(x86)']??'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe'):'/usr/bin/chromium')
+it.skipIf(!existsSync(browser)).each([false,true])('renders a usable no-Work entry (registered project: %s) without retaining or binding a session',async(registered)=>{
+ const scratch=join(root,'..','tmp','272-ui-entry','scratch');await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'entry-'))
+ try{
+ const bundle=await build({stdin:{loader:'jsx',resolveDir:join(root,'packages/dev-workbench'),contents:`
+ import React from 'react';import {createRoot} from 'react-dom/client';import {ImmersiveProgress} from './src/superagent/client/ImmersiveProgress.tsx';
+ const calls=[],ok=value=>Promise.resolve({ok:true,value}),registered=${JSON.stringify(registered)};
+ const props={api:{listWorkPage:req=>{calls.push('list:'+req.projectId);return ok({items:[],total:0,hasMore:false})}},readWorkspace:()=>Promise.resolve({projects:registered?[{id:'P',name:'Project P'}]:[],selectedProjectId:registered?'P':'stale'}),readTickets:id=>{calls.push('tickets:'+id);return Promise.resolve([])},sessions:{retain:()=>{calls.push('retain');throw Error('unexpected retain')}},bindController:()=>{calls.push('bind');return Promise.resolve('')},SessionProvider:()=>null,renderConversation:()=>null,renderBoard:()=>{calls.push('board');return null},preferredProject:()=> 'stale',rememberProject:()=>{},preferredWork:()=> registered?'':'stale-work',rememberWork:()=>{},manageWork:()=>calls.push('manage-work'),openProjects:()=>calls.push('projects'),openWorkEntry:()=>calls.push('work-entry'),initializations:<details aria-label="项目初始化历史"><summary>项目初始化历史 (1)</summary><button onClick={()=>calls.push('history')}>已有初始化</button></details>};
+ createRoot(document.querySelector('main')).render(<ImmersiveProgress {...props}/>);
+ const wait=ms=>new Promise(r=>setTimeout(r,ms));const visible=e=>!!e&&e.getClientRects().length>0;const button=label=>[...document.querySelectorAll('button')].find(e=>e.textContent.trim()===label);
+ async function run(){await wait(300);const main=document.querySelector('[aria-label="项目推进起始页"]');const history=document.querySelector('details[aria-label="项目初始化历史"]');const project=button(registered?'提出工作目标':'新建或接入项目'),manage=button('查看全部工作');const result={guide:!!main&&visible(main)&&main.textContent.includes(registered?'当前项目还没有工作':'还没有登记项目'),projectAction:visible(project),manageAction:visible(manage),historyCollapsed:!!history&&!history.open,oldProjectSelector:!!document.querySelector('select[aria-label="当前项目"]'),oldFlow:document.body.textContent.includes('选择工作，查看流程与主控对话。')};project?.click();manage?.click();if(history){history.open=true;await wait(80);button('已有初始化')?.click()}result.calls=calls;document.querySelector('#result').textContent=JSON.stringify(result)}run().catch(e=>document.querySelector('#result').textContent=JSON.stringify({error:String(e)}));
+ `},bundle:true,platform:'browser',format:'iife',write:false});
+ const css=await readFile(join(root,'packages/dev-workbench/src/client/styles.css'),'utf8');const html=join(home,'fixture.html');await writeFile(html,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><main style="height:700px;width:420px"></main><pre id="result"></pre><script>'+bundle.outputFiles[0].text+'</script>','utf8');
+ const {stdout}=await promisify(execFile)(browser,['--headless','--disable-gpu','--disable-logging','--disable-extensions','--disable-background-networking','--window-size=460,800','--virtual-time-budget=5000','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(html).href],{encoding:'utf8',timeout:30000,maxBuffer:4_000_000,windowsHide:true});
+ const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy();expect(JSON.parse(raw!)).toEqual({guide:true,projectAction:true,manageAction:true,historyCollapsed:true,oldProjectSelector:registered,oldFlow:false,calls:registered?['tickets:P','list:P','work-entry','manage-work','history']:['projects','manage-work','history']});
+ }finally{await rm(home,{recursive:true,force:true,maxRetries:12,retryDelay:200})}
+},40_000)

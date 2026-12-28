@@ -195,8 +195,8 @@ export function apply(ctx: Context): void {
       }, [])
       const entries = store.savedProjectInitializations()
       if (!entries.length) return null
-      return React.createElement('section', { 'aria-label': '项目初始化会话' },
-        React.createElement('h3', null, '项目初始化'),
+      return React.createElement('details', { 'aria-label': '项目初始化历史', className: 'twb-progress-init-history' },
+        React.createElement('summary', null, '项目初始化历史（' + entries.length + '）'),
         entries.map(item => React.createElement('button', { key: item.sessionId, type: 'button', className: 'twb-progress-work', title: item.label, onClick: () => store.openProjectInitSession(item.sessionId) }, React.createElement('span', null, item.label))))
     }
     function ProjectInitPage({ SessionProvider, renderConversation, renderHistory }: {
@@ -236,7 +236,12 @@ export function apply(ctx: Context): void {
       mode,
       exit: () => { scoped.layout.selectPanel(null); mode.exit() },
       renderDomain: (domain, rail) => React.createElement(Workbench, { key: domain, store, domain, navigate, form, agentServices, immersive: true, rail }),
-      renderProgress: () => renderSlot('workbench.mode.progress', { manageWork: () => navigate('work-center'), initializations: React.createElement(ProgressInitializations) }),
+      renderProgress: () => renderSlot('workbench.mode.progress', { manageWork: () => navigate('work-center'), openProjects: () => navigate('projects'), openWorkEntry: (projectId: string) => { void (async () => {
+        if (!store.getSnapshot().workspace) await store.loadWorkspace()
+        if (mode.route() !== 'progress' || !store.getSnapshot().workspace?.projects.some(project => project.id === projectId)) return
+        await store.selectProject(projectId)
+        if (mode.route() === 'progress' && store.getSnapshot().filters.projectId === projectId) navigate('home')
+      })() }, initializations: React.createElement(ProgressInitializations) }),
       renderProjectInit: () => renderSlot('workbench.mode.init', {}),
     })))
     // Keep programmatic initialization inside the Workbench; only legacy panels use the native shell.
