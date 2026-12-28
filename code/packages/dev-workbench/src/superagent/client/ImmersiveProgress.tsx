@@ -15,7 +15,7 @@ import { redactEvidenceText } from '../../shared/evidence-redaction.js'
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotScopeTargetMap { session: SessionReference }
   interface SlotMap {
-    'workbench.mode.progress': { kind: 'single'; scope: 'root'; owner: { manageWork: () => void; openProjects: () => void; openWorkEntry: (projectId: string) => void; initializations: ReactNode } }
+    'workbench.mode.progress': { kind: 'single'; scope: 'root'; owner: { manageWork: () => void; openProjects: () => void; openWorkEntry: (projectId: string) => void; initialProjectId?: string; consumeInitialProject: (id: string) => void; initializations: ReactNode } }
     'workbench.mode.session': { kind: 'single'; scope: 'session' }
   }
 }
@@ -40,6 +40,8 @@ type Props = {
   manageWork: () => void
   openProjects: () => void
   openWorkEntry: (projectId: string) => void
+  initialProjectId?: string
+  consumeInitialProject?: (id: string) => void
   initializations?: ReactNode
 }
 
@@ -159,10 +161,10 @@ function AcceptanceRecord({ source, controllerSessionId, acId }: { source: Worke
 }
 
 export function ImmersiveProgress(props: Props) {
-  const [workId, setWorkId] = useState(props.preferredWork)
-  const [mobileList, setMobileList] = useState(() => !props.preferredWork())
+  const [workId, setWorkId] = useState(() => props.initialProjectId ? '' : props.preferredWork())
+  const [mobileList, setMobileList] = useState(() => !!props.initialProjectId || !props.preferredWork())
   const [workspace, setWorkspace] = useState<{ projects: ProjectOption[]; selected?: string }>()
-  const [requestedProject, setRequestedProject] = useState(props.preferredProject)
+  const [requestedProject, setRequestedProject] = useState(() => props.initialProjectId || props.preferredProject())
   const [workspaceError, setWorkspaceError] = useState(false)
   const projectId = scopedProjectId(workspace?.projects ?? [], requestedProject, workspace?.selected)
   const [query, setQuery] = useState('')
@@ -188,7 +190,17 @@ export function ImmersiveProgress(props: Props) {
   useEffect(() => {
     let active = true
     void props.readWorkspace().then(result => {
-      if (active) setWorkspace({ projects: result.projects, selected: result.selectedProjectId })
+      if (active) {
+        setWorkspace({ projects: result.projects, selected: result.selectedProjectId })
+        // Consume the initialization handoff once, only after the authoritative registry confirms it.
+        if (props.initialProjectId) {
+          if (result.projects.some(project => project.id === props.initialProjectId)) {
+            props.rememberProject(props.initialProjectId)
+            props.rememberWork('')
+          }
+          props.consumeInitialProject?.(props.initialProjectId)
+        }
+      }
     }, () => { if (active) setWorkspaceError(true) })
     return () => { active = false }
   }, [props.readWorkspace])
