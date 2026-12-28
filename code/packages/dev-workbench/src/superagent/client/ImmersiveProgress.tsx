@@ -178,6 +178,7 @@ export function ImmersiveProgress(props: Props) {
   const selected = current?.work ? workId : ''
   const [worker, setWorker] = useState<(WorkSessionDetail & { source?: WorkerEvidenceSource }) | null>(null)
   const [controllerRequest, setControllerRequest] = useState<WorkSessionDetail | null>(null)
+  const [controllerScopeNotice, setControllerScopeNotice] = useState<WorkSessionDetail | null>(null)
   const [directorySource, setDirectorySource] = useState<{ workId: string; source: WorkSessionDirectorySource }>()
   const [selectedEvidence, setSelectedEvidence] = useState<{ workId: string; source: WorkerEvidenceSource; acId: string } | null>(null)
   const [retry, setRetry] = useState(0)
@@ -242,6 +243,7 @@ export function ImmersiveProgress(props: Props) {
   const isDraft = selectedState === 'draft'
   const activeWorker = controller && worker?.workId === selected ? worker : null
   const activeController = controller && controllerRequest?.workId === selected && controllerRequest.sessionId === controller
+  const scopeNotice = controller && controllerScopeNotice?.workId === selected && controllerScopeNotice.sessionId === controller
   const activeEvidence = controller && selectedEvidence?.workId === selected ? selectedEvidence : null
   const directory = controller && directorySource?.workId === selected ? directorySource.source : undefined
   const viewingWorker = Boolean(activeWorker)
@@ -292,6 +294,7 @@ export function ImmersiveProgress(props: Props) {
     triggerRef.current = null
     setWorker(null)
     setControllerRequest(null)
+    setControllerScopeNotice(null)
     setSelectedEvidence(null)
     setDirectorySource(undefined)
     setWorkId(id)
@@ -313,7 +316,7 @@ export function ImmersiveProgress(props: Props) {
       <header><h2>项目推进</h2><button type="button" onClick={props.manageWork}>管理工作</button></header>
       {props.initializations}
       {workspace && <select aria-label="当前项目" value={projectId} disabled={!workspace.projects.length} onChange={event => {
-        props.rememberProject(event.target.value); setRequestedProject(event.target.value); setQuery(''); setRequest({}); setWorkId(''); setDetail(undefined); setWorker(null); setControllerRequest(null); setSelectedEvidence(null); setDirectorySource(undefined); setMobileList(true); setMobileChat(false); props.rememberWork('')
+        props.rememberProject(event.target.value); setRequestedProject(event.target.value); setQuery(''); setRequest({}); setWorkId(''); setDetail(undefined); setWorker(null); setControllerRequest(null); setControllerScopeNotice(null); setSelectedEvidence(null); setDirectorySource(undefined); setMobileList(true); setMobileChat(false); props.rememberWork('')
       }}>
         {!workspace.projects.length && <option value="">暂无项目</option>}
         {workspace.projects.map(project => <option value={project.id} key={project.id}>{project.name}</option>)}
@@ -342,10 +345,15 @@ export function ImmersiveProgress(props: Props) {
         setSelectedEvidence(null)
         setMobileChat(true)
         setWorker({ workId: selected, sessionId, source })
-      }, ticketId => {
+      }, () => {
+        // A task/attempt switch must not expose the Work-level composer as
+        // if it were a draft scoped to the newly selected ticket. Release
+        // only the view reference; never mutate the native unsent draft.
+        if (activeController && controller) setControllerScopeNotice({ workId: selected, sessionId: controller })
         setWorker(null)
         setSelectedEvidence(null)
-        if (!ticketId) setControllerRequest(null)
+        setControllerRequest(null)
+        setMobileChat(false)
       }, (source, acId) => {
         rememberTrigger()
         setMobileList(false)
@@ -363,10 +371,10 @@ export function ImmersiveProgress(props: Props) {
       }
     }}>
       <header><h2>{viewingWorker ? '执行记录' : conversation ? '主控对话' : '工作证据'}</h2>{(conversation || activeEvidence) && <button type="button" onClick={closeConversation}>返回成果</button>}</header>
-      {prepareController && conversation ? <div className="sa-chat-tab"><PreparedWorkConversation key={selected + ':' + conversation} workId={selected} sessionId={conversation} {...props} /></div>
+      {prepareController && conversation ? <div className="sa-chat-tab"><p className="twb-controller-scope-note">发送给当前工作的主控。发送前请核对草稿与引用。</p><PreparedWorkConversation key={selected + ':' + conversation} workId={selected} sessionId={conversation} {...props} /></div>
         : <section aria-label="只读工作记录" data-readonly-session={conversation ?? undefined}>
           {conversation ? <><p>{viewingWorker ? '执行会话仅供核对，不能在此发送消息。' : '历史工作只读，不能重新授权或发送消息。'}</p><p>会话编号：<code>{conversation}</code></p>{viewingWorker && activeWorker?.source && <ReadonlyWorkerRecord source={activeWorker.source} controllerSessionId={controller} sessionId={conversation} />}{viewingWorker && !activeWorker?.source && <p>尚无可核验的本次执行记录。</p>}</>
-            : <>{activeEvidence ? <AcceptanceRecord source={activeEvidence.source} controllerSessionId={controller} acId={activeEvidence.acId}/> : <p>选择验收项，查看对应依据。</p>}<button type="button" onClick={showController}>{selectedState === 'history' && !paused ? '查看历史主控记录' : '打开主控对话'}</button>{!activeEvidence && directory && <ExecutionDirectory source={directory} controllerSessionId={controller}/>}</>}
+            : <>{scopeNotice && <p role="status">当前任务或执行批次已变更。未发送草稿属于原工作主控，请重新打开核对后再发送。</p>}{activeEvidence ? <AcceptanceRecord source={activeEvidence.source} controllerSessionId={controller} acId={activeEvidence.acId}/> : <p>选择验收项，查看对应依据。</p>}<button type="button" onClick={showController}>{selectedState === 'history' && !paused ? '查看历史主控记录' : '打开主控对话'}</button>{!activeEvidence && directory && <ExecutionDirectory source={directory} controllerSessionId={controller}/>}</>}
         </section>}
     </aside>}
   </section>

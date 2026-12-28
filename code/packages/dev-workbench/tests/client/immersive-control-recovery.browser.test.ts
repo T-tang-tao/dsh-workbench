@@ -376,7 +376,7 @@ it.skipIf(!existsSync(browser))('clears and releases old worker on immersive tas
         canCreateScenarioTicket: () => false,
         notify: () => {},
       }
-      const retained = [], released = []
+      const retained = [], released = [], binds = []; let draft = ""
       const sessions = {
         retain: id => {
           retained.push(id)
@@ -393,9 +393,9 @@ it.skipIf(!existsSync(browser))('clears and releases old worker on immersive tas
         readWorkspace: () => Promise.resolve({ projects: [{ id: 'P', name: 'Project P' }, { id: 'Q', name: 'Project Q' }], selectedProjectId: 'P' }),
         readTickets: () => Promise.resolve([{ status: 'IN_PROGRESS', links: [{ kind: 'work', id: W }] }]),
         sessions,
-        bindController: (_, sessionId) => Promise.resolve(sessionId),
+        bindController: (_, sessionId) => { binds.push(sessionId); return Promise.resolve(sessionId) },
         SessionProvider: ({ session, children }) => <section data-session={session.sessionId}>{children}</section>,
-        renderConversation: () => <span>native conversation</span>,
+        renderConversation: () => <textarea data-native-composer defaultValue={draft} onInput={e => { draft = e.currentTarget.value }}/>,
         preferredProject: () => 'P',
         rememberProject: () => {},
         preferredWork: () => W,
@@ -467,6 +467,22 @@ it.skipIf(!existsSync(browser))('clears and releases old worker on immersive tas
         const resultFirst = Boolean(document.querySelector('.sa-result-summary')?.compareDocumentPosition(document.querySelector('.sa-trace')) & Node.DOCUMENT_POSITION_FOLLOWING)
         const singleProjectSelector = document.querySelectorAll('select[aria-label="当前项目"]').length === 1
           && document.querySelectorAll('.sa-project-select, select[aria-label="切换项目"]').length === 0
+        capturedOpenConversation(CTRL)
+        await until('draft-controller-open', () => visible() === CTRL && document.querySelector('[data-native-composer]'))
+        const composer = document.querySelector('[data-native-composer]')
+        composer.value = 'unsent T1 draft with a reference'; composer.dispatchEvent(new Event('input', {bubbles:true}))
+        const beforeSwitch = binds.length
+        taskBtn('Task Two').click()
+        await until('draft-task-two-selected', () => store.snapshot().selectedTicketId === 'T-2')
+        await pause(60)
+        const draftHiddenOnSwitch = visible() === null && !document.querySelector('[data-native-composer]') && released.includes(CTRL) && binds.length === beforeSwitch
+        const warnsBeforeReopen = document.querySelector('.twb-progress-chat').textContent.includes('草稿')
+        taskBtn('Task One').click()
+        await until('draft-task-one-restored', () => store.snapshot().selectedTicketId === 'T-1')
+        const noAutoOpenOnReturn = visible() === null && binds.length === beforeSwitch
+        capturedOpenConversation(CTRL)
+        await until('draft-explicit-reopen', () => visible() === CTRL && document.querySelector('[data-native-composer]'))
+        const originalDraftPreserved = document.querySelector('[data-native-composer]').value === 'unsent T1 draft with a reference' && binds.length === beforeSwitch + 1 && binds.every(id => id === CTRL)
         execBtn().click()
         await until('open-worker-1', () => visible() === W1)
         const openedW1 = visible() === W1 && !retained.includes(W1) && !document.querySelector('[data-session]')
@@ -632,6 +648,7 @@ it.skipIf(!existsSync(browser))('clears and releases old worker on immersive tas
         document.querySelector('#result').textContent = JSON.stringify({
           singleProjectSelector,
           resultFirst,
+          draftHiddenOnSwitch, warnsBeforeReopen, noAutoOpenOnReturn, originalDraftPreserved,
           openedW1,
           releasedBeforeStoreResolve,
           staleRejectedWhilePending,
@@ -662,6 +679,7 @@ it.skipIf(!existsSync(browser))('clears and releases old worker on immersive tas
     expect(JSON.parse(raw!)).toEqual({
       singleProjectSelector: true,
       resultFirst: true,
+      draftHiddenOnSwitch: true, warnsBeforeReopen: true, noAutoOpenOnReturn: true, originalDraftPreserved: true,
       openedW1: true,
       releasedBeforeStoreResolve: true,
       staleRejectedWhilePending: true,

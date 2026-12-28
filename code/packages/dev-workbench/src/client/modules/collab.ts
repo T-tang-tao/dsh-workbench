@@ -94,8 +94,10 @@ export function pendingTodos(inputs: readonly PendingTicketInput[], now: number,
       const actionKey = item.nextAction?.kind==='start'?'start':item.nextAction?.kind==='review'?'review':item.nextAction?.kind==='approve'?'approval':item.nextAction?.kind==='provide-context'?'human':item.waitingOn??''
       const label = item.status === 'PAUSED' || item.nextAction?.kind==='resume' ? '等你恢复' : item.pendingApprovals > 0 ? '等你审批' : item.nextAction?.kind==='retry' ? '异常待处理' : WAITING_LABEL[actionKey] ?? '等你处理'
       const waitText = wait.minutes === null ? '按最近更新时间：—'
-        : wait.overdue ? `按最近更新时间：已等待 ${wait.hours} 小时 · 超时` : `按最近更新时间：${wait.minutes} 分钟`
+        : wait.overdue ? `按最近更新时间：${wait.hours} 小时前` : `按最近更新时间：${wait.minutes} 分钟前`
       return {
+        critical: item.pendingApprovals>0 || ['BLOCKED','FAILED'].includes(item.status??''),
+        attentionVersion: Number.isInteger(item.revision) ? JSON.stringify([item.revision,item.status,item.waitingOn,item.pendingApprovals,item.nextAction?.kind]) : undefined,
         actionLabel: item.status === 'PAUSED' || item.nextAction?.kind==='resume' ? '查看恢复条件' : item.pendingApprovals > 0 ? '查看审批' : item.nextAction?.kind==='retry'?'查看重试条件':WAITING_ACTION[actionKey] ?? '查看任务',
         id: item.ticketId,
         title: item.title,
@@ -116,6 +118,11 @@ export function pendingTodos(inputs: readonly PendingTicketInput[], now: number,
 export type AttentionTodo = Omit<CockpitTodo,'source'> & {
   source: CockpitTodo['source'] | 'ticket' | 'work'
   actionLabel?: string
+  /** Read-only identity of the actual actionable version, not the polling time. */
+  attentionVersion?: string
+  deferKey?: string
+  critical?: boolean
+  dueAt?: string
   workRevision?: number
   ticketIds?: string[]
   planIds?: string[]
@@ -207,9 +214,15 @@ export function unifiedAttentionTodos(inputs:readonly PendingTicketInput[],works
     if(!reasons.length)continue
     const recovery=['blocked','failed'].includes(work.status)||ticket.tickets.some(item=>['FAILED','BLOCKED','PAUSED'].includes(item.status))
     const onlyStart=reasons.every(reason=>reason==='等你启动')
+    const dueTime=work.dueAt?Date.parse(work.dueAt):NaN
+    const critical=recovery||ticket.tickets.some(item=>item.critical)||['high','urgent'].includes(work.priority)||(Number.isFinite(dueTime)&&dueTime<=now+24*60*60*1000)
+    const attentionVersion = Number.isInteger(work.revision) ? JSON.stringify([work.revision,work.status,work.priority,work.dueAt??null,critical, ticket.tickets.map(item=>[item.id,item.attentionVersion]).sort(),plans.map(plan=>[plan.planId,plan.revision]).sort(),decisions.map(item=>[item.decisionId,item.artifactRevision,item.artifactVersion]).sort()]) : undefined
+    // Only an unstarted, independently ready Work with no actual deadline,
+    // high risk, linked request or pending review is eligible for local deferral.
+    const deferKey = onlyStart&&work.status==='ready'&&!latest.some(item=>item.projectId===projectId&&item.workIds?.includes(work.workId))&&!plans.length&&!decisions.length&&!work.dueAt&&['low','normal'].includes(work.priority)&&attentionVersion ? JSON.stringify([projectId,work.workId,attentionVersion]) : undefined
     output.push({id:work.workId,title:work.title,projectId,projectName:projectName(projectId),source:'work',sourceLabel:'工作',
       module:recovery?'异常与恢复':onlyStart?'等你启动':reasons[0],status:work.status,priority:'',at:work.updatedAt,atLabel:'工作更新',section:'work-center',
-      actionLabel:plans.length&&!ticket.taskIds.length&&!decisions.length?'查看工作计划':'查看工作',workRevision:work.revision,
+      attentionVersion,deferKey,critical,dueAt:work.dueAt,actionLabel:plans.length&&!ticket.taskIds.length&&!decisions.length?'查看工作计划':'查看工作',workRevision:work.revision,
       ticketIds:ticket.taskIds,planIds:[...new Set(plans.map(plan=>plan.planId))],planTarget:plans.length===1?{workId:work.workId,workRevision:work.revision,planId:plans[0].planId,planRevision:plans[0].revision}:undefined,artifactDecisionIds:[...new Set(decisions.map(item=>item.decisionId))],reasons:[...new Set(reasons)]})
   }
   return output

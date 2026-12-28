@@ -172,11 +172,12 @@ describe('REQ-006 待决纳入判定', () => {
   it('AC-002 worker 不纳入', () => {
     expect(pendingTodos([{ ...base, waitingOn: 'worker' }], 0, () => 'P1')).toEqual([])
   })
-  it('AC-003 30 小时超时并标注按最近更新时间', () => {
+  it('AC-003（项目推进新版契约）最近更新 30 小时前不冒充等待时长或实际超时', () => {
     const now = Date.parse('2026-01-02T06:00:00Z')
     const rows = pendingTodos([{ ...base, waitingOn: 'review' }], now, () => 'P1')
     expect(rows[0].atLabel).toContain('30 小时')
-    expect(rows[0].atLabel).toContain('超时')
+    expect(rows[0].atLabel).not.toContain('超时')
+    expect(rows[0].atLabel).not.toContain('已等待')
     expect(rows[0].atLabel).toContain('按最近更新时间')
   })
   it('边界：同一 Ticket 只产一条；缺失时间不超时', () => {
