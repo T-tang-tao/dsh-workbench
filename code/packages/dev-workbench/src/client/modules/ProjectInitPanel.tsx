@@ -3,7 +3,7 @@ import { AlertTriangle, Bot, Check, Circle, GitBranch, LoaderCircle, RefreshCw, 
 import type { AgentServices } from '../agent.js'
 import { sendSessionMessage } from '../agent.js'
 import type { CodeAcquisition, ProjectInitDocsSource, ProjectInitDraft, ProjectInitDraftPatch, ProjectInitGitPolicy, ProjectInitMode, ProjectInitPlan, ProjectInitProgress, ProjectInitRemoteLayout, ProjectInitResult } from '../../shared/api.js'
-import type { WorkbenchStore } from '../store.js'
+import { canComposeProjectInitialization, canCancelProjectInitialization, type WorkbenchStore } from '../store.js'
 import { Badge, Field } from '../ui.js'
 
 const SOURCE_LABELS = {
@@ -253,9 +253,20 @@ export function ProjectInitPanel({ store, services, sessionId, immersive = false
     </div>
   }
 
-  const canEdit = !!plan && !planStale && status?.state === 'prepared' && !session.executing && !planInvalidated && working === ''
+  const canCompose = canComposeProjectInitialization(session)
+  const currentSession = () => {
+    const live=store.getSnapshot().projectInit
+    return live?.initId===session.initId&&live.sessionId===session.sessionId?live:undefined
+  }
+  const requireCompose = () => {
+    const live=currentSession()
+    if(live&&canComposeProjectInitialization(live))return true
+    setLocalError('当前会话状态不可操作，请先重新核对。')
+    return false
+  }
+  const canEdit = canCompose && !!plan && !planStale && status?.state === 'prepared' && !session.executing && !planInvalidated && working === ''
   const canRetract = !!status?.plan
-  const executable = !!plan && canConfirmInitDefaults(plan, acceptedDefaultsDigest) && !!status && !planStale && !session.executing && !planInvalidated && !session.planEditsDirty && working === '' && !plan.blockingIssues.length && status.state === 'prepared'
+  const executable = canCompose && !!plan && canConfirmInitDefaults(plan, acceptedDefaultsDigest) && !!status && !planStale && !session.executing && !planInvalidated && !session.planEditsDirty && working === '' && !plan.blockingIssues.length && status.state === 'prepared'
   const editDraft = (patch: ProjectInitDraftPatch) => store.editProjectInitPlan(session.initId, patch)
   const schemeFacts = (next?: ProjectInitProgress): string => {
     const planDigest = next?.plan?.planDigest || next?.planDigest || ''
@@ -266,6 +277,7 @@ export function ProjectInitPanel({ store, services, sessionId, immersive = false
     setAdjustWatch({ initId: session.initId, digest: currentDigest, at: Date.now() })
   }
   const applyEdits = async () => {
+    if(!requireCompose())return
     setWorking('apply'); setLocalError(''); setLocalNotice('')
     try {
       const applied = await store.applyProjectInitPlanEdits(session.initId)
@@ -275,7 +287,7 @@ export function ProjectInitPanel({ store, services, sessionId, immersive = false
     finally { setWorking('') }
   }
   const sendAdjustment = async (text = adjustment.trim()) => {
-    if (!text) return
+    if (!text || !requireCompose()) return
     setWorking('adjust'); setLocalError(''); setLocalNotice('')
     try {
       await sendSessionMessage(services, session.sessionId, `请先不要执行初始化。我要调整当前方案：\n${text}\n请更新确认项并重新提交初始化方案。`, { reveal: !immersive })
@@ -287,6 +299,7 @@ export function ProjectInitPanel({ store, services, sessionId, immersive = false
     finally { setWorking('') }
   }
   const analyzeOnly = async () => {
+    if(!requireCompose())return
     setWorking('analyze'); setLocalError(''); setLocalNotice('')
     try {
       await sendSessionMessage(services, session.sessionId, '请仅继续分析当前项目初始化方案，不要创建目录、下载代码、初始化 Git 或执行任何写操作；请明确列出仍需用户决定的事项。', { reveal: !immersive })
@@ -308,6 +321,8 @@ export function ProjectInitPanel({ store, services, sessionId, immersive = false
     await sendAdjustment(text)
   }
   const cancel = async () => {
+    const live=currentSession()
+    if(!live||!canCancelProjectInitialization(live)){setLocalError('当前会话状态不可取消，请先重新核对。');return}
     setWorking('cancel'); setLocalError(''); setLocalNotice('')
     try {
       store.clearError()
@@ -406,7 +421,7 @@ export function ProjectInitPanel({ store, services, sessionId, immersive = false
     {!!state.error && <div className="twb-alert" role="alert"><strong>操作失败</strong><p>{state.error}</p></div>}
     {localError && <div className="twb-alert" role="alert"><strong>操作失败</strong><p>{localError}</p></div>}
     {localNotice && <p className="twb-init-notice" role="status">{localNotice}</p>}
-    {adjusting && !terminal(status?.state) && <section className="twb-init-adjust"><label htmlFor={`project-init-adjust-${session.initId}`}>要调整什么？</label><textarea id={`project-init-adjust-${session.initId}`} rows={4} value={adjustment} placeholder="例如：文档目录独立管理；先不拉取代码；调整项目名称或目录。" onChange={event => setAdjustment(event.target.value)} /><div><button disabled={!adjustment.trim() || working === 'adjust'} onClick={() => { void sendAdjustment() }}><Send size={14} />{working === 'adjust' ? '正在发送…' : '发送调整意见'}</button><button disabled={working === 'adjust'} onClick={() => setAdjusting(false)}>收起</button></div></section>}
+    {adjusting && canCompose && <section className="twb-init-adjust"><label htmlFor={`project-init-adjust-${session.initId}`}>要调整什么？</label><textarea id={`project-init-adjust-${session.initId}`} rows={4} value={adjustment} placeholder="例如：文档目录独立管理；先不拉取代码；调整项目名称或目录。" onChange={event => setAdjustment(event.target.value)} /><div><button disabled={!adjustment.trim() || working === 'adjust'} onClick={() => { void sendAdjustment() }}><Send size={14} />{working === 'adjust' ? '正在发送…' : '发送调整意见'}</button><button disabled={working === 'adjust'} onClick={() => setAdjusting(false)}>收起</button></div></section>}
 
     </div>
     <div className="twb-init-footer">
@@ -415,10 +430,10 @@ export function ProjectInitPanel({ store, services, sessionId, immersive = false
         已核对并接受当前方案的 {pendingDecisions.length} 项待定默认值
       </label>}
       <div className="twb-init-actions">
-      <button className="twb-primary twb-init-execute" aria-label="确认并初始化" title={session.planEditsDirty ? '请先点击「应用修改」' : undefined} disabled={!executable} onClick={() => { if (plan && status) void store.executeProjectInit(session.initId, plan.planDigest, status.expectedRevision, acceptedDefaultsDigest) }}>{working === 'apply' ? <><LoaderCircle size={15} className="twb-init-spin" />正在应用修改…</> : session.planEditsDirty ? <><AlertTriangle size={15} />先应用修改</> : session.executing || status?.state === 'running' ? <><LoaderCircle size={15} className="twb-init-spin" />正在初始化…</> : status?.state === 'completed' ? <><Check size={15} />已完成</> : status?.state === 'cancelled' ? <><X size={15} />已取消</> : <><Check size={15} />确认并初始化</>}</button>
-      <button disabled={session.executing || working !== '' || terminal(status?.state)} title={terminal(status?.state) ? '会话已结束，不能再向 Agent 发送消息' : undefined} onClick={() => setAdjusting(value => !value)}><RefreshCw size={14} />调整方案</button>
-      <button disabled={session.executing || working !== '' || terminal(status?.state)} title={terminal(status?.state) ? '会话已结束，不能再向 Agent 发送消息' : undefined} onClick={() => { void analyzeOnly() }}><Bot size={14} />{working === 'analyze' ? '正在发送…' : '仅分析'}</button>
-      <button className="twb-danger" disabled={session.executing || working === 'cancel' || terminal(status?.state)} onClick={() => { void cancel() }}><Square size={13} />{working === 'cancel' ? '正在取消…' : '取消初始化'}</button>
+      <button className="twb-primary twb-init-execute" aria-label="确认并初始化" title={session.planEditsDirty ? '请先点击「应用修改」' : undefined} disabled={!executable} onClick={() => { if (plan && status && requireCompose()) void store.executeProjectInit(session.initId, plan.planDigest, status.expectedRevision, acceptedDefaultsDigest) }}>{working === 'apply' ? <><LoaderCircle size={15} className="twb-init-spin" />正在应用修改…</> : session.planEditsDirty ? <><AlertTriangle size={15} />先应用修改</> : session.executing || status?.state === 'running' ? <><LoaderCircle size={15} className="twb-init-spin" />正在初始化…</> : status?.state === 'completed' ? <><Check size={15} />已完成</> : status?.state === 'cancelled' ? <><X size={15} />已取消</> : <><Check size={15} />确认并初始化</>}</button>
+      <button disabled={session.executing || working !== '' || !canCompose} title={!canCompose ? '当前状态不可向 Agent 发送消息' : undefined} onClick={() => setAdjusting(value => !value)}><RefreshCw size={14} />调整方案</button>
+      <button disabled={session.executing || working !== '' || !canCompose} title={!canCompose ? '当前状态不可向 Agent 发送消息' : undefined} onClick={() => { void analyzeOnly() }}><Bot size={14} />{working === 'analyze' ? '正在发送…' : '仅分析'}</button>
+      <button className="twb-danger" disabled={session.executing || working === 'cancel' || !canCancelProjectInitialization(session)} onClick={() => { void cancel() }}><Square size={13} />{working === 'cancel' ? '正在取消…' : '取消初始化'}</button>
       </div>
     </div>
   </div>

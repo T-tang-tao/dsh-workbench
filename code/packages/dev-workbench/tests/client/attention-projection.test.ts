@@ -85,3 +85,17 @@ it('keeps other verified rows but marks conflicting same-revision snapshots part
  read=settleProjectRead(read,'scope',1,'P',{rows:[a,{...a,status:'PAUSED'},b]})
  expect(projectAttentionSnapshot(read)).toMatchObject({complete:false,unknown:['P'],rows:[{ticketId:'B'}]})
 })
+
+it('allows local deferral only for exact unstarted noncritical Work; revised or actual deadlines cannot retain the key',()=>{
+ const ready=work('W','P',{status:'ready',priority:'normal'})
+ const project=(value:Work,rows:PendingTicketInput[]=[])=>unifiedAttentionTodos(rows,[{projectId:'P',work:value}],now,names)[0]
+ const first=project(ready)
+ expect(first.deferKey).toBeTruthy()
+ expect(project({...ready,revision:8}).deferKey).not.toEqual(first.deferKey)
+ expect(project({...ready,priority:'urgent'}).deferKey).toBeUndefined()
+ expect(project({...ready,dueAt:'2026-12-28T01:00:00Z'})).toMatchObject({critical:true,dueAt:'2026-12-28T01:00:00Z'})
+ expect(project({...ready,dueAt:'2026-12-28T01:00:00Z'}).deferKey).toBeUndefined()
+ expect(project({...ready,status:'blocked'}).deferKey).toBeUndefined()
+ expect(project(ready,[{...row('P','A',1,'IN_PROGRESS'),waitingOn:'none',workIds:['W']}]).deferKey).toBeUndefined()
+ expect(project({...ready,plans:[{planId:'p',workId:'W',version:1,revision:1,status:'proposed'}] as never}).deferKey).toBeUndefined()
+})

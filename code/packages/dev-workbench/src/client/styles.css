@@ -3281,3 +3281,15 @@ html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; i
 .twb-execution-directory ul { padding:0; margin:0; list-style:none; }
 .twb-execution-directory li button { width:100%; display:grid; gap:4px; padding:10px 0; text-align:start; border:0; border-block-end:1px solid var(--progress-line); background:none; color:inherit; font:inherit; overflow-wrap:anywhere; cursor:pointer; }
 .twb-execution-directory li button small { color:var(--progress-muted); }
+
+.twb-progress-chat .sa-chat-tab > .twb-controller-scope-note { flex:0 0 auto; margin:0 0 8px; font-size:12px; color:var(--progress-muted); overflow-wrap:anywhere; }
+.twb-attention-actions { display:grid; gap:4px; flex:none; }
+.twb-attention-actions button[aria-disabled=true] { opacity:.6; cursor:default; }
+.twb-deferred-attention { padding:10px var(--twb-card-pad-x); }
+
+.twb-mode-init-chat > .twb-init-history-note { flex:0 0 auto; color:var(--twb-muted); font-size:12px; padding:0 12px; margin:8px 0; }
+
+.twb-init-history-transcript { flex:1 1 0; min-height:0; min-width:0; overflow:auto; padding:12px; }
+.twb-init-history-message { margin-block:0 12px; padding:12px; border:1px solid var(--twb-border); border-radius:8px; background:var(--twb-panel); }
+.twb-init-history-message > div { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; margin-top:6px; }
+.twb-init-history-transcript > small { color:var(--twb-muted); }
