@@ -10,6 +10,7 @@ import { scenarioRegistry } from '../scenarios/builtins.js'
 import { resolveScenarioHandoffTarget } from '../scenarios/asset-handoff.js'
 import type { AgentServices } from './agent.js'
 import { WorkPlanSection } from './WorkPlanSection.js'
+import { parsePlanAttentionTarget, type PlanAttentionTarget } from './modules/collab.js'
 import { WorkRunSection } from './WorkRunSection.js'
 import { WorkArtifactSection } from './WorkArtifactSection.js'
 import { WorkUiDesignSection } from './WorkUiDesignSection.js'
@@ -153,7 +154,7 @@ export function workListGroups(works: readonly Work[], executionLinks: readonly 
     .filter(group => group.works.length > 0)
 }
 
-export function WorkCenter({ api, services, projects = [], initialWorkId, onInitialWorkOpened, workspaceRoot = '' }: { api: WorkbenchRemote; services?: AgentServices; projects?: readonly ProjectLabel[]; initialWorkId?: string; onInitialWorkOpened?: () => void; workspaceRoot?: string }) {
+export function WorkCenter({ api, services, projects = [], initialWorkId, initialPlanTarget, onInitialWorkOpened, workspaceRoot = '' }: { api: WorkbenchRemote; services?: AgentServices; projects?: readonly ProjectLabel[]; initialWorkId?: string; initialPlanTarget?: string; onInitialWorkOpened?: () => void; workspaceRoot?: string }) {
   const [remembered] = useState(() => readWorkCenterPrefs(workspaceRoot))
   const [works, setWorks] = useState<Work[]>([])
   const [executionLinks, setExecutionLinks] = useState<WorkTicketLink[]>([])
@@ -176,14 +177,17 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
   // 250ms 防抖期间也不能把上一个查询的空结果当成当前筛选结果。
   const filterPending = loadedFilterKey !== filterKey && !listError
   const [selectedId, setSelectedId] = useState(initialWorkId || remembered.selectedId)
+  const [planFocus,setPlanFocus]=useState(()=>parsePlanAttentionTarget(initialPlanTarget))
   useEffect(() => {
     writeWorkCenterPrefs(workspaceRoot, { selectedId, query, statusFilter, priorityFilter, showArchived })
   }, [workspaceRoot, selectedId, query, statusFilter, priorityFilter, showArchived])
   useEffect(() => {
     if (!initialWorkId) return
     setSelectedId(initialWorkId)
+    setPlanFocus(parsePlanAttentionTarget(initialPlanTarget))
     onInitialWorkOpened?.()
-  }, [initialWorkId, onInitialWorkOpened])
+  }, [initialWorkId, initialPlanTarget, onInitialWorkOpened])
+  useEffect(()=>setPlanFocus(current=>current?.workId===selectedId?current:undefined),[selectedId])
   const [detail, setDetail] = useState<Work | null>()
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
@@ -523,6 +527,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
         api={api}
         services={services}
         work={detailWork}
+        planFocus={planFocus?.workId===detailWork.workId?planFocus:undefined}
         projects={projects}
         onWorkUpdated={updated => {
           if (updated.workId !== detailWork.workId) return
@@ -690,7 +695,7 @@ function WorkSourceRevision({ api, work, projects }: {
   return <p className="twb-work-source-revision" role="status">{originText(work)} · {message}</p>
 }
 
-export function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated, refreshToken }: { refreshToken: number; api: WorkbenchRemote; services?: AgentServices; work: Work; projects: readonly ProjectLabel[]; onTransition: (to: WorkStatus, reason: string) => Promise<void>; onWorkUpdated: (work: Work) => void }) {
+export function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated, refreshToken, planFocus }: { planFocus?: PlanAttentionTarget; refreshToken: number; api: WorkbenchRemote; services?: AgentServices; work: Work; projects: readonly ProjectLabel[]; onTransition: (to: WorkStatus, reason: string) => Promise<void>; onWorkUpdated: (work: Work) => void }) {
   const [target, setTarget] = useState<WorkStatus | ''>('')
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
@@ -889,7 +894,7 @@ export function WorkDetail({ api, services, work, projects, onTransition, onWork
         aria-pressed={area === label} onClick={() => setArea(label)}>{label}</button>)}
     </div>
     <div hidden={area !== '计划'} aria-label="计划" role="region">
-    <WorkPlanSection api={api} work={work} readOnly={readOnly} onWorkUpdated={onWorkUpdated} refreshToken={refreshToken + ticketRefresh} />
+    <WorkPlanSection api={api} work={work} focusTarget={planFocus} readOnly={readOnly} onWorkUpdated={onWorkUpdated} refreshToken={refreshToken + ticketRefresh} />
     </div>
     <div hidden={area !== '运行'} aria-label="运行" role="region">
     {ticketActivityText(ticketLinks)&&<p className="twb-muted" role="status">工作记录状态与关联任务单执行状态分别保留。任务单执行记录请打开上方关联任务单或在 Agent 中心 · 执行记录查看；下方仅是本 Work 自身的执行账。</p>}

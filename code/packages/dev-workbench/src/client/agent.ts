@@ -155,6 +155,10 @@ export interface SuperagentProjectService {
     ticketId: string
     projectId: string
     title: string
+    status?: import('../superagent/shared/api.ts').TicketView['status']
+    revision?: number
+    workIds?: string[]
+    nextAction?: { kind: string; label: string; detail?: string }
     waitingOn?: string
     pendingApprovals: number
     updatedAt: string

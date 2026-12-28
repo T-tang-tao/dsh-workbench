@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import type { WorkPlanStatus, StepStatus, Work, PlanTransitionRequest, StepTransitionRequest } from '../shared/api.js'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
@@ -6,6 +6,7 @@ import { errorText, value, type WorkbenchRemote } from './api.js'
 import { PLAN_STATUS_LABEL, NODE_STATUS_LABEL, STAGE_LABEL, STATUS_LABEL } from '../superagent/client/labels.js'
 import type { StageName, TicketStatus } from '../superagent/shared/api.js'
 import { Badge, formatTime, WorkReasonDialog, type Tone } from './ui.js'
+import { planAttentionState, type PlanAttentionTarget } from './modules/collab.js'
 
 const planLabels: Record<WorkPlanStatus, string> = {
   draft: '草稿', proposed: '待审核', accepted: '已批准', active: '执行中',
@@ -20,7 +21,7 @@ const planTone = (status: WorkPlanStatus): Tone => status === 'active' || status
 const stepTone = (status: StepStatus): Tone => status === 'succeeded' || status === 'skipped' ? 'green' : status === 'running' || status === 'ready' ? 'blue' : status === 'blocked' || status === 'failed' ? 'red' : status === 'waiting_human' ? 'amber' : 'gray'
 const parseLines = (text: string) => text.split(/\n|;/).map(item => item.trim()).filter(Boolean)
 
-export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated, refreshToken = 0 }: { api: WorkbenchRemote; work: Work; readOnly?: boolean; onWorkUpdated: (work: Work) => void; refreshToken?: number }) {
+export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated, refreshToken = 0, focusTarget }: { focusTarget?: PlanAttentionTarget; api: WorkbenchRemote; work: Work; readOnly?: boolean; onWorkUpdated: (work: Work) => void; refreshToken?: number }) {
   const [creatingPlan, setCreatingPlan] = useState(false)
   const [planGoal, setPlanGoal] = useState(work.goal)
   const [planCriteria, setPlanCriteria] = useState('')
@@ -31,7 +32,11 @@ export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated, re
   const [disposition, setDisposition] = useState<PlanTransitionRequest['runtimeDisposition']>()
   const needsDisposition = !!change && !('stepId' in change) && change.to === 'superseded' &&
     work.steps.some(step => step.planId === change.planId && ['assigned', 'running', 'waiting_human', 'reviewing'].includes(step.status))
-  const stale = change?.expectedWorkRevision !== work.revision
+  const changedPlan = change ? work.plans.find(plan=>plan.planId===change.planId&&plan.workId===work.workId) : undefined
+  const stale = Boolean(change && (change.workId!==work.workId || change.expectedWorkRevision!==work.revision || !changedPlan ||
+    ('stepId' in change ? changedPlan.revision!==change.expectedPlanRevision ||
+      !work.steps.some(step=>step.stepId===change.stepId&&step.planId===change.planId&&step.revision===change.expectedRevision)
+      : changedPlan.revision!==change.expectedRevision)))
   const openChange = (target: NonNullable<typeof change>) => {
     if (readOnly || saving) return
     setReason(''); setDisposition(undefined); setPlanError(''); setChange(target)
@@ -65,6 +70,18 @@ export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated, re
   }, [api, work.workId, legacyKey])
 
   const plans = work.plans ?? []
+  const focusState=focusTarget?planAttentionState(work,focusTarget):undefined
+  const focusedPlan=useRef<HTMLElement|null>(null)
+  const consumedFocus=useRef('')
+  useLayoutEffect(()=>{
+    if(!focusTarget||focusState!=='current'||!focusedPlan.current)return
+    const key=JSON.stringify(focusTarget)
+    if(consumedFocus.current===key)return
+    consumedFocus.current=key
+    focusedPlan.current.focus()
+    focusedPlan.current.scrollIntoView({block:'nearest'})
+  },[focusTarget,focusState])
+
   const steps = work.steps ?? []
   const openPlanExists = plans.some(plan => ['draft', 'proposed', 'accepted', 'active'].includes(plan.status))
 
@@ -142,11 +159,12 @@ export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated, re
     finally { setSaving(false) }
   }
   return <section className="twb-work-plans">
+    {focusState==='stale' && <p role="status">计划版本已更新，请核对当前计划后再决定。</p>}
     {change && <WorkReasonDialog className="twb-work-plan-transition" titleId="twb-plan-transition-title"
       title={'stepId' in change ? '步骤：' + stepLabels[change.to] : '计划：' + planLabels[change.to]} reason={reason} saving={saving}
       blocked={stale || readOnly || (needsDisposition && !disposition)} error={planError} onReason={setReason} onClose={() => setChange(undefined)} onSubmit={submitChange}>
       {needsDisposition && <label className="twb-work-form-field">活动执行处理<select value={disposition || ''} disabled={saving} onChange={event => setDisposition(event.target.value as PlanTransitionRequest['runtimeDisposition'])}><option value="">请选择</option><option value="continue_active_runs">继续活动执行</option><option value="stop_and_replan">记录停止重规划（不立即停止）</option></select></label>}
-      {stale && <p role="alert">工作修订已变化，请重开。</p>}
+      {stale && <p role="alert">工作或计划修订已变化，请重开。</p>}
     </WorkReasonDialog>}
     <div className="twb-work-plans-heading">
       <div><h3>Work 自有计划与步骤</h3><p>与关联任务单的只读计划分开管理；步骤完成由验收记录确认。</p></div>
@@ -164,7 +182,7 @@ export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated, re
         const planSteps = steps.filter(step => step.planId === plan.planId).sort((a, b) => a.order - b.order)
         const canEditSteps = plan.status === 'draft'
         const canSetReady = plan.status === 'active' && work.activePlanId === plan.planId
-        return <article className="twb-work-plan-card" key={plan.planId}>
+        return <article className="twb-work-plan-card" key={plan.planId} tabIndex={focusTarget?.planId===plan.planId?-1:undefined} ref={focusTarget?.planId===plan.planId?focusedPlan:undefined}>
           <div className="twb-work-plan-card-heading">
             <div><strong>计划 v{plan.version}</strong><small>{plan.planId}</small></div>
             <Badge tone={planTone(plan.status)}>{planLabels[plan.status]}</Badge>
