@@ -3293,3 +3293,20 @@ html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; i
 .twb-init-history-message { margin-block:0 12px; padding:12px; border:1px solid var(--twb-border); border-radius:8px; background:var(--twb-panel); }
 .twb-init-history-message > div { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; margin-top:6px; }
 .twb-init-history-transcript > small { color:var(--twb-muted); }
+
+/* The first visit is a real entry state, not the legacy two-column blank canvas. */
+.twb-progress.twb-progress-entry { display:flex; flex-direction:column; gap:24px; align-items:stretch; padding:clamp(20px,4vw,48px); min-height:100%; box-sizing:border-box; height:auto; overflow:auto; }
+.twb-progress-entry-main { max-width:720px; padding:clamp(20px,4vw,36px); border:1px solid var(--progress-line); border-radius:12px; background:var(--progress-bg); }
+.twb-progress-entry-heading h1 { margin:0 0 14px; font-size:24px; line-height:1.25; }
+.twb-progress-entry-main h2 { margin:0 0 8px; font-size:18px; font-weight:600; }
+.twb-progress-entry-project { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 18px; font-size:13px; color:var(--progress-muted); }
+.twb-progress-entry-project select { min-width:0; max-width:100%; min-height:40px; padding:6px 10px; border:1px solid var(--progress-line); border-radius:8px; color:inherit; background:var(--progress-bg); font:inherit; }
+.twb-progress-entry-copy { margin:0 0 20px; color:var(--progress-muted); font-size:14px; line-height:1.6; }
+.twb-progress-entry-actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.twb-progress-entry-actions button { min-height:44px; padding:8px 14px; border:1px solid var(--progress-line); border-radius:8px; background:var(--progress-bg); color:inherit; font:inherit; cursor:pointer; }
+.twb-progress-entry-actions .twb-progress-entry-primary { color:var(--dsw-alias-label-primary-foreground,#fff); background:var(--dsw-alias-button-primary-fill,#2563eb); border-color:transparent; }
+.twb-progress-entry-actions button:focus-visible { outline:2px solid var(--twb-primary,#2563eb); outline-offset:2px; }
+.twb-progress-entry > .twb-progress-list { border:0; padding:0; max-width:720px; max-height:none; overflow:visible; }
+.twb-progress-entry > .twb-progress-list:empty { display:none; }
+.twb-progress-init-history > summary { padding:10px 0; font-size:13px; cursor:pointer; color:var(--progress-muted); }
+@media(max-width:720px){.twb-progress.twb-progress-entry{padding:16px;gap:16px}.twb-progress-entry-main{padding:20px}.twb-progress-entry-actions button{width:100%}}
