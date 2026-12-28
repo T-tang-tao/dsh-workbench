@@ -4,7 +4,9 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { boardStats, stageProgress } from '../../src/superagent/host/board.ts'
 import type { NextAction, TaskWorkflow, TicketView, WorkflowNode } from '../../src/superagent/shared/api.ts'
-import { nextStageNode, TaskActions, WorkflowTree } from '../../src/superagent/client/BoardPanel.tsx'
+import type { SuperagentSnapshot, SuperagentStore } from '../../src/superagent/client/store.ts'
+import type { SuperagentServices } from '../../src/superagent/client/session.ts'
+import { SuperagentBoard, nextStageNode, TaskActions, WorkflowTree } from '../../src/superagent/client/BoardPanel.tsx'
 
 function ticket(id: string, status: TicketView['status'], stages: TicketView['stages']): TicketView {
   return {
@@ -84,6 +86,139 @@ describe('board header entry points', () => {
 
     expect(header).toContain('aria-label="打开团队运行设置"')
     expect(header).toContain('onClick={openPolicy}')
+  })
+
+  function boardFixture() {
+    const taskOne: TaskWorkflow = {
+      ...workflow('READY', { kind: 'start', label: '开始分析', detail: '等待启动' }),
+      stats: { stagesPassed: 0, stagesTotal: 6, participantAgents: 1, runningWorkers: 0 },
+      ticket: { ...ticket('SA-1', 'READY', [{ name: 'analysis', status: 'READY' }]), title: '当前工作执行单 A' },
+    }
+    const taskTwo: TaskWorkflow = {
+      ...workflow('IN_PROGRESS', { kind: 'wait', label: '等待执行', detail: '执行中' }),
+      stats: { stagesPassed: 0, stagesTotal: 6, participantAgents: 1, runningWorkers: 1 },
+      ticket: { ...ticket('SA-2', 'IN_PROGRESS', [{ name: 'analysis', status: 'RUNNING' }]), title: '当前工作执行单 B' },
+    }
+    const project = { id: 'p', name: '示例项目', projectRoot: '/p' }
+    const snapshot: SuperagentSnapshot = {
+      projectId: 'p',
+      selectedTicketId: 'SA-1',
+      tickets: [taskOne.ticket, taskTwo.ticket],
+      loading: false,
+      creating: false,
+      realtime: 'polling',
+      workspace: {
+        workspaceRoot: '/ws',
+        selectedProjectId: 'p',
+        projects: [project],
+        agents: [],
+        workbenchAvailable: true,
+        capabilities: {
+          roleModelOverride: false,
+          orchestratorModelInheritance: false,
+          autoPush: false,
+          autoMerge: false,
+          projectWorkerLimit: false,
+        },
+        maxConcurrentWorkers: 1,
+      },
+      workflow: {
+        project,
+        autonomy: 'confirm',
+        orchestratorSessionId: 'sa-orchestrator-p',
+        revision: 1,
+        updatedAt: '2026-01-01T00:00:00Z',
+        tasks: [taskOne, taskTwo],
+      },
+      board: {
+        project,
+        autonomy: 'confirm',
+        orchestratorSessionId: 'sa-orchestrator-p',
+        revision: 1,
+        updatedAt: '2026-01-01T00:00:00Z',
+        tickets: [],
+        tasks: [taskOne, taskTwo],
+        stats: { total: 2, running: 1, queued: 0, review: 0, blocked: 0, paused: 0, completed: 0, attention: 0 },
+      },
+    }
+    const store = {
+      subscribe: () => () => undefined,
+      snapshot: () => snapshot,
+      selectionGeneration: () => 1,
+      projectGuard: () => () => true,
+      canCreateScenarioTicket: () => true,
+      connect: async () => undefined,
+      refresh: async () => undefined,
+      select: async () => undefined,
+      attachSession: async () => undefined,
+    } as unknown as SuperagentStore
+    const services = {
+      openConversation: () => undefined,
+      openBoardTab: () => undefined,
+    } as unknown as SuperagentServices
+    return { store, services }
+  }
+
+  it('removes project-level header/sidebar/guide entries in immersive mode while keeping task switcher, refresh and controller entry', () => {
+    const { store, services } = boardFixture()
+    const markup = renderToStaticMarkup(React.createElement(SuperagentBoard, {
+      store,
+      services,
+      sessionId: 'sa-work-1f2947de-9650-4a40-af45-97e30b62b12c',
+      immersive: true,
+    }))
+
+    expect(markup).not.toContain('aria-label="切换项目"')
+    expect(markup).not.toContain('>只读审计<')
+    expect(markup).not.toContain('>新建场景任务<')
+    expect(markup).not.toContain('>运行中心<')
+    expect(markup).not.toContain('aria-label="打开团队运行设置"')
+    expect(markup).not.toContain('>运行设置<')
+    expect(markup).not.toContain('>团队运行设置<')
+    expect(markup).not.toContain('写需求')
+    expect(markup).not.toContain('写一条需求')
+
+    expect(markup).toContain('aria-label="切换任务"')
+    expect(markup).toContain('当前工作执行单 A')
+    expect(markup).toContain('当前工作执行单 B')
+    expect(markup).toContain('aria-label="刷新任务"')
+    expect(markup).toContain('aria-label="回到主控会话">◫</button>')
+    expect(markup).toContain('sa-autonomy')
+    expect(markup).toContain('成果与验收')
+
+    const noController = renderToStaticMarkup(React.createElement(SuperagentBoard, {
+      store,
+      services,
+      sessionId: '',
+      immersive: true,
+    }))
+    expect(noController).toContain('aria-label="回到主控会话" disabled=""')
+    expect(noController).not.toContain('>只读审计<')
+    expect(noController).not.toContain('aria-label="打开团队运行设置"')
+  })
+
+  it('preserves all project-level entries in standalone BoardPanel', () => {
+    const { store, services } = boardFixture()
+    const markup = renderToStaticMarkup(React.createElement(SuperagentBoard, {
+      store,
+      services,
+      sessionId: 'sa-orchestrator-p',
+      immersive: false,
+    }))
+
+    expect(markup).toContain('aria-label="切换项目"')
+    expect(markup).toContain('>只读审计<')
+    expect(markup).toContain('>新建场景任务<')
+    expect(markup).toContain('>运行中心<')
+    expect(markup).toContain('aria-label="打开团队运行设置"')
+    expect(markup).toContain('>运行设置<')
+    expect(markup).toContain('>团队运行设置<')
+    expect(markup).toContain('＋ 写需求')
+    expect(markup).toContain('写一条需求')
+
+    expect(markup).toContain('aria-label="切换任务"')
+    expect(markup).toContain('aria-label="刷新任务"')
+    expect(markup).toContain('aria-label="回到主控会话"')
   })
 })
 

@@ -44,25 +44,28 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
   onSelectTask?: (ticketId: string) => void
   onInspectAcceptance?: (ticketId: string, acId: string) => void
 }) {
-  const snap = useSyncExternalStore(store.subscribe, () => store.snapshot())
+  const snap = useSyncExternalStore(store.subscribe, () => store.snapshot(), () => store.snapshot())
   const [modal, setModal] = useState<string>()
   type BoardDialog = {
     kind: 'context' | 'composer' | 'audit' | 'policy' | 'scenario'
     projectId: string
     ticketId?: string
+    immersiveAtOpen: boolean
     isCurrentProject: () => boolean
   }
   const [dialog, setDialog] = useState<BoardDialog>()
   const dialogRef = useRef<BoardDialog | undefined>(undefined)
   useEffect(() => () => { dialogRef.current = undefined }, [])
   const [runCenterOpen, setRunCenterOpen] = useState(false)
+  const showRunCenter = !immersive && runCenterOpen
+  useEffect(() => { if (immersive) setRunCenterOpen(false) }, [immersive])
   const runCenterDialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = runCenterDialog.current
-    if (!runCenterOpen || !dialog || dialog.open) return
+    if (!showRunCenter || !dialog || dialog.open) return
     dialog.showModal()
     return () => { if (dialog.open) dialog.close() }
-  }, [runCenterOpen])
+  }, [showRunCenter])
   // §11 共享选中态：单一紧凑看板，一处选中收窄协作图 / 团队 / 通讯 / 任务四块。
   // 会话内内存态，不建 Context/Provider/总线，也不做双视图切换。
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
@@ -136,6 +139,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
   const scopeKey = `${workId ?? ''}:${sessionId}:${activeScopeProjectId ?? ''}`
   const [explicitSelection, setExplicitSelection] = useState<{ scopeKey: string; ticketId: string; synced: boolean }>()
   const workflow = snap.workflow
+  const autonomy = workflow?.autonomy ?? snap.board?.autonomy ?? 'confirm'
   const projectTasks = workflow?.tasks ?? snap.board?.tasks ?? []
   const tasks = workId ? projectTasks.filter(item => item.ticket.links.some(link => link.kind === 'work' && link.id === workId)) : projectTasks
   const scopedExplicit = immersive && explicitSelection?.scopeKey === scopeKey ? explicitSelection : undefined
@@ -177,9 +181,12 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
       .map(node => node.sessionId as string)
       .sort(),
   )
+  // 手动推进只有一个必要的切换入口；其他项目级操作留在独立看板。
+  const canOpenDialog = (kind: BoardDialog['kind']) => !immersive || kind === 'context' || (kind === 'policy' && autonomy === 'manual')
   const openDialog = (kind: BoardDialog['kind'], projectId: string, ticketId?: string) => {
+    if (!canOpenDialog(kind)) return
     if (store.snapshot().projectId !== projectId) return
-    const next = { kind, projectId, ticketId, isCurrentProject: store.projectGuard() }
+    const next = { kind, projectId, ticketId, immersiveAtOpen: immersive, isCurrentProject: store.projectGuard() }
     dialogRef.current = next
     setDialog(next)
   }
@@ -191,6 +198,8 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
   }
   const currentDialog = () => Boolean(dialog && dialogRef.current === dialog && dialog.isCurrentProject())
   const activeDialog = dialog && dialog.projectId === snap.projectId && dialog.isCurrentProject()
+    && canOpenDialog(dialog.kind)
+    && (dialog.kind === 'context' || dialog.immersiveAtOpen === immersive)
     && (dialog.kind !== 'context' || dialog.ticketId === activeTicketId) ? dialog.kind : undefined
   useEffect(() => {
     if (dialog && !activeDialog && dialogRef.current === dialog) {
@@ -418,7 +427,6 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
     if (!target) return
     openWorkerConversation(target, targetTask.ticket.ticketId)
   }
-  const autonomy = workflow?.autonomy ?? snap.board?.autonomy ?? 'confirm'
   const health = snap.board?.health
   // 切换项目只列工作区已登记项目；当前项目不在列表里时也补进去，否则受控 select 的
   // value 会落到别的选项上。
@@ -436,12 +444,14 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
   const toggleAutonomy = (): void => {
     const next = nextQuickAutonomy(autonomy)
     if (!next) {
-      store.notify('当前是手动模式；请打开“团队运行设置”选择自动或确认推进。')
+      if (immersive) openPolicy()
+      else store.notify('当前是手动模式；请打开“团队运行设置”选择自动或确认推进。')
       return
     }
     void store.setAutonomy(next)
   }
   const openPolicy = (): void => {
+    if (!canOpenDialog('policy')) return
     openDialog('policy', project.id)
     void store.loadPolicy()
   }
@@ -533,32 +543,34 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
             </select>
           )}
           {!immersive && (
-            <select
-              className="sa-select sa-project-select"
-              value={project.id}
-              onChange={event => switchToProject(event.target.value)}
-              aria-label="切换项目"
-              title={switching ? '正在切换项目…' : `当前项目：${project.name}`}
-              disabled={switching}
-            >
-              {projectOptions.map(item => (
-                <option key={item.id} value={item.id}>{item.name}</option>
-              ))}
-            </select>
+            <>
+              <select
+                className="sa-select sa-project-select"
+                value={project.id}
+                onChange={event => switchToProject(event.target.value)}
+                aria-label="切换项目"
+                title={switching ? '正在切换项目…' : `当前项目：${project.name}`}
+                disabled={switching}
+              >
+                {projectOptions.map(item => (
+                  <option key={item.id} value={item.id}>{item.name}</option>
+                ))}
+              </select>
+              <button className="sa-btn" onClick={() => openDialog('audit', project.id)}>只读审计</button>
+              {store.canCreateScenarioTicket() && <button className="sa-btn" onClick={() => openDialog('scenario', project.id)}>新建场景任务</button>}
+              <button className="sa-btn sa-run-center-btn" onClick={() => setRunCenterOpen(true)} title="查看项目所有执行、日志事件、资源和恢复状态">运行中心</button>
+              <button
+                className="sa-btn sa-policy-head-btn"
+                onClick={openPolicy}
+                title="配置推进、审核、并发与团队限制"
+                aria-label="打开团队运行设置"
+              >
+                <span aria-hidden="true">⚙</span>
+                <span>运行设置</span>
+              </button>
+              <button className="sa-btn sa-write-btn" onClick={() => openDialog('composer', project.id)}>＋ 写需求</button>
+            </>
           )}
-          <button className="sa-btn" onClick={() => openDialog('audit', project.id)}>只读审计</button>
-          {store.canCreateScenarioTicket() && <button className="sa-btn" onClick={() => openDialog('scenario', project.id)}>新建场景任务</button>}
-          <button className="sa-btn sa-run-center-btn" onClick={() => setRunCenterOpen(true)} title="查看项目所有执行、日志事件、资源和恢复状态">运行中心</button>
-          <button
-            className="sa-btn sa-policy-head-btn"
-            onClick={openPolicy}
-            title="配置推进、审核、并发与团队限制"
-            aria-label="打开团队运行设置"
-          >
-            <span aria-hidden="true">⚙</span>
-            <span>运行设置</span>
-          </button>
-          <button className="sa-btn sa-write-btn" onClick={() => openDialog('composer', project.id)}>＋ 写需求</button>
           <button className="sa-icon-btn" onClick={() => void store.refresh()} title="刷新" aria-label="刷新任务">↻</button>
           <button className="sa-icon-btn" onClick={() => { try { window.localStorage.removeItem(GUIDE_KEY) } catch { /* 隐私模式忽略 */ } setGuideKey(key => key + 1) }} title="查看使用引导" aria-label="查看使用引导">?</button>
           <button className="sa-icon-btn" onClick={openOrchestrator} title="回到主控会话" aria-label="回到主控会话" disabled={!controllerSession}>◫</button>
@@ -576,7 +588,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
         </p>
       )}
 
-      <BoardGuide key={guideKey} onOpenSession={openOrchestrator} onCompose={() => openDialog('composer', project.id)} />
+      <BoardGuide key={guideKey} onOpenSession={openOrchestrator} onCompose={immersive ? undefined : () => openDialog('composer', project.id)} />
 
       <div className="sa-app-body">
         <aside className="sa-side">
@@ -592,7 +604,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
           {(!visibleDraft || tasks.length > 0) && <TaskList tasks={tasks} selected={showingDraft ? '' : task?.ticket.ticketId ?? ''} onSelect={openTask} />}
           <div className="sa-side-foot">
             <AutonomySwitch autonomy={autonomy} onToggle={toggleAutonomy} />
-            <button className="sa-btn small sa-policy-btn" onClick={openPolicy} aria-label="打开团队运行设置">团队运行设置</button>
+            {!immersive && <button className="sa-btn small sa-policy-btn" onClick={openPolicy} aria-label="打开团队运行设置">团队运行设置</button>}
           </div>
         </aside>
 
@@ -773,7 +785,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
         </main>
       </div>
 
-      {runCenterOpen && (
+      {showRunCenter && (
         <dialog ref={runCenterDialog} className="sa-run-center-overlay" aria-label="运行中心" onCancel={event => { event.preventDefault(); setRunCenterOpen(false) }}>
           <RunCenter store={store} onOpenRecord={ticketId => { setRunCenterOpen(false); setModal(ticketId) }} onClose={() => setRunCenterOpen(false)} />
         </dialog>
@@ -938,7 +950,7 @@ function StageRail({ segments, passed, total, onOpen, onSelect }: {
 const GUIDE_KEY = 'dsh.superagent.board.guide.v1'
 
 /** 首次进入面板的三步引导条，可关闭；文案不替用户拍阶段。 */
-function BoardGuide({ onOpenSession, onCompose }: { onOpenSession: () => void; onCompose: () => void }) {
+function BoardGuide({ onOpenSession, onCompose }: { onOpenSession: () => void; onCompose?: () => void }) {
   const [hidden, setHidden] = useState<boolean>(() => {
     try { return window.localStorage.getItem(GUIDE_KEY) === 'hidden' } catch { return false }
   })
@@ -958,7 +970,7 @@ function BoardGuide({ onOpenSession, onCompose }: { onOpenSession: () => void; o
   }
 
   const templates = [
-    { label: '写一条需求', text: '', compose: true },
+    ...(onCompose ? [{ label: '写一条需求', text: '', compose: true }] : []),
     { label: '修一个缺陷', text: '帮我修一个缺陷：现象是…，期望是…，复现步骤…', compose: false },
     { label: '跑一轮验收', text: '帮我跑一轮验收：范围是…，重点是…', compose: false },
   ]
@@ -984,7 +996,7 @@ function BoardGuide({ onOpenSession, onCompose }: { onOpenSession: () => void; o
             <button
               key={template.label}
               className={`sa-template ${template.compose ? 'primary' : ''}`}
-              onClick={() => template.compose ? onCompose() : use(template.text)}
+              onClick={() => template.compose ? onCompose?.() : use(template.text)}
               title={template.compose ? '在弹窗里收集模块、目标、验收标准和引用上下文' : template.text}
             >
               {template.label}
