@@ -1,3 +1,4 @@
+import { checkDecisionAccess, decisionController, sendDecision, type PendingTicketDecision } from './human-decision.ts'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   BoardView, CapabilityView, CreateTicketInput, Decision, ScenarioTicketPreview, ProjectOption, ProjectPolicy, ProjectWorkflow, PromptStateView,
@@ -58,9 +59,10 @@ export interface AgentCenterService {
   retry(ticketId: string, mode: RetryMode): Promise<void>
   confirmVersionHandoff?(input: VersionHandoffInput): Promise<void>
   startReview(ticketId: string, targetKind: ReviewTargetKind): Promise<void>
-  decide(ticketId: string, decision: Decision, note: string): Promise<void>
+  pendingDecision?(detail: TicketDetailView): PendingTicketDecision | undefined
+  decide(detail: TicketDetailView, decision: Decision, note: string, replay?: boolean): Promise<void>
   /** 人工审批；decidedBy 固定 'ui'，与 SuperAgent 看板同一身份口径。 */
-  approve(ticketId: string, approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket'): Promise<void>
+  approve(ticketId: string, approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket', requestId?: string): Promise<void>
   policy(projectId: string): Promise<ProjectPolicy>
   /** 保存后重读策略，返回 Host 递增后的 revision；看板 store 停在同项目时同步它的快照。 */
   savePolicy(projectId: string, patch: Partial<ProjectPolicy>, expectedRevision: number): Promise<ProjectPolicy>
@@ -78,7 +80,10 @@ function messageOf(error: unknown): string {
 
 async function unwrap<T>(call: Promise<RemoteResult<T>>): Promise<T> {
   const result = await call
-  if (!result.ok) throw new Error(result.error.message)
+  if (!result.ok) {
+    checkDecisionAccess(result.error)
+    throw new Error(result.error.message)
+  }
   return result.value
 }
 
@@ -173,11 +178,13 @@ export function createAgentCenterService(
     async startReview(ticketId: string, targetKind: ReviewTargetKind): Promise<void> {
       await unwrap(api.startReview(ticketId, targetKind))
     },
-    async decide(ticketId: string, decision: Decision, note: string): Promise<void> {
-      await unwrap(api.decideTicket(ticketId, decision, note))
+    pendingDecision: detail => decisionController(api).getPending(detail.ticket),
+    async decide(detail: TicketDetailView, decision: Decision, note: string, replay = false): Promise<void> {
+      await sendDecision(api, detail, decision, note, replay)
     },
-    async approve(ticketId: string, approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket'): Promise<void> {
-      await unwrap(api.decideApproval(approvalId, approve, scope, 'ui'))
+    async approve(ticketId: string, approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket', requestId?: string): Promise<void> {
+      if (!api.decideApprovalV2) throw new Error('请升级工作台后重新审批。')
+      await unwrap(api.decideApprovalV2(ticketId, approvalId, approve, scope, requestId ?? crypto.randomUUID()))
     },
     async policy(projectId: string): Promise<ProjectPolicy> {
       return unwrap(api.projectPolicy(projectId))

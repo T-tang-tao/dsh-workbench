@@ -782,57 +782,44 @@ export class ExecutionIsolationManager {
   }
 
   /**
-   * 清理隔离根下的残留租约目录：
-   * - 无对应记录的目录是“创建后未落库”的孤儿，直接删除；
-   * - 记录已 released/failed 的目录是清理残留，直接删除；
-   * - leased 记录一律保留，交给恢复核验决定是否释放。
+   * The temporary root is shared by desktop profiles/Host instances. Absence
+   * in THIS store is not evidence of an orphan, including an in-flight acquire.
+   * Reconcile only exact, durable terminal lease paths; preserve unknown roots,
+   * retained outputs, and unexpected content for manual recovery.
    */
   private async cleanupOrphanLeases(): Promise<void> {
-    let buckets: string[]
-    try {
-      buckets = (await readdir(this.root, { withFileTypes: true }))
-        .filter(entry => entry.isDirectory())
-        .map(entry => entry.name)
-    } catch (error) {
-      if ((error as { code?: string }).code === 'ENOENT') return
-      throw error
-    }
-    // Preserve either naming layout for active/retained records, even when an old directory remains after a restart.
-    const protectedLeases = new Set<string>()
-    for (const item of this.store.isolations()) {
-      if (item.status !== 'leased' && !item.retainedOutputs) continue
-      const bucket = hashProject(item.projectRoot)
-      protectedLeases.add(join(bucket, item.isolationId))
-      protectedLeases.add(join(bucket, leaseSegment(item.isolationId)))
-    }
-    for (const bucket of buckets) {
-      const leasesRoot = assertPathWithin(this.root, join(this.root, bucket, 'leases'), '隔离租约根目录')
-      let entries
-      try {
-        const info = await lstat(leasesRoot)
-        if (!info.isDirectory() || info.isSymbolicLink()) continue
-        entries = await readdir(leasesRoot, { withFileTypes: true })
-      } catch {
-        continue
-      }
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue
-        if (protectedLeases.has(join(bucket, entry.name))) continue
-        const target = assertPathWithin(leasesRoot, join(leasesRoot, entry.name), '隔离租约目录')
-        // A crash may leave an unregistered Git worktree or unhanded files even without a durable record.
-        const worktree = await lstat(join(target, 'worktree')).catch(error => {
-          if (error.code === 'ENOENT') return undefined
-          throw error
-        })
-        if (worktree) continue
-        const hasOutput = async (name: string) => {
-          const path = join(target, name)
-          const info = await lstat(path).catch(error => { if (error.code === 'ENOENT') return undefined; throw error })
-          return !!info && (!info.isDirectory() || (await readdir(path)).length > 0)
+    for (const record of this.store.isolations()) {
+      if (record.status === 'leased' || record.retainedOutputs ||
+          (record.status === 'failed' && record.cleanup === 'retain-on-failure')) continue
+      await this.withLock(this.projectLocks, resolve(record.projectRoot).toLowerCase(), async () => {
+        const current = this.store.isolation(record.isolationId)
+        if (!current || current.status !== record.status || current.retainedOutputs ||
+            current.releasedAt !== record.releasedAt ||
+            (current.status === 'failed' && current.cleanup === 'retain-on-failure')) return
+        const projectBucket = join(this.root, hashProject(current.projectRoot))
+        try {
+          const target = recordedLeaseRoot(projectBucket, current)
+          for (const folder of [projectBucket, join(projectBucket, 'leases'), target]) {
+            const info = await lstat(folder)
+            if (!info.isDirectory() || info.isSymbolicLink()) return
+          }
+          // Do not recursively delete anything: preserve all unknown content and
+          // leave Git worktrees and output receipts to their verified release path.
+          const entries = await readdir(target, { withFileTypes: true })
+          if (entries.some(entry => !entry.isDirectory() ||
+              !['reports', 'test-data'].includes(entry.name))) return
+          for (const entry of entries) {
+            const path = join(target, entry.name)
+            const info = await lstat(path)
+            if (!info.isDirectory() || info.isSymbolicLink() || (await readdir(path)).length) return
+          }
+          for (const entry of entries) await rmdir(join(target, entry.name))
+          await rmdir(target)
+        } catch {
+          // Missing/replaced/busy directories are not authority to delete.
+          // Reconciliation remains idempotent and must not block Host startup.
         }
-        if (await hasOutput('reports') || await hasOutput('test-data') || await hasOutput('outputs-retention.json')) continue
-        await rm(target, { recursive: true, force: true }).catch(() => undefined)
-      }
+      })
     }
   }
 

@@ -172,6 +172,36 @@ describe('policy', () => {
 })
 
 describe('approval expiry', () => {
+  it('only one racing Git approval may grant and resume, even when a broad scope was requested', async () => {
+    let current: ApprovalRecord = {
+      approvalId: 'a', ticketId: ticket.ticketId, projectId: 'p', operation: 'git:push', policyVersion: 1,
+      status: 'pending', scope: 'once', createdAt: 'x', tool: 'git', reason: 'push',
+    }
+    const grants: unknown[] = []
+    let resumes = 0
+    const desk = new ApprovalDesk({
+      store: {
+        approval: () => current,
+        updateApproval: async (_: string, fn: (row: ApprovalRecord) => ApprovalRecord) => {
+          await Promise.resolve()
+          return current = fn(current)
+        },
+        putMandate: async (value: unknown) => { grants.push(value) },
+        appendEvent: async () => {}, updateTicket: async () => ticket, approvals: () => [current],
+      } as unknown as Store,
+      policy: { policyVersion: () => 1 } as unknown as PolicyEngine,
+      mustTicket: () => ticket, detail: () => ({} as never), deliver: async () => {},
+      resume: async () => { resumes++ },
+    })
+    const approve = () => desk.decideApproval('a', true, 'ticket', 'owner')
+    const results = await Promise.allSettled([approve(), approve(), desk.decideApproval('a', false, 'once', 'owner')])
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+    expect(grants).toHaveLength(1)
+    expect(grants[0]).toMatchObject({ scope: 'once' })
+    expect(current).toMatchObject({ status: 'approved', decidedBy: 'owner', scope: 'once' })
+    expect(resumes).toBe(1)
+  })
+
   it('expires an approval when the policy version changed before decision', async () => {
     let approval: ApprovalRecord = {
       approvalId: 'approval-stale', ticketId: 'SA-1', projectId: 'p', assignmentId: 'asg-1', sessionId: 'sa-worker',

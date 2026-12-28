@@ -1,3 +1,4 @@
+import { useDecisionEvidence } from './DecisionEvidence.tsx'
 import { redactEvidenceText } from '../../shared/evidence-redaction.js'
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import type {
@@ -31,7 +32,11 @@ export function TicketModal({ store, services, ticketId, onClose }: {
 
   useEffect(() => { void store.select(ticketId) }, [store, ticketId])
   const dialog = useDialogFocus<HTMLDivElement>()
-  useEffect(() => { setTab('overview') }, [ticketId])
+  useEffect(() => {
+    setTab('overview')
+    setDecisionNote('')
+    setFailReason('')
+  }, [ticketId, snap.projectId])
 
   const detail = snap.detail?.ticket.ticketId === ticketId ? snap.detail : undefined
   return (
@@ -73,7 +78,7 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
   const { ticket } = detail
   const [pending, setPending] = useState<'start' | 'continue' | 'pause' | 'resume' | 'cancel'>()
   const [confirmCancel, setConfirmCancel] = useState(false)
-  const pendingApprovals = detail.approvals.filter(approval => approval.status === 'pending')
+  const pendingApprovals = detail.approvals.filter(approval => approval.status === 'pending' || approval.decisionComplete === false)
   const openSession = (sessionId?: string): void => { if (sessionId) services.openConversation(sessionId) }
   // 动作必须自带 pending：之前取消没有任何进行中反馈，点了像没反应（用户反馈的“取消会卡住”）。
   const act = async (name: 'start' | 'continue' | 'pause' | 'resume' | 'cancel'): Promise<void> => {
@@ -144,13 +149,16 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
           <h3>待审批（{pendingApprovals.length}）</h3>
           {pendingApprovals.map(approval => (
             <div className="sa-approval-row" key={approval.approvalId}>
-              <span><strong>{approval.tool}</strong> {approval.reason}</span>
-              <span className="sa-approval-actions">
+              <span><strong>{approval.tool}</strong> {redactEvidenceText(approval.operation)} · {redactEvidenceText(approval.reason)}</span>
+              {approval.decisionComplete === false
+                ? <button className="sa-btn small" onClick={() => void store.decideApproval(ticket.ticketId, approval.approvalId, approval.status === 'approved', approval.requestedScope ?? 'once')}>核对原审批并补记回执</button>
+                : <span className="sa-approval-actions">
                 <button className="sa-btn small" onClick={() => void store.decideApproval(ticket.ticketId, approval.approvalId, true, 'once')}>批准一次</button>
-                <button className="sa-btn small" onClick={() => void store.decideApproval(ticket.ticketId, approval.approvalId, true, 'session')}>批准本会话</button>
-                <button className="sa-btn small" onClick={() => void store.decideApproval(ticket.ticketId, approval.approvalId, true, 'ticket')}>批准本任务</button>
+                {!approval.operation.startsWith('git:') && <>
+                <button className="sa-btn small" disabled={!approval.sessionId} onClick={() => void store.decideApproval(ticket.ticketId, approval.approvalId, true, 'session')}>批准本会话</button>
+                <button className="sa-btn small" onClick={() => void store.decideApproval(ticket.ticketId, approval.approvalId, true, 'ticket')}>批准本任务</button></>}
                 <button className="sa-btn small danger" onClick={() => void store.decideApproval(ticket.ticketId, approval.approvalId, false, 'once')}>拒绝</button>
-              </span>
+              </span>}
             </div>
           ))}
         </section>
@@ -186,9 +194,12 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
   const [deciding, setDeciding] = useState<string>()
   // 验收决策必须自成一条反馈：host 侧拒绝（如「本阶段还有未完成的计划步骤」）
   // 以前只写进 store.error，被抽屉盖住，用户看到的就是点了没反应（F19）。
-  const decide = async (decision: 'PASS' | 'NEEDS_REVIEW' | 'INCOMPLETE' | 'FAIL'): Promise<void> => {
+  const pending = store.pendingDecision(detail)
+  const review = useDecisionEvidence(detail, pending)
+  const locked = !!deciding || review.locked
+  const decide = async (decision: 'PASS' | 'NEEDS_REVIEW' | 'INCOMPLETE' | 'FAIL', replay = false): Promise<void> => {
     setDeciding(decision)
-    try { await store.decide(ticket.ticketId, decision, decisionNote) } finally { setDeciding(undefined) }
+    try { await store.decide(detail, decision, decisionNote.trim(), replay) } finally { setDeciding(undefined) }
   }
 
   return (
@@ -223,14 +234,18 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
       {ticket.status === 'REVIEW' && (
         <section className="sa-block sa-decide">
           <h3>验收决策</h3>
+          {review.evidence}
+          <button className="sa-btn" disabled={!!deciding} onClick={() => void store.select(ticket.ticketId)}>刷新验收依据</button>
+          {pending?.state === 'unknown-error' && <button className="sa-btn" disabled={!!deciding}
+            onClick={() => void decide(pending.input.decision, true)}>重试原决定（版本 {pending.input.expectedRevision}）</button>}
           <input className="sa-input" value={decisionNote} onChange={event => setDecisionNote(event.target.value)} placeholder="验收备注（退回 / 不通过时必填）" />
           {error && <p className="sa-next-error" role="alert">{error}</p>}
           <div className="sa-row">
-            <button className="sa-btn primary" disabled={Boolean(deciding)} onClick={() => void decide('PASS')}>{deciding === 'PASS' ? '验收中…' : '通过'}</button>
-            <button className="sa-btn" disabled={Boolean(deciding)} onClick={() => void decide('NEEDS_REVIEW')}>需要人工复核</button>
+            <button className="sa-btn primary" disabled={locked || review.passBlocked} onClick={() => void decide('PASS')}>{deciding === 'PASS' ? '验收中…' : '通过'}</button>
+            <button className="sa-btn" disabled={locked} onClick={() => void decide('NEEDS_REVIEW')}>需要人工复核</button>
             <button
               className="sa-btn"
-              disabled={Boolean(deciding) || !decisionNote.trim()}
+              disabled={locked || !decisionNote.trim()}
               title={decisionNote.trim() ? undefined : '退回前请写清缺什么，执行方才能按备注返工'}
               onClick={() => void decide('INCOMPLETE')}
             >
@@ -238,7 +253,7 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
             </button>
             <button
               className="sa-btn danger"
-              disabled={Boolean(deciding) || !decisionNote.trim()}
+              disabled={locked || !decisionNote.trim()}
               title={decisionNote.trim() ? undefined : '不通过前请写清原因，执行方才能按备注返工'}
               onClick={() => void decide('FAIL')}
             >

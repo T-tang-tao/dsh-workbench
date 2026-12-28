@@ -292,7 +292,8 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
     onRetry={retryMode => { if (detailTicketId) void store.retry(detailTicketId, retryMode) }}
     onConfirmHandoff={service?.confirmVersionHandoff ? input => { if (detailTicketId === input.ticketId) void store.confirmVersionHandoff(input) } : undefined}
     onStartReview={target => { if (detailTicketId) void store.startReview(detailTicketId, target) }}
-    onDecide={(decision, note) => { if (detailTicketId) void store.decide(detailTicketId, decision, note) }}
+    pendingDecision={snapshot.detail && service?.pendingDecision?.(snapshot.detail)}
+    onDecide={(decision, note, replay) => { if (snapshot.detail) void store.decide(snapshot.detail, decision, note, replay) }}
     onApprove={(approvalId, approve, scope) => { if (detailTicketId) void store.approve(detailTicketId, approvalId, approve, scope) }}
     onRefresh={() => { if (detailTicketId) void store.selectTicket(detailTicketId) }}
     onReadOnlyHistory={() => { setView('canvas'); setMode('history'); setReadOnly(true); closeDetail() }}

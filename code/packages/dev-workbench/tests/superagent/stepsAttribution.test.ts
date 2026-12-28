@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
+import { readFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +9,7 @@ import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
 import type { RunEvidence } from '../../src/superagent/host/eval.ts'
 import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
 import type { Runtime } from '../../src/superagent/host/runtime.ts'
-import type { AssignmentRecord, PolicyRecord, SessionRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
+import { superagentDomain, ticketSchema, type AssignmentRecord, type PolicyRecord, type SessionRecord, type TicketRecord } from '../../src/superagent/host/schema.ts'
 import { SuperagentService } from '../../src/superagent/host/service.ts'
 import { Store } from '../../src/superagent/host/store.ts'
 import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
@@ -96,6 +97,7 @@ const sessionFor = (ticket: TicketRecord): SessionRecord => ({
 
 describe('阶段步骤归集与验收决策（F19）', () => {
   let root = ''
+  let owner = true
   let store: Store
   let service: SuperagentService
   let formalRun: RunEvidence | undefined
@@ -137,7 +139,8 @@ describe('阶段步骤归集与验收决策（F19）', () => {
         writes: [value.projectRoot], network: false, version: 1, createdAt: NOW,
       }),
     } as unknown as PolicyEngine
-    service = new SuperagentService({ store, config: { ...DEFAULT_CONFIG, artifactsSubdir: '.dev-workbench/superagent' }, runtime, workbench, policy })
+    owner = true
+    service = new SuperagentService({ assertDecisionOwner: () => { if (!owner) throw new Error('权限失效') }, store, config: { ...DEFAULT_CONFIG, artifactsSubdir: '.dev-workbench/superagent' }, runtime, workbench, policy })
 
     const ticket = ticketFor(root, plan)
     await store.putTicket(ticket)
@@ -207,11 +210,50 @@ describe('阶段步骤归集与验收决策（F19）', () => {
     const decided = await service.decideTicket('SA-ATTR', 'PASS', 'dogfood 演练')
     expect(decided.stage).toBe('delivery')
     const afterDecision = store.ticket('SA-ATTR')!
+    expect(afterDecision.revision).toBe(afterReport.revision + 1)
     expect(afterDecision.stages.find(stage => stage.name === 'testing')?.status).toBe('PASSED')
     const acceptedAt = afterDecision.stages.find(stage => stage.name === 'testing')?.acceptedAt
     expect(acceptedAt).toEqual(expect.any(String))
+    expect(afterDecision.stages.find(stage => stage.name === 'delivery')?.status).toBe('READY')
     expect(afterDecision.stages.find(stage => stage.name === 'delivery')?.enteredAt).toBe(acceptedAt)
     expect(afterDecision.status).toBe('READY')
+    expect(store.events('SA-ATTR').filter(event => event.type === 'ticket.decided')).toHaveLength(1)
+  })
+
+  it('并发两次 PASS 验收只有一个成功，且只推进一次阶段与事件', async () => {
+    await boot([
+      { id: 'step-run', title: '跑 pytest', stage: 'testing', agentId: 'agent-tester', instruction: '跑测试', role: 'test', status: 'RUNNING' },
+      { id: 'step-report', title: '出验收报告', stage: 'testing', agentId: 'agent-tester', instruction: '写报告', role: 'test' },
+      { id: 'step-defects', title: '建缺陷', stage: 'testing', agentId: 'agent-tester', instruction: '建缺陷', role: 'test' },
+      { id: 'step-review', title: '交付汇总审核', stage: 'delivery', agentId: 'agent-code-reviewer', instruction: '审交付', role: 'review' },
+    ])
+
+    await report('SA-ATTR')
+    const afterReport = store.ticket('SA-ATTR')!
+    expect(afterReport.status).toBe('REVIEW')
+
+    const results = await Promise.allSettled([
+      service.decideTicket('SA-ATTR', 'PASS', 'first'),
+      service.decideTicket('SA-ATTR', 'PASS', 'second'),
+    ])
+    const fulfilled = results.filter(result => result.status === 'fulfilled')
+    const rejected = results.filter(result => result.status === 'rejected')
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    expect(String((rejected[0] as PromiseRejectedResult).reason)).toMatch(/状态已变化/)
+
+    const afterDecision = store.ticket('SA-ATTR')!
+    expect(afterDecision.stage).toBe('delivery')
+    expect(afterDecision.status).toBe('READY')
+    expect(afterDecision.stages.find(stage => stage.name === 'testing')?.status).toBe('PASSED')
+    expect(afterDecision.stages.find(stage => stage.name === 'delivery')?.status).toBe('READY')
+    expect(afterDecision.revision).toBe(afterReport.revision + 1)
+    expect(store.events('SA-ATTR').filter(event => event.type === 'ticket.decided')).toHaveLength(1)
+
+    await expect(service.decideTicket('SA-ATTR', 'PASS', 'loser-retry')).rejects.toThrow(/不能验收/)
+    expect(store.ticket('SA-ATTR')?.stage).toBe('delivery')
+    expect(store.ticket('SA-ATTR')?.revision).toBe(afterReport.revision + 1)
+    expect(store.events('SA-ATTR').filter(event => event.type === 'ticket.decided')).toHaveLength(1)
   })
 
   it('审核步骤不参与归集：它没跑过时验收仍然被挡住并给出原因', async () => {
@@ -349,5 +391,493 @@ describe('阶段步骤归集与验收决策（F19）', () => {
 
     const decided = await service.decideTicket('SA-ATTR', 'PASS', 'dogfood 演练')
     expect(decided.stage).toBe('delivery')
+  })
+
+  it('decideTicketV2: same-request concurrent PASS returns identical immutable receipt, replays after READY, and rejects changed intent', async () => {
+    await boot([
+      { id: 'step-run', title: '跑 pytest', stage: 'testing', agentId: 'agent-tester', instruction: '跑测试', role: 'test', status: 'RUNNING' },
+      { id: 'step-report', title: '出验收报告', stage: 'testing', agentId: 'agent-tester', instruction: '写报告', role: 'test' },
+      { id: 'step-defects', title: '建缺陷', stage: 'testing', agentId: 'agent-tester', instruction: '建缺陷', role: 'test' },
+      { id: 'step-review', title: '交付汇总审核', stage: 'delivery', agentId: 'agent-code-reviewer', instruction: '审交付', role: 'review' },
+    ])
+
+    await report('SA-ATTR')
+    const afterReport = store.ticket('SA-ATTR')!
+    expect(afterReport.status).toBe('REVIEW')
+    const context = await service.ticketDecisionContext('SA-ATTR')
+    expect(context).toMatchObject({
+      ticketId: 'SA-ATTR',
+      projectId: 'demo',
+      projectRoot: root,
+      stage: 'testing',
+      status: 'REVIEW',
+      revision: afterReport.revision,
+    })
+
+    const input = {
+      ticketId: 'SA-ATTR',
+      requestId: 'req-decision-same',
+      expectedRevision: context.revision,
+      contextHash: context.contextHash,
+      decision: 'PASS' as const,
+      note: 'v2 pass',
+    }
+    const [first, second] = await Promise.all([
+      service.decideTicketV2(input),
+      service.decideTicketV2(input),
+    ])
+
+    expect(first.receipt).toEqual(second.receipt)
+    expect(first.receipt).toEqual({
+      decidedBy: 'owner',
+      requestId: 'req-decision-same',
+      ticketId: 'SA-ATTR',
+      projectId: 'demo',
+      projectRoot: root,
+      contextHash: context.contextHash,
+      decision: 'PASS',
+      stageBefore: 'testing',
+      revisionBefore: afterReport.revision,
+      resultStage: 'delivery',
+      resultRevision: afterReport.revision + 1,
+      resultStatus: 'READY',
+      decidedAt: expect.any(String),
+    })
+    expect('intentHash' in first.receipt).toBe(false)
+    expect('eventMessage' in first.receipt).toBe(false)
+
+    const afterDecision = store.ticket('SA-ATTR')!
+    expect(afterDecision.stage).toBe('delivery')
+    expect(afterDecision.status).toBe('READY')
+    expect(afterDecision.revision).toBe(afterReport.revision + 1)
+    expect(afterDecision.humanDecisionReceipts).toHaveLength(1)
+    expect(store.events('SA-ATTR').filter(event => event.type === 'ticket.decided')).toHaveLength(1)
+
+    const replayed = await service.decideTicketV2(input)
+    expect(replayed.receipt).toEqual(first.receipt)
+    expect(replayed.ticket.stage).toBe('delivery')
+    expect(replayed.ticket.status).toBe('READY')
+    expect(replayed.ticket.revision).toBe(afterReport.revision + 1)
+    expect(store.ticket('SA-ATTR')?.revision).toBe(afterReport.revision + 1)
+    expect(store.events('SA-ATTR').filter(event => event.type === 'ticket.decided')).toHaveLength(1)
+
+    await expect(service.decideTicketV2({ ...input, decision: 'FAIL' })).rejects.toMatchObject({ code: 'DECISION_REQUEST_CONFLICT' })
+    await expect(service.decideTicketV2({ ...input, note: 'changed note' })).rejects.toMatchObject({ code: 'DECISION_REQUEST_CONFLICT' })
+    expect(store.ticket('SA-ATTR')?.revision).toBe(afterReport.revision + 1)
+    expect(store.ticket('SA-ATTR')?.humanDecisionReceipts).toHaveLength(1)
+    expect(store.events('SA-ATTR').filter(event => event.type === 'ticket.decided')).toHaveLength(1)
+  })
+
+  it('decideTicketV2: two different concurrent PASS/FAIL requests with same context allow exactly one', async () => {
+    await boot([
+      { id: 'step-run', title: '跑 pytest', stage: 'testing', agentId: 'agent-tester', instruction: '跑测试', role: 'test', status: 'RUNNING' },
+      { id: 'step-report', title: '出验收报告', stage: 'testing', agentId: 'agent-tester', instruction: '写报告', role: 'test' },
+      { id: 'step-defects', title: '建缺陷', stage: 'testing', agentId: 'agent-tester', instruction: '建缺陷', role: 'test' },
+      { id: 'step-review', title: '交付汇总审核', stage: 'delivery', agentId: 'agent-code-reviewer', instruction: '审交付', role: 'review' },
+    ])
+
+    await report('SA-ATTR')
+    const afterReport = store.ticket('SA-ATTR')!
+    const context = await service.ticketDecisionContext('SA-ATTR')
+
+    const results = await Promise.allSettled([
+      service.decideTicketV2({
+        ticketId: 'SA-ATTR',
+        requestId: 'req-decision-pass',
+        expectedRevision: context.revision,
+        contextHash: context.contextHash,
+        decision: 'PASS',
+        note: 'pass',
+      }),
+      service.decideTicketV2({
+        ticketId: 'SA-ATTR',
+        requestId: 'req-decision-fail',
+        expectedRevision: context.revision,
+        contextHash: context.contextHash,
+        decision: 'FAIL',
+        note: 'fail',
+      }),
+    ])
+
+    const fulfilled = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+    const rejected = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+
+    const winner = fulfilled[0]
+    const afterDecision = store.ticket('SA-ATTR')!
+    expect(afterDecision.revision).toBe(afterReport.revision + 1)
+    expect(afterDecision.humanDecisionReceipts).toHaveLength(1)
+    expect(afterDecision.humanDecisionReceipts?.[0]?.requestId).toBe(winner.receipt.requestId)
+    expect(store.events('SA-ATTR').filter(event => event.type === 'ticket.decided')).toHaveLength(1)
+
+    if (winner.receipt.decision === 'PASS') {
+      expect(winner.receipt.requestId).toBe('req-decision-pass')
+      expect(afterDecision.stage).toBe('delivery')
+      expect(afterDecision.status).toBe('READY')
+    } else {
+      expect(winner.receipt.decision).toBe('FAIL')
+      expect(winner.receipt.requestId).toBe('req-decision-fail')
+      expect(afterDecision.stage).toBe('testing')
+      expect(afterDecision.status).toBe('BLOCKED')
+    }
+  })
+
+  it('decideTicketV2: changing persisted session metrics without ticket revision change rejects stale context without mutation, event, or receipt', async () => {
+    await boot([
+      { id: 'step-run', title: '跑 pytest', stage: 'testing', agentId: 'agent-tester', instruction: '跑测试', role: 'test', status: 'RUNNING' },
+      { id: 'step-report', title: '出验收报告', stage: 'testing', agentId: 'agent-tester', instruction: '写报告', role: 'test' },
+      { id: 'step-defects', title: '建缺陷', stage: 'testing', agentId: 'agent-tester', instruction: '建缺陷', role: 'test' },
+      { id: 'step-review', title: '交付汇总审核', stage: 'delivery', agentId: 'agent-code-reviewer', instruction: '审交付', role: 'review' },
+    ])
+
+    await report('SA-ATTR')
+    const before = structuredClone(store.ticket('SA-ATTR')!)
+    const staleContext = await service.ticketDecisionContext('SA-ATTR')
+
+    await store.updateSession(SESSION, current => ({
+      ...current,
+      metrics: {
+        messages: (current.metrics?.messages ?? 0) + 1,
+        toolCalls: (current.metrics?.toolCalls ?? 0) + 1,
+        lastActivityAt: NOW,
+      },
+    }))
+    expect(store.ticket('SA-ATTR')?.revision).toBe(before.revision)
+
+    const freshContext = await service.ticketDecisionContext('SA-ATTR')
+    expect(freshContext.revision).toBe(staleContext.revision)
+    expect(freshContext.contextHash).not.toBe(staleContext.contextHash)
+
+    const eventsBefore = store.events('SA-ATTR').length
+    await expect(service.decideTicketV2({
+      ticketId: 'SA-ATTR',
+      requestId: 'req-decision-stale-metrics',
+      expectedRevision: staleContext.revision,
+      contextHash: staleContext.contextHash,
+      decision: 'PASS',
+      note: 'stale metrics',
+    })).rejects.toMatchObject({ code: 'DECISION_CONTEXT_STALE' })
+
+    const after = store.ticket('SA-ATTR')!
+    expect(after).toEqual(before)
+    expect(after.humanDecisionReceipts).toBeUndefined()
+    expect(store.events('SA-ATTR')).toHaveLength(eventsBefore)
+    expect(store.events('SA-ATTR').filter(event => event.type === 'ticket.decided')).toHaveLength(0)
+  })
+
+  it.each(['FAIL', 'INCOMPLETE'] as const)('decideTicketV2 rejects blank %s reasons without writes', async decision => {
+    await boot([
+      { id: 'step-run', title: '跑 pytest', stage: 'testing', agentId: 'agent-tester', instruction: '跑测试', role: 'test', status: 'RUNNING' },
+    ])
+    await report('SA-ATTR')
+    const before = structuredClone(store.ticket('SA-ATTR'))
+    const events = structuredClone(store.events('SA-ATTR'))
+    const context = await service.ticketDecisionContext('SA-ATTR')
+    await expect(service.decideTicketV2({
+      ticketId: 'SA-ATTR', requestId: 'blank', expectedRevision: context.revision,
+      contextHash: context.contextHash, decision, note: '  ',
+    })).rejects.toMatchObject({ code: 'DECISION_INVALID' })
+    expect(store.ticket('SA-ATTR')).toEqual(before)
+    expect(store.events('SA-ATTR')).toEqual(events)
+  })
+  it('refuses a passing Eval belonging to another assignment in detail and at commit', async () => {
+    await boot([
+      { id: 'step-run', title: '跑 pytest', stage: 'testing', agentId: 'agent-tester', instruction: '跑测试', role: 'test', status: 'RUNNING' },
+    ])
+    await report('SA-ATTR')
+    const current = store.ticket('SA-ATTR')!
+    const evaluation = store.eval(current.latestEvalId!)!
+    await store.putEval({ ...evaluation, assignmentId: 'previous' })
+    const detail = await service.ticketWithDelivery(current.ticketId)
+    const context = detail.decisionContext!
+    await expect(service.decideTicketV2({
+      ticketId: current.ticketId, requestId: 'wrong-eval', expectedRevision: current.revision,
+      contextHash: context.contextHash, decision: 'PASS',
+    })).rejects.toMatchObject({ code: 'DECISION_GATE' })
+    expect(detail.passBlocker).toContain('分派')
+    expect(store.ticket(current.ticketId)).toEqual(current)
+  })
+  it('decideTicketV2: PASS gate rejection writes no receipt, mutation, or decision event', async () => {
+    await boot([
+      { id: 'step-run', title: '跑 pytest', stage: 'testing', agentId: 'agent-tester', instruction: '跑测试', role: 'test', status: 'RUNNING' },
+      { id: 'step-test-review', title: '测试阶段评审', stage: 'testing', agentId: 'agent-code-reviewer', instruction: '看测试结论', role: 'review', status: 'PENDING' },
+    ])
+
+    await report('SA-ATTR')
+    const before = structuredClone(store.ticket('SA-ATTR')!)
+    const context = await service.ticketDecisionContext('SA-ATTR')
+    const eventsBefore = store.events('SA-ATTR').length
+
+    await expect(service.decideTicketV2({
+      ticketId: 'SA-ATTR',
+      requestId: 'req-decision-gate-fail',
+      expectedRevision: context.revision,
+      contextHash: context.contextHash,
+      decision: 'PASS',
+      note: 'blocked by review',
+    })).rejects.toMatchObject({ code: 'DECISION_GATE', message: '本阶段还有未完成的计划步骤：测试阶段评审' })
+
+    const after = store.ticket('SA-ATTR')!
+    expect(after).toEqual(before)
+    expect(after.stage).toBe('testing')
+    expect(after.status).toBe('REVIEW')
+    expect(after.humanDecisionReceipts).toBeUndefined()
+    expect(store.events('SA-ATTR')).toHaveLength(eventsBefore)
+    expect(store.events('SA-ATTR').filter(event => event.type === 'ticket.decided')).toHaveLength(0)
+  })
+
+  it.each(['PASS', 'FAIL', 'INCOMPLETE', 'NEEDS_REVIEW'] as const)('rejects %s if owner is revoked just before CAS', async decision => {
+    await boot([
+      { id: 'step-run', title: '跑 pytest', stage: 'testing', agentId: 'agent-tester', instruction: '跑测试', role: 'test', status: 'RUNNING' },
+    ])
+    await report('SA-ATTR')
+    const ticket = structuredClone(store.ticket('SA-ATTR')!)
+    const ctx = await service.ticketDecisionContext(ticket.ticketId)
+    const update = store.updateTicket.bind(store)
+    vi.spyOn(store, 'updateTicket').mockImplementationOnce((id, mutate) => {
+      owner = false
+      return update(id, mutate)
+    })
+    await expect(service.decideTicketV2({
+      ticketId: ticket.ticketId, requestId: 'revoked', expectedRevision: ticket.revision,
+      contextHash: ctx.contextHash, decision, note: 'AC-1',
+    })).rejects.toMatchObject({ code: 'DECISION_FORBIDDEN' })
+    expect(store.ticket(ticket.ticketId)).toEqual(ticket)
+  })
+
+  it('serializes concurrent retries while an approval grant write is unresolved', async () => {
+    await boot([])
+    const ticketId = 'SA-ATTR'
+    await store.putApproval({ approvalId: 'git-race', projectId: 'demo', ticketId, operation: 'git:push',
+      tool: 'git', reason: 'push', createdAt: NOW, status: 'pending', scope: 'once', policyVersion: 1 })
+    const commit = () => service.decideApprovalV2(ticketId, 'git-race', true, 'once', 'same-request')
+    let begin!: () => void
+    let release!: () => void
+    const entered = new Promise<void>(resolve => { begin = resolve })
+    const held = new Promise<void>(resolve => { release = resolve })
+    const put = store.putMandate.bind(store)
+    const writes = vi.spyOn(store, 'putMandate').mockImplementationOnce(async mandate => {
+      begin()
+      await held
+      return put(mandate)
+    })
+    const first = commit()
+    await entered
+    try {
+      // The same persisted approval is already approved, but its grant write
+      // has not committed. A concurrent replay must fail closed, not regrant.
+      await expect(commit()).rejects.toThrow('该审批正在提交')
+      expect(writes).toHaveBeenCalledTimes(1)
+    } finally {
+      release()
+      await first
+    }
+    expect(store.mandates(ticketId)).toHaveLength(1)
+    expect(store.events(ticketId).filter(event => event.type === 'approval.approved')).toHaveLength(1)
+    const grant = store.mandates(ticketId)[0]
+    await store.updateMandate(grant.mandateId, item => ({ ...item, revokedAt: NOW }))
+    await commit()
+    expect(store.mandates(ticketId)[0].revokedAt).toBe(NOW)
+    expect(writes).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not resume a cancelled ticket after the approval event is delayed', async () => {
+    await boot([])
+    const ticketId = 'SA-ATTR'
+    await store.putApproval({ approvalId: 'git-cancel', projectId: 'demo', ticketId, operation: 'git:push',
+      tool: 'git', reason: 'push', createdAt: NOW, status: 'pending', scope: 'once', policyVersion: 1 })
+    let begin!: () => void
+    let release!: () => void
+    const entered = new Promise<void>(resolve => { begin = resolve })
+    const held = new Promise<void>(resolve => { release = resolve })
+    const put = store.putApprovalEventOnce.bind(store)
+    vi.spyOn(store, 'putApprovalEventOnce').mockImplementationOnce(async (...args) => {
+      begin()
+      await held
+      return put(...args)
+    })
+    const result = service.decideApprovalV2(ticketId, 'git-cancel', true, 'once', 'cancel-race')
+    await entered
+    const cancelled = await store.updateTicket(ticketId, current => ({ ...current,
+      status: 'CANCELLED', revision: current.revision + 1, updatedAt: NOW }))
+    release()
+    await result
+    expect(store.ticket(ticketId)).toEqual(cancelled)
+    expect(store.approval('git-cancel')).toMatchObject({status: 'approved', decisionComplete: true})
+    expect(store.events(ticketId).filter(event => event.type === 'approval.approved')).toHaveLength(1)
+  })
+
+  it('recovers a Git approval after a lost grant write without reviving consumed authorization', async () => {
+    await boot([])
+    const ticketId = 'SA-ATTR'
+    await store.putApproval({ approvalId: 'git-one', projectId: 'demo', ticketId, operation: 'git:push',
+      tool: 'git', reason: 'push', createdAt: NOW, status: 'pending', scope: 'once', policyVersion: 1 })
+    const commit = () => service.decideApprovalV2(ticketId, 'git-one', true, 'once', 'same-request')
+    vi.spyOn(store, 'putMandate').mockRejectedValueOnce(new Error('lost grant'))
+    await expect(commit()).rejects.toThrow('lost grant')
+    expect(store.mandates(ticketId)).toHaveLength(0)
+    await expect(service.decideApprovalV2(ticketId, 'git-one', false, 'once', 'same-request')).rejects.toThrow()
+    await commit()
+    const grant = store.mandates(ticketId)[0]
+    expect(grant.scope).toBe('once')
+    await store.updateMandate(grant.mandateId, item => ({ ...item, revokedAt: NOW }))
+    await commit()
+    expect(store.mandates(ticketId)).toHaveLength(1)
+    expect(store.mandates(ticketId)[0].revokedAt).toBe(NOW)
+    expect(store.events(ticketId).filter(item => item.type === 'approval.approved')).toHaveLength(1)
+    expect(store.approval('git-one')).toMatchObject({ decidedBy: 'owner', decisionRequestId: 'same-request' })
+  })
+  it('recovers a committed owner decision from disk after the event write fails', async () => {
+    const file = join(root, 'domain.json')
+    await writeFile(file, '{"global":null,"tables":{}}')
+    async function open(failEvent = false) {
+      const unit = {
+        loadAll: async () => JSON.parse(await readFile(file, 'utf8')),
+        async putRecord(table: string, key: string, value: unknown) {
+          if (table === 'events' && failEvent) throw new Error('event disk failure')
+          const data = await unit.loadAll()
+          data.tables[table] ??= {}
+          data.tables[table][key] = value
+          await writeFile(file, JSON.stringify(data))
+        },
+        close: async () => {},
+      }
+      const backend = { kv: { open: async () => unit } }
+      const ctx = { storage: { backend: { get: () => backend } }, emit: () => {} }
+      const domain = await new DomainFacility(ctx as never, { backend: 'isolated' }).open(superagentDomain)
+      const store = new Store(domain)
+      const service = new SuperagentService({
+        store, config: DEFAULT_CONFIG, runtime: {} as Runtime, policy: {} as PolicyEngine,
+        workbench: { available: () => true, project: async () => ({ id: 'demo', projectRoot: root }) } as unknown as WorkbenchPort,
+      })
+      return { domain, store, service }
+    }
+    const first = await open(true)
+    const ticket = { ...ticketFor(root, []), status: 'REVIEW' as const }
+    await first.store.putTicket(ticket)
+    const context = await first.service.ticketDecisionContext(ticket.ticketId)
+    const input = { ticketId: ticket.ticketId, requestId: 'restart', expectedRevision: ticket.revision,
+      contextHash: context.contextHash, decision: 'INCOMPLETE' as const, note: 'AC-1 缺少证据' }
+    await expect(first.service.decideTicketV2(input)).rejects.toThrow('event disk failure')
+    await first.domain.close()
+    const second = await open()
+    try {
+      const persisted = second.store.ticket(ticket.ticketId)!
+      expect(persisted.revision).toBe(ticket.revision + 1)
+      expect(persisted.humanDecisionReceipts).toHaveLength(1)
+      expect(second.store.events(ticket.ticketId)).toHaveLength(0)
+      const result = await second.service.decideTicketV2(input)
+      expect(persisted.humanDecisionReceipts![0]).toMatchObject(result.receipt)
+      await expect(second.service.decideTicketV2(input)).resolves.toEqual(result)
+      await expect(second.service.decideTicketV2({ ...input, note: 'different' })).rejects.toMatchObject({ code: 'DECISION_REQUEST_CONFLICT' })
+      expect(second.store.ticket(ticket.ticketId)?.revision).toBe(ticket.revision + 1)
+      expect(second.store.events(ticket.ticketId)).toHaveLength(1)
+      expect(Object.keys(JSON.parse(await readFile(file, 'utf8')).tables.events)).toHaveLength(1)
+    } finally {
+      await second.domain.close()
+    }
+  })
+
+  it('decideTicketV2: non-PASS CAS interruption before decision event recovers once on retry after ticketSchema round-trip without revision increase or duplicate event', async () => {
+    await boot([
+      { id: 'step-run', title: '跑 pytest', stage: 'testing', agentId: 'agent-tester', instruction: '跑测试', role: 'test', status: 'RUNNING' },
+      { id: 'step-report', title: '出验收报告', stage: 'testing', agentId: 'agent-tester', instruction: '写报告', role: 'test' },
+      { id: 'step-defects', title: '建缺陷', stage: 'testing', agentId: 'agent-tester', instruction: '建缺陷', role: 'test' },
+      { id: 'step-review', title: '交付汇总审核', stage: 'delivery', agentId: 'agent-code-reviewer', instruction: '审交付', role: 'review' },
+    ])
+
+    await report('SA-ATTR')
+    const afterReport = store.ticket('SA-ATTR')!
+    expect(afterReport.status).toBe('REVIEW')
+    const context = await service.ticketDecisionContext('SA-ATTR')
+
+    const input = {
+      ticketId: 'SA-ATTR',
+      requestId: 'req-decision-fail-recovery',
+      expectedRevision: context.revision,
+      contextHash: context.contextHash,
+      decision: 'FAIL' as const,
+      note: 'v2 fail interrupted',
+    }
+
+    const eventSpy = vi.spyOn(store, 'putHumanDecisionEventOnce')
+      .mockRejectedValueOnce(new Error('interrupted after CAS before decision event'))
+
+    await expect(service.decideTicketV2(input)).rejects.toThrow('interrupted after CAS before decision event')
+    expect(eventSpy).toHaveBeenCalledTimes(1)
+
+    const interrupted = store.ticket('SA-ATTR')!
+    expect(interrupted.stage).toBe('testing')
+    expect(interrupted.status).toBe('BLOCKED')
+    expect(interrupted.latestDecision).toBe('FAIL')
+    expect(interrupted.revision).toBe(afterReport.revision + 1)
+    expect(interrupted.humanDecisionReceipts).toHaveLength(1)
+    const persistedReceipt = interrupted.humanDecisionReceipts![0]
+    expect(persistedReceipt).toMatchObject({
+      requestId: input.requestId,
+      ticketId: 'SA-ATTR',
+      projectId: 'demo',
+      projectRoot: root,
+      contextHash: context.contextHash,
+      decision: 'FAIL',
+      stageBefore: 'testing',
+      revisionBefore: afterReport.revision,
+      resultStage: 'testing',
+      resultRevision: afterReport.revision + 1,
+      resultStatus: 'BLOCKED',
+      decidedAt: expect.any(String),
+      eventMessage: '验收结论 FAIL：v2 fail interrupted',
+    })
+    expect(store.events('SA-ATTR').filter(event => event.type === 'ticket.decided')).toHaveLength(0)
+
+    const roundTripped = ticketSchema.parse(JSON.parse(JSON.stringify(interrupted)))
+    expect(roundTripped).toEqual(interrupted)
+    await store.putTicket(roundTripped)
+
+    const recovered = await service.decideTicketV2(input)
+    expect(eventSpy).toHaveBeenCalledTimes(2)
+    expect(recovered.receipt).toEqual({
+      decidedBy: 'owner',
+      requestId: input.requestId,
+      ticketId: 'SA-ATTR',
+      projectId: 'demo',
+      projectRoot: root,
+      contextHash: context.contextHash,
+      decision: 'FAIL',
+      stageBefore: 'testing',
+      revisionBefore: afterReport.revision,
+      resultStage: 'testing',
+      resultRevision: afterReport.revision + 1,
+      resultStatus: 'BLOCKED',
+      decidedAt: persistedReceipt.decidedAt,
+    })
+    expect('intentHash' in recovered.receipt).toBe(false)
+    expect('eventMessage' in recovered.receipt).toBe(false)
+    expect(recovered.ticket.stage).toBe('testing')
+    expect(recovered.ticket.status).toBe('BLOCKED')
+    expect(recovered.ticket.revision).toBe(afterReport.revision + 1)
+    expect(store.ticket('SA-ATTR')?.revision).toBe(afterReport.revision + 1)
+    expect(store.ticket('SA-ATTR')?.humanDecisionReceipts).toHaveLength(1)
+    const eventsAfterRecovery = store.events('SA-ATTR').filter(event => event.type === 'ticket.decided')
+    expect(eventsAfterRecovery).toHaveLength(1)
+    expect(eventsAfterRecovery[0]).toEqual({
+      eventId: `evt-SA-ATTR-decision-${persistedReceipt.intentHash}`,
+      ticketId: 'SA-ATTR',
+      at: persistedReceipt.decidedAt,
+      type: 'ticket.decided',
+      message: persistedReceipt.eventMessage,
+    })
+
+    const replayed = await service.decideTicketV2(input)
+    expect(eventSpy).toHaveBeenCalledTimes(3)
+    expect(replayed.receipt).toEqual(recovered.receipt)
+    expect(replayed.ticket.stage).toBe('testing')
+    expect(replayed.ticket.status).toBe('BLOCKED')
+    expect(replayed.ticket.revision).toBe(afterReport.revision + 1)
+    expect(store.ticket('SA-ATTR')?.revision).toBe(afterReport.revision + 1)
+    expect(store.ticket('SA-ATTR')?.humanDecisionReceipts).toHaveLength(1)
+    expect(store.events('SA-ATTR').filter(event => event.type === 'ticket.decided')).toHaveLength(1)
+    eventSpy.mockRestore()
   })
 })

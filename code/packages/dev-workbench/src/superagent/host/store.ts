@@ -1,9 +1,9 @@
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import type {
-  AgentRecord, ApprovalRecord, AssignmentRecord, DeliverableRecord, EffectRecord, EvalRecord, EventRecord, IsolationRecord,
-  MandateRecord, MessageRecord, NotificationRecord, PolicyRecord, ReportRecord, ReviewRecord, SessionRecord,
-  SourceRecord, TicketRecord, TriggerRecord,
+  AgentRecord, ApprovalRecord, AssignmentRecord, DeliverableRecord, EffectRecord, EvalRecord, EventRecord,
+  HumanDecisionReceiptRecord, IsolationRecord, MandateRecord, MessageRecord, NotificationRecord, PolicyRecord,
+  ReportRecord, ReviewRecord, SessionRecord, SourceRecord, TicketRecord, TriggerRecord,
 } from './schema.ts'
 import { superagentDomain } from './schema.ts'
 
@@ -164,6 +164,19 @@ export class Store {
     await this.eventsTable.put(eventId, { eventId, ticketId, at, type, message: eventMessage(type, message) })
     this.changed(ticketId)
   }
+  async putApprovalEventOnce(ticketId: string, approvalId: string, at: string, type: string, message: string): Promise<void> {
+    const eventId = `evt-${ticketId}-approval-${approvalId}`
+    const existing = this.eventsTable.get(eventId)
+    if (existing) {
+      if (existing.ticketId !== ticketId || existing.at !== at || existing.type !== type || existing.message !== message) {
+        throw new Error('审批事件与原回执不一致')
+      }
+      return
+    }
+    await this.eventsTable.put(eventId, { eventId, ticketId, at, type, message })
+    this.changed(ticketId)
+  }
+
   async putCreationEventOnce(ticketId: string, index: number, at: string, type: string, message: string): Promise<void> {
     const eventId = `evt-${ticketId}-create-${index}`
     const existing = this.eventsTable.get(eventId)
@@ -187,6 +200,31 @@ export class Store {
     }
     await this.eventsTable.put(eventId, record)
     this.changed(report.ticketId)
+  }
+  async putHumanDecisionEventOnce(receipt: HumanDecisionReceiptRecord): Promise<void> {
+    const eventId = `evt-${receipt.ticketId}-decision-${receipt.intentHash}`
+    const record: EventRecord = {
+      eventId,
+      ticketId: receipt.ticketId,
+      at: receipt.decidedAt,
+      type: 'ticket.decided',
+      message: eventMessage('ticket.decided', receipt.eventMessage),
+    }
+    const existing = this.eventsTable.get(eventId)
+    if (existing) {
+      if (
+        existing.eventId !== record.eventId
+        || existing.ticketId !== record.ticketId
+        || existing.at !== record.at
+        || existing.type !== record.type
+        || existing.message !== record.message
+      ) {
+        throw new Error('Human decision event receipt mismatch')
+      }
+      return
+    }
+    await this.eventsTable.put(eventId, record)
+    this.changed(receipt.ticketId)
   }
   async putActivationEventOnce(ticketId: string, receiptId: string, occurredAt: string, message: string): Promise<void> {
     const eventId = `evt-${ticketId}-activation-${receiptId}`

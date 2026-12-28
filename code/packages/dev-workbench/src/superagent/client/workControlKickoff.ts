@@ -1,3 +1,4 @@
+import type { WorkKickoffInput, WorkKickoffReceipt } from '../shared/api.ts'
 import type { SessionPromptHooks } from './session.js'
 
 export type WorkControlKickoffErrorOutcome = 'refused' | 'unknown'
@@ -10,6 +11,7 @@ export interface KickoffCheckpointStorage {
 
 export interface WorkControlKickoffOptions {
   storage?: KickoffCheckpointStorage | null
+  record?: (input: WorkKickoffInput) => Promise<WorkKickoffReceipt>
 }
 
 export interface WorkControlKickoffCheckpoint {
@@ -129,13 +131,33 @@ export function createWorkControlKickoff(
       if (!storage || !requestId) return
       try { writeCheckpoint(storage, { workId, sessionId, requestId, status }) } catch { /* keep prior fail-closed checkpoint */ }
     }
+    let reserved = false
+    const finish = async (status: 'accepted' | 'refused') => {
+      if (!reserved || !options?.record) return
+      // A lost acknowledgement leaves the Host reservation unknown. Never authorize a resend.
+      await options.record({ workId, sessionId, requestId, status }).catch(() => undefined)
+    }
     const hooks: SessionPromptHooks = {
       beforeSend(nextRequestId) {
         if (!nextRequestId) throw new Error('缺少启动请求标识，本次尚未发送启动请求。')
         requestId = nextRequestId
-        if (!persistenceEnabled) return
-        if (!storage) throw storageUnavailableError()
-        writeCheckpoint(storage, { workId, sessionId, requestId, status: 'unknown' })
+        if (persistenceEnabled) {
+          if (!storage) throw storageUnavailableError()
+          writeCheckpoint(storage, { workId, sessionId, requestId, status: 'unknown' })
+        }
+        if (options?.record) {
+          return options.record({ workId, sessionId, requestId, status: 'unknown' }).then(receipt => {
+            if (receipt.workId !== workId || receipt.sessionId !== sessionId) throw mismatchedBindingError()
+            if (!receipt.send && receipt.status === 'accepted') {
+              requestId = receipt.requestId
+              accepted = true
+              persistBestEffort('accepted')
+              throw new Error('原启动请求已受理')
+            }
+            if (!receipt.send || receipt.requestId !== requestId || receipt.status !== 'unknown') throw unknownReloadError()
+            reserved = true
+          }, cause => { throw makeKickoffError('启动记录无法确认，请核对原会话。', 'unknown', cause) })
+        }
       },
       onAccept() {
         accepted = true
@@ -145,20 +167,23 @@ export function createWorkControlKickoff(
     const sending = Promise.resolve()
       .then(() => prompt(sessionId, message, hooks))
       .then(
-        () => {
+        async () => {
+          await finish('accepted')
           entries.set(workId, { status: 'accepted', sessionId, requestId })
           if (!accepted) persistBestEffort('accepted')
         },
-        error => {
+        async error => {
           if (accepted) {
+            await finish('accepted')
             entries.set(workId, { status: 'accepted', sessionId, requestId })
             return
           }
           const outcome = kickoffOutcomeOf(error)
           if (outcome === 'refused') {
+            await finish('refused')
             entries.set(workId, { status: 'refused', sessionId, requestId })
             persistBestEffort('refused')
-          } else if (outcome === 'unknown') {
+          } else if (outcome === 'unknown' || reserved) {
             const latched = error instanceof Error ? error : new Error(String(error))
             entries.set(workId, { status: 'unknown', sessionId, requestId, error: latched })
           } else if (previous) {

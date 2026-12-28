@@ -1,3 +1,4 @@
+import { DecisionAccessDenied } from '../../../superagent/client/human-decision.ts'
 import { errorText as messageOf } from '../../api.js'
 import type { BoardView, ProjectOption, ProjectWorkflow, RunCenterView, TicketDetailView, VersionHandoffInput } from '../../../superagent/shared/api.ts'
 import type { AgentCenterService } from '../../../superagent/client/agentCenter.ts'
@@ -85,6 +86,7 @@ export class AgentCenterStore {
   private detailEpoch = 0
   private runEpoch = 0
   private actionEpoch = 0
+  private detailSelection = 0
   private noticeTimer?: ReturnType<typeof setTimeout>
   /** 总览投影缓存：轮询只改 loading/stale 等标志时，不重复计算整页项目卡与健康合计。 */
   private summariesMemo?: { rows: ProjectFleetSummary[]; views: ProjectSummaryView[] }
@@ -280,6 +282,7 @@ export class AgentCenterStore {
     const token = ++this.detailEpoch
     const previous = this.snapshotValue.detail
     const switching = previous?.ticket.ticketId !== ticketId || (projectId && previous?.ticket.projectId !== projectId)
+    if (this.snapshotValue.detailTicketId !== ticketId) this.detailSelection++
     this.update({
       detailLoading: true,
       detailError: undefined,
@@ -299,6 +302,7 @@ export class AgentCenterStore {
   }
 
   closeDetail(): void {
+    this.detailSelection++
     this.detailEpoch += 1
     this.update({ detail: undefined, detailTicketId: undefined, detailError: undefined, detailLoading: false })
   }
@@ -340,7 +344,9 @@ export class AgentCenterStore {
   private async runAction(key: string, action: () => Promise<void>, success: string, ticketId?: string, refreshOnError = false): Promise<void> {
     const projectId = this.snapshotValue.projectId
     const token = ++this.actionEpoch
-    const current = () => token === this.actionEpoch && this.snapshotValue.projectId === projectId
+    const origin = this.detailSelection
+    const stillOwner = () => token === this.actionEpoch && this.snapshotValue.projectId === projectId
+    const current = () => stillOwner() && (!ticketId || origin === this.detailSelection)
     this.update({ actionBusy: key, actionError: undefined })
     try {
       await action()
@@ -349,9 +355,12 @@ export class AgentCenterStore {
       await this.reloadAfterAction(ticketId, current)
     } catch (error) {
       if (current() && refreshOnError) await this.reloadAfterAction(ticketId, current)
-      if (current()) this.update({ actionError: messageOf(error) })
+      if (current()) {
+        if (error instanceof DecisionAccessDenied) this.closeDetail()
+        this.update({ actionError: messageOf(error) })
+      }
     } finally {
-      if (current()) this.update({ actionBusy: undefined })
+      if (stillOwner()) this.update({ actionBusy: undefined })
     }
   }
 
@@ -382,16 +391,20 @@ export class AgentCenterStore {
     await this.runAction(`${ticketId}:review`, () => this.service!.startReview(ticketId, targetKind), `已启动审核 ${ticketId}`, ticketId)
   }
 
-  async decide(ticketId: string, decision: 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE', note: string): Promise<void> {
-    if (!this.service) return
-    await this.runAction(`${ticketId}:decide`, () => this.service!.decide(ticketId, decision, note), '验收决策已提交', ticketId)
+  async decide(detail: TicketDetailView, decision: 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE', note: string, replay = false): Promise<void> {
+    const { ticketId } = detail.ticket
+    if (!this.service || this.snapshotValue.detail !== detail || this.snapshotValue.detailTicketId !== ticketId) return
+    await this.runAction(`${ticketId}:decide`, () => this.service!.decide(detail, decision, note, replay), '验收决策已提交', ticketId)
   }
 
   async approve(ticketId: string, approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket'): Promise<void> {
     if (!this.service) return
+    const detail = this.snapshotValue.detail
+    const approval = detail?.approvals.find(row => row.approvalId === approvalId)
+    if (!approval || detail?.ticket.ticketId !== ticketId) return
     await this.runAction(
       `${ticketId}:approval:${approvalId}`,
-      () => this.service!.approve(ticketId, approvalId, approve, scope),
+      () => this.service!.approve(ticketId, approvalId, approve, scope, approval.decisionRequestId),
       approve ? '审批已通过' : '审批已拒绝',
       ticketId,
     )

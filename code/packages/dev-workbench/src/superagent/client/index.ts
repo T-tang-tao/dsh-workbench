@@ -245,7 +245,15 @@ export function apply(ctx: Context): void {
 
     let preferredProject = ''
     let preferredWork = ''
-    const kickoffWorkControl = createWorkControlKickoff(services.sessions.prompt)
+    const kickoffWorkControl = createWorkControlKickoff(services.sessions.prompt, {
+      async record(input) {
+        const api = scoped.remote.superagent as unknown as SuperagentApi
+        if (!api.recordWorkKickoff) throw new Error('请升级工作台后再启动规划。')
+        const result = await api.recordWorkKickoff(input)
+        if (!result.ok) throw new Error(result.error.message)
+        return result.value
+      },
+    })
     const workControl = {
       async scenarioDraft(workId: string) {
         const api = scoped.remote.superagent as unknown as SuperagentApi

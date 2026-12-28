@@ -1,9 +1,10 @@
-import type { WorkScenarioDraft } from '../shared/api.ts'
+import { DecisionAccessDenied, checkDecisionAccess, decisionController, sendDecision } from './human-decision.ts'
+import type { TicketDecisionInputV2, TicketDecisionResponse, WorkScenarioDraft } from '../shared/api.ts'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   ApprovalView, AttachContextInput, Autonomy, BoardView, CapabilityView, CreateTicketInput, ProjectPolicy, ProjectWorkflow, PromptStateView,
   ReviewTargetKind, SavePromptsInput, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, ScenarioSourceOption, ScenarioTicketPreview,
-  MigrationCheckView, RunCenterView, SuperagentChange, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, SessionToolAuditView, TicketView, WorkbenchContextItem, WorkControlView, WorkControlBindResult, VersionHandoffInput,
+  MigrationCheckView, RunCenterView, SuperagentChange, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, SessionToolAuditView, TicketView, WorkbenchContextItem, WorkKickoffInput, WorkKickoffReceipt, WorkControlView, WorkControlBindResult, VersionHandoffInput,
 } from '../shared/api.ts'
 
 export interface SuperagentApi {
@@ -33,6 +34,7 @@ export interface SuperagentApi {
   ensureOrchestrator(projectId: string, sessionId: string): Promise<RemoteResult<{ sessionId: string; created: boolean }>>
   workScenarioDraft?(workId: string): Promise<RemoteResult<WorkScenarioDraft | null>>
   confirmWorkScenarioDraft?(workId: string, draftId: string): Promise<RemoteResult<TicketView>>
+  recordWorkKickoff?(input: WorkKickoffInput): Promise<RemoteResult<WorkKickoffReceipt>>
   workControlContext(workId: string): Promise<RemoteResult<WorkControlView>>
   bindWorkControl(workId: string, sessionId: string): Promise<RemoteResult<WorkControlBindResult>>
   createTicket(input: CreateTicketInput): Promise<RemoteResult<TicketView>>
@@ -50,9 +52,11 @@ export interface SuperagentApi {
   resumeTicket(ticketId: string): Promise<RemoteResult<TicketView>>
   cancelTicket(ticketId: string): Promise<RemoteResult<TicketView>>
   failTicket(ticketId: string, reason: string): Promise<RemoteResult<TicketView>>
-  decideTicket(ticketId: string, decision: 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE', note: string): Promise<RemoteResult<TicketView>>
+  decideTicketV2?(input: TicketDecisionInputV2): Promise<RemoteResult<TicketDecisionResponse>>
+  decideTicket?(ticketId: string, decision: 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE', note: string): Promise<RemoteResult<TicketView>>
   approvals(ticketId: string): Promise<RemoteResult<ApprovalView[]>>
-  decideApproval(approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket', decidedBy: string): Promise<RemoteResult<TicketDetailView>>
+  decideApprovalV2?(ticketId: string, approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket', requestId: string): Promise<RemoteResult<TicketDetailView>>
+  decideApproval?(approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket', decidedBy: string): Promise<RemoteResult<TicketDetailView>>
   revokeMandate(mandateId: string): Promise<RemoteResult<unknown>>
 }
 
@@ -80,7 +84,10 @@ export function preferredProject(workspace: SuperagentWorkspaceView): string {
 
 async function unwrap<T>(call: Promise<RemoteResult<T>>): Promise<T> {
   const result = await call
-  if (!result.ok) throw new Error(result.error.message)
+  if (!result.ok) {
+    checkDecisionAccess(result.error)
+    throw new Error(result.error.message)
+  }
   return result.value
 }
 
@@ -1028,23 +1035,45 @@ export class SuperagentStore {
     }
   }
 
-  async decide(ticketId: string, decision: 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE', note: string): Promise<void> {
-    const current = this.projectGuard()
+  pendingDecision(detail: TicketDetailView) {
+    return decisionController(this.api).getPending(detail.ticket)
+  }
+
+  async decide(detail: TicketDetailView, decision: 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE', note: string, replay = false): Promise<void> {
+    const { ticketId } = detail.ticket
+    if (this.snapshotValue.detail !== detail || this.snapshotValue.selectedTicketId !== ticketId) return
+    const projectCurrent = this.projectGuard()
+    const generation = this.selectEpoch
+    const current = () => projectCurrent() && this.snapshotValue.selectedTicketId === ticketId && generation === this.selectEpoch
     try {
-      await unwrap(this.api.decideTicket(ticketId, decision, note))
+      await sendDecision(this.api, detail, decision, note, replay)
+      if (!current()) return
+      this.update({ error: undefined })
       await this.refreshSelection(ticketId, current)
     } catch (error) {
-      if (current()) this.update({ error: errorText(error) })
+      if (current()) this.decisionError(error)
     }
+  }
+
+  private decisionError(error: unknown): void {
+    if (error instanceof DecisionAccessDenied) {
+      this.selectEpoch++
+      this.update({ detail: undefined, selectedTicketId: undefined, error: error.message })
+    } else this.update({ error: errorText(error) })
   }
 
   async decideApproval(ticketId: string, approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket'): Promise<void> {
     const current = this.projectGuard()
     try {
-      await unwrap(this.api.decideApproval(approvalId, approve, scope, 'ui'))
+      if (!this.api.decideApprovalV2) throw new Error('请升级工作台后重新审批。')
+      const detail = this.snapshotValue.detail
+      if (!detail || detail.ticket.ticketId !== ticketId || !this.ticketInCurrentProject(detail.ticket)) return
+      const approval = detail.approvals.find(row => row.approvalId === approvalId)
+      if (!approval) throw new Error('请刷新后重新核对审批事项。')
+      await unwrap(this.api.decideApprovalV2(ticketId, approvalId, approve, scope, approval.decisionRequestId ?? crypto.randomUUID()))
       await this.refreshSelection(ticketId, current)
     } catch (error) {
-      if (current()) this.update({ error: errorText(error) })
+      if (current()) this.decisionError(error)
     }
   }
 

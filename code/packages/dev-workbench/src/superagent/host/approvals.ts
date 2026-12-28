@@ -4,6 +4,7 @@ import type { ApprovalRecord, MandateRecord, TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
 
 export interface ApprovalDeps {
+  assertOwner?: () => void
   store: Store
   policy: PolicyEngine
   mustTicket(ticketId: string): TicketRecord
@@ -87,20 +88,51 @@ export class ApprovalDesk {
     approve: boolean,
     scope: 'once' | 'session' | 'ticket',
     decidedBy: string,
+    requestId?: string,
   ): Promise<TicketDetailView> {
     const approval = this.store.approval(approvalId)
     if (!approval) throw new Error('审批事项不存在')
-    if (approval.status !== 'pending') throw new Error('审批事项已处理')
-    const now = new Date().toISOString()
-    if (!approve) {
-      await this.store.updateApproval(approvalId, current => ({ ...current, status: 'rejected', decidedAt: now, decidedBy }))
-      await this.store.appendEvent(approval.ticketId, 'approval.rejected', `拒绝 ${approval.operation}`)
-      return this.deps.detail(this.deps.mustTicket(approval.ticketId))
+    const replay = approval.status !== 'pending'
+    if (replay && (!requestId || approval.decisionRequestId !== requestId || approval.decidedBy !== decidedBy
+      || approval.requestedScope !== scope || approval.status !== (approve ? 'approved' : 'rejected'))) {
+      throw new Error('审批事项已处理，原请求与当前决定不一致')
     }
     const ticket = this.deps.mustTicket(approval.ticketId)
+    if (approval.projectId !== ticket.projectId || typeof approve !== 'boolean' || !['once', 'session', 'ticket'].includes(scope)) {
+      throw new Error('审批范围无效')
+    }
+    const claim = (current: ApprovalRecord) => {
+      this.deps.assertOwner?.()
+      if (current.status !== 'pending' || current.ticketId !== ticket.ticketId || current.projectId !== ticket.projectId
+        || current.operation !== approval.operation || current.policyVersion !== approval.policyVersion
+        || current.assignmentId !== approval.assignmentId || current.sessionId !== approval.sessionId
+        || current.agentId !== approval.agentId || current.resource !== approval.resource) {
+        throw new Error('审批事项已处理或已变化，请刷新后核对')
+      }
+      return current
+    }
+    if (replay && approval.decisionComplete) return this.deps.detail(ticket)
+    const now = replay ? approval.decidedAt! : new Date().toISOString()
+    const receipt = requestId ? { decisionRequestId: requestId, requestedScope: scope, decisionComplete: false } : {}
+    const finish = async (type: string, message: string) => {
+      if (!requestId) return this.store.appendEvent(approval.ticketId, type, message)
+      await this.store.putApprovalEventOnce(approval.ticketId, approvalId, now, type, message)
+      await this.store.updateApproval(approvalId, current => {
+        if (current.decisionRequestId !== requestId) throw new Error('审批回执不匹配')
+        return { ...current, decisionComplete: true }
+      })
+    }
+    if (!approve) {
+      if (!replay) await this.store.updateApproval(approvalId, current => ({ ...claim(current), ...receipt, status: 'rejected', decidedAt: now, decidedBy }))
+      await finish('approval.rejected', `拒绝 ${approval.operation}`)
+      return this.deps.detail(this.deps.mustTicket(approval.ticketId))
+    }
     const currentPolicyVersion = this.policy.policyVersion(ticket)
+    if (replay && (approval.policyVersion !== currentPolicyVersion || ['FAILED', 'CANCELLED', 'COMPLETED'].includes(ticket.status))) {
+      throw new Error('授权已失效，无法继续写入')
+    }
     if (approval.policyVersion !== undefined && approval.policyVersion !== currentPolicyVersion) {
-      await this.store.updateApproval(approvalId, current => ({ ...current, status: 'expired', decidedAt: now, decidedBy }))
+      await this.store.updateApproval(approvalId, current => ({ ...claim(current), status: 'expired', decidedAt: now, decidedBy }))
       await this.store.appendEvent(approval.ticketId, 'approval.expired', `策略版本已从 v${approval.policyVersion} 变为 v${currentPolicyVersion}，审批失效`)
       await this.policy.block(approval.ticketId, '审批已过期：策略版本已变化')
       throw new Error('审批已过期：策略版本已变化，请重新申请')
@@ -109,7 +141,7 @@ export class ApprovalDesk {
     // mandate would silently pre-authorize every later push or merge.
     const effectiveScope = approval.operation.startsWith('git:') ? 'once' : scope
     const mandate: MandateRecord = {
-      mandateId: `mandate-${approval.ticketId}-${Date.now().toString(36)}`,
+      mandateId: `mandate-approval-${approvalId}`,
       ticketId: approval.ticketId,
       projectId: ticket.projectId,
       agentId: approval.agentId,
@@ -120,20 +152,63 @@ export class ApprovalDesk {
       policyVersion: this.policy.policyVersion(ticket),
       issuedAt: now,
       basis: { kind: 'approval', approvalId, reason: clampReason(`审批通过 ${approval.operation}`), at: now },
-      expiresAt: effectiveScope === 'once' ? new Date(Date.now() + 60 * 60_000).toISOString() : undefined,
+      expiresAt: effectiveScope === 'once' ? new Date(Date.parse(now) + 60 * 60_000).toISOString() : undefined,
     }
-    await this.store.putMandate(mandate)
-    await this.store.updateApproval(approvalId, current => ({ ...current, status: 'approved', scope: effectiveScope, decidedAt: now, decidedBy }))
-    await this.store.appendEvent(approval.ticketId, 'approval.approved', `批准 ${approval.operation}（${effectiveScope}）`)
-    const assignment = ticket.activeAssignmentId ? this.store.assignment(ticket.activeAssignmentId) : undefined
+    if (!replay) await this.store.updateApproval(approvalId, current => {
+      claim(current)
+      const latest = this.deps.mustTicket(current.ticketId)
+      if (latest.projectRoot !== ticket.projectRoot || latest.projectId !== ticket.projectId
+        || this.policy.policyVersion(latest) !== currentPolicyVersion || ['FAILED', 'CANCELLED', 'COMPLETED'].includes(latest.status)) {
+        throw new Error('任务或审批策略已变化，请重新申请')
+      }
+      return { ...current, ...receipt, status: 'approved', scope: effectiveScope, decidedAt: now, decidedBy }
+    })
+    if (!replay || !this.store.mandate(mandate.mandateId)) {
+      if (mandate.expiresAt && Date.parse(mandate.expiresAt) <= Date.now()) throw new Error('授权已过期')
+      this.deps.assertOwner?.()
+      await this.store.putMandate(mandate)
+    }
+    await finish('approval.approved', `批准 ${approval.operation}（${effectiveScope}）`)
+    // Recovery reconciles only the grant and audit record. Never replay a dispatch.
+    if (replay) return this.deps.detail(this.deps.mustTicket(ticket.ticketId))
+    // The approval receipt may have committed while the task was cancelled,
+    // advanced, or reassigned. Never use its earlier snapshot to resume it.
+    const stillCurrent = (current: TicketRecord): boolean => current.revision === ticket.revision
+      && current.status === ticket.status && current.stage === ticket.stage
+      && current.projectId === ticket.projectId && current.projectRoot === ticket.projectRoot
+      && current.activeAssignmentId === ticket.activeAssignmentId
+      && !['FAILED', 'CANCELLED', 'COMPLETED'].includes(current.status)
+      && this.policy.policyVersion(current) === currentPolicyVersion
+      && !this.store.approvals(ticket.ticketId).some(item => item.status === 'pending')
+    const latest = this.deps.mustTicket(ticket.ticketId)
+    if (!stillCurrent(latest)) return this.deps.detail(latest)
+    const assignment = latest.activeAssignmentId ? this.store.assignment(latest.activeAssignmentId) : undefined
     const resumable = assignment?.status === 'RUNNING' && assignment.currentSessionId
-    await this.store.updateTicket(approval.ticketId, current => ({
-      ...current,
-      status: resumable ? 'IN_PROGRESS' : 'READY',
-      blockedReason: undefined,
-      revision: current.revision + 1,
-      updatedAt: now,
-    }))
+    const stale = new Error('审批已经记录，任务状态已变化')
+    let resumed: TicketRecord
+    try {
+      resumed = await this.store.updateTicket(approval.ticketId, current => {
+        this.deps.assertOwner?.()
+        if (!stillCurrent(current)) throw stale
+        const active = current.activeAssignmentId ? this.store.assignment(current.activeAssignmentId) : undefined
+        if (active?.status !== assignment?.status || active?.currentSessionId !== assignment?.currentSessionId) throw stale
+        return {
+          ...current,
+          status: resumable ? 'IN_PROGRESS' : 'READY',
+          blockedReason: undefined,
+          revision: current.revision + 1,
+          updatedAt: now,
+        }
+      })
+    } catch (error) {
+      if (error !== stale) throw error
+      return this.deps.detail(this.deps.mustTicket(ticket.ticketId))
+    }
+    const fresh = this.deps.mustTicket(ticket.ticketId)
+    if (fresh.revision !== resumed.revision || fresh.status !== resumed.status || fresh.stage !== resumed.stage
+      || fresh.projectId !== resumed.projectId || fresh.projectRoot !== resumed.projectRoot
+      || fresh.activeAssignmentId !== resumed.activeAssignmentId) return this.deps.detail(fresh)
+    this.deps.assertOwner?.()
     if (resumable && assignment?.currentSessionId) {
       await this.deps.deliver(approval.ticketId, assignment.currentSessionId, `审批已通过：${approval.operation}。请继续执行。`, {
         ticketId: approval.ticketId,

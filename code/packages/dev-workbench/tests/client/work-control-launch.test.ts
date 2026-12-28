@@ -1034,3 +1034,38 @@ describe('workControl.open with actual index.ts implementation', () => {
     expect(convHarness.openConversation).toHaveBeenCalledExactlyOnceWith('work-session-work-reopen-2')
   })
 })
+
+it('reserves the Host request before sending and never dispatches a prior unknown outcome', async () => {
+  const order: string[] = []
+  const begin = createWorkControlKickoff(async (_session, _message, hooks) => {
+    await hooks?.beforeSend?.('new')
+    order.push('sent')
+  }, {
+    storage: createMemoryStorage().storage,
+    record: async input => {
+      order.push(input.status)
+      return { ...input, requestId: 'previous', send: false }
+    },
+  })
+  await expect(begin('work', 'session')).rejects.toMatchObject({ kickoffOutcome: 'unknown' })
+  await expect(begin('work', 'session')).rejects.toMatchObject({ kickoffOutcome: 'unknown' })
+  expect(order).toEqual(['unknown'])
+})
+
+it('persists the accepted request under its original Host reservation', async () => {
+  const order: string[] = []
+  const begin = createWorkControlKickoff(async (_session, _message, hooks) => {
+    await hooks?.beforeSend?.('request')
+    order.push('sent')
+    hooks?.onAccept?.()
+  }, {
+    storage: createMemoryStorage().storage,
+    record: async input => {
+      order.push(input.status + '/' + input.requestId)
+      return { ...input, send: input.status === 'unknown' }
+    },
+  })
+  await begin('work', 'session')
+  await begin('work', 'session')
+  expect(order).toEqual(['unknown/request', 'sent', 'accepted/request'])
+})
