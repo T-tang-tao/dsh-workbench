@@ -84,6 +84,162 @@ async function unwrap<T>(call: Promise<RemoteResult<T>>): Promise<T> {
   return result.value
 }
 
+interface IsolatedBinding {
+  projectId: string
+  workspaceRoot: string
+  projectRoot: string
+}
+
+interface RefreshToken {
+  projectId: string
+  epoch: number
+  pending: boolean
+  done: Promise<void>
+}
+
+function canonicalId(value: string | undefined): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function canonicalRoot(value: string | undefined): string {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  if (!trimmed) return ''
+  const unified = trimmed.replace(/\\/g, '/')
+  if (/^\/+$/.test(unified)) return '/'
+  if (/^[A-Za-z]:\/+$/.test(unified)) return `${unified.slice(0, 2)}/`
+  return unified.replace(/\/+$/, '')
+}
+
+function resolveIsolatedBinding(workspace: SuperagentWorkspaceView, projectId: string): IsolatedBinding | undefined {
+  const id = canonicalId(projectId)
+  const workspaceRoot = canonicalRoot(workspace.workspaceRoot)
+  if (!id || !workspaceRoot) return undefined
+  const project = workspace.projects.find(item => canonicalId(item.id) === id)
+  const projectRoot = canonicalRoot(project?.projectRoot)
+  if (!project || !projectRoot) return undefined
+  return { projectId: id, workspaceRoot, projectRoot }
+}
+
+function sameIsolatedBinding(a: IsolatedBinding | undefined, b: IsolatedBinding | undefined): boolean {
+  if (!a || !b) return false
+  return a.projectId === b.projectId
+    && a.workspaceRoot === b.workspaceRoot
+    && a.projectRoot === b.projectRoot
+}
+
+function isolatedMismatchError(
+  bound: IsolatedBinding,
+  workspace: SuperagentWorkspaceView,
+  current: IsolatedBinding | undefined,
+): string {
+  const nextWorkspaceRoot = canonicalRoot(workspace.workspaceRoot)
+  if (!nextWorkspaceRoot) return '权威工作区根目录缺失，已清空当前项目视图，请重新选择项目并重试'
+  if (nextWorkspaceRoot !== bound.workspaceRoot) {
+    return '工作区根目录已变化，已清空当前项目视图，请重新选择项目并重试'
+  }
+  const project = workspace.projects.find(item => canonicalId(item.id) === bound.projectId)
+  if (!project) return `项目 ${bound.projectId} 已不在当前工作区，已清空视图，请重新选择项目`
+  if (!current) return `项目 ${bound.projectId} 根目录缺失，已清空视图，请重新选择项目并重试`
+  if (current.projectRoot !== bound.projectRoot) {
+    return `项目 ${bound.projectId} 根目录已变化，已清空当前项目视图，请重新选择项目并重试`
+  }
+  return '当前项目绑定已失效，已清空视图，请重新选择项目并重试'
+}
+
+function projectWorkflowFromBoard(board: BoardView): ProjectWorkflow | undefined {
+  if (!Array.isArray(board.tasks)) return undefined
+  return {
+    project: board.project,
+    autonomy: board.autonomy,
+    orchestratorSessionId: board.orchestratorSessionId,
+    revision: board.revision,
+    updatedAt: board.updatedAt,
+    tasks: board.tasks,
+  }
+}
+
+function rootMismatch(actual: string | undefined, expectedRoot: string, requireRoot: boolean): boolean {
+  const actualRoot = canonicalRoot(actual)
+  if (requireRoot) return !expectedRoot || actualRoot !== expectedRoot
+  return Boolean(expectedRoot && actualRoot && actualRoot !== expectedRoot)
+}
+
+function validateTicketScope(
+  ticket: TicketView | undefined,
+  expectedId: string,
+  expectedRoot: string,
+  label: string,
+  requireRoot: boolean,
+): string | undefined {
+  if (!ticket) return `${label}缺少任务信息，已拒绝发布，请重新选择项目并重试`
+  if (canonicalId(ticket.projectId) !== expectedId) {
+    return `${label}包含其他项目数据，已拒绝发布，请重新选择项目并重试`
+  }
+  if (rootMismatch(ticket.projectRoot, expectedRoot, requireRoot)) {
+    return `${label}包含旧根目录或外部根目录数据，已拒绝发布，请重新选择项目并重试`
+  }
+  return undefined
+}
+
+function validateBoardResponse(
+  board: BoardView,
+  projectId: string,
+  expectedRoot: string,
+  requireRoot: boolean,
+): string | undefined {
+  const expectedId = canonicalId(projectId)
+  if (!expectedId || canonicalId(board.project?.id) !== expectedId) {
+    return '看板响应项目与当前绑定不一致，已拒绝发布，请重新选择项目并重试'
+  }
+  if (requireRoot && !expectedRoot) {
+    return '当前项目根目录绑定无效，已拒绝发布，请重新选择项目并重试'
+  }
+  if (rootMismatch(board.project?.projectRoot, expectedRoot, requireRoot)) {
+    return '看板响应项目根目录与当前绑定不一致，已拒绝发布，请重新选择项目并重试'
+  }
+  if (!Array.isArray(board.tickets)) {
+    return '看板响应任务列表无效，已拒绝发布，请重新选择项目并重试'
+  }
+  for (const item of board.tickets) {
+    const rowError = validateTicketScope(item?.ticket, expectedId, expectedRoot, '看板任务列表', requireRoot)
+    if (rowError) return rowError
+  }
+  if (board.tasks !== undefined) {
+    if (!Array.isArray(board.tasks)) {
+      return '看板响应工作流投影无效，已拒绝发布，请重新选择项目并重试'
+    }
+    for (const task of board.tasks) {
+      const rowError = validateTicketScope(task?.ticket, expectedId, expectedRoot, '看板工作流投影', requireRoot)
+      if (rowError) return rowError
+    }
+  }
+  return undefined
+}
+
+function validateWorkflowResponse(
+  workflow: ProjectWorkflow,
+  projectId: string,
+  expectedRoot: string,
+  requireRoot = false,
+): string | undefined {
+  const expectedId = canonicalId(projectId)
+  if (!expectedId || canonicalId(workflow.project?.id) !== expectedId) {
+    return '工作流响应项目与当前项目不一致，已拒绝发布'
+  }
+  if (rootMismatch(workflow.project?.projectRoot, expectedRoot, requireRoot)) {
+    return '工作流响应项目根目录与当前项目不一致，已拒绝发布'
+  }
+  if (!Array.isArray(workflow.tasks)) {
+    return '工作流响应任务列表无效，已拒绝发布'
+  }
+  for (const task of workflow.tasks) {
+    const rowError = validateTicketScope(task?.ticket, expectedId, expectedRoot, '工作流任务列表', requireRoot)
+    if (rowError) return rowError
+  }
+  return undefined
+}
+
 export type RealtimeState = 'connecting' | 'live' | 'polling'
 export type PolicySaveResult = { ok: true; revision?: number } | { ok: false; error: string }
 
@@ -124,6 +280,7 @@ export class SuperagentStore {
   }
   private readonly listeners = new Set<() => void>()
   private readonly isolated: boolean
+  private isolatedBinding?: IsolatedBinding
   private refreshTimer?: ReturnType<typeof setTimeout>
   private noticeTimer?: ReturnType<typeof setTimeout>
   /** 选择代次：真实的工作区或项目身份变化才自增，同项目刷新不使当前操作失效。 */
@@ -151,8 +308,8 @@ export class SuperagentStore {
 
   /** 任务选择代次：只有最后一次 select 的详情可以落地，避免乱序响应覆盖用户的新选择。 */
   private selectEpoch = 0
-  /** 当前在途刷新。用对象身份比较而不是布尔值：切项目后旧刷新的清理不能清掉新刷新的标记。 */
-  private refreshInFlight?: { projectId: string; epoch: number }
+  /** 当前在途刷新。按项目与选择代次持有共享完成态及尾随补刷需求，避免切项目后旧清理抹掉新令牌。 */
+  private refreshInFlight?: RefreshToken
 
   constructor(private readonly api: SuperagentApi, options: SuperagentStoreOptions = {}) {
     this.isolated = Boolean(options.isolated)
@@ -160,6 +317,7 @@ export class SuperagentStore {
 
   /** 清理当前 store 拥有的定时器和在途响应；组件卸载时调用，不影响其他 store。 */
   dispose(): void {
+    this.isolatedBinding = undefined
     this.projectEpoch += 1
     this.connectEpoch += 1
     this.selectProjectEpoch += 1
@@ -216,12 +374,17 @@ export class SuperagentStore {
       const current = this.snapshotValue.projectId
       const workspaceChanged = !!previous && previous.workspaceRoot !== workspace.workspaceRoot
       if (this.isolated) {
-        const previousProject = previous?.projects.find(project => project.id === current)
-        const nextProject = workspace.projects.find(project => project.id === current)
-        const rootChanged = !!previous && !!current && !!nextProject && previousProject?.projectRoot !== nextProject.projectRoot
-        const projectId = !workspaceChanged && !rootChanged && current && nextProject ? current : ''
-        if (workspaceChanged || rootChanged || (current && current !== projectId)) this.resetProject(projectId, workspace)
-        this.update({ workspace, projectId, loading: false })
+        if (current) {
+          const nextBinding = resolveIsolatedBinding(workspace, current)
+          if (!nextBinding || !sameIsolatedBinding(this.isolatedBinding, nextBinding)) {
+            const reason = this.isolatedBinding
+              ? isolatedMismatchError(this.isolatedBinding, workspace, nextBinding)
+              : '当前项目绑定无效或已失效，已清空视图，请重新选择项目并重试'
+            this.failClosedIsolated(reason, workspace)
+            return
+          }
+        }
+        this.update({ workspace, projectId: current, loading: false })
         return
       }
       const projectId = !workspaceChanged && current && workspace.projects.some(project => project.id === current)
@@ -232,13 +395,17 @@ export class SuperagentStore {
       this.update({ workspace, projectId, loading: false })
     } catch (error) {
       if (request !== this.connectEpoch) return
+      if (this.isolated && this.snapshotValue.projectId) {
+        this.failClosedIsolated(`读取权威工作区失败，已清空当前项目视图，请重新选择项目并重试（${errorText(error)}）`, undefined, true)
+        return
+      }
       this.update({ loading: false, ...(sameSelection() ? { error: errorText(error) } : {}) })
     }
   }
 
   async selectProject(projectId: string): Promise<void> {
     if (!projectId) {
-      if (this.isolated && this.snapshotValue.projectId) this.resetProject('')
+      if (this.isolated && (this.snapshotValue.projectId || this.isolatedBinding)) this.resetProject('')
       return
     }
     if (this.isolated) {
@@ -246,11 +413,22 @@ export class SuperagentStore {
       if (!this.snapshotValue.workspace) await this.connect()
       if (request !== this.selectProjectEpoch) return
       const workspace = this.snapshotValue.workspace
-      if (!workspace || !workspace.projects.some(project => project.id === projectId)) {
-        if (this.snapshotValue.projectId) this.resetProject('')
+      const binding = workspace ? resolveIsolatedBinding(workspace, projectId) : undefined
+      if (!workspace || !binding) {
+        if (this.snapshotValue.projectId || this.isolatedBinding) {
+          this.failClosedIsolated(
+            workspace ? `项目 ${projectId} 不存在或根目录无效，已清空视图，请重新选择项目` : (this.snapshotValue.error ?? '读取工作区失败，请重新选择项目'),
+            workspace,
+          )
+        } else if (workspace) {
+          this.update({ error: `项目 ${projectId} 不存在或根目录无效，请重新选择项目` })
+        }
         return
       }
-      if (this.snapshotValue.projectId !== projectId) this.resetProject(projectId)
+      if (this.snapshotValue.projectId !== binding.projectId || !sameIsolatedBinding(this.isolatedBinding, binding)) {
+        this.resetProject(binding.projectId)
+      }
+      this.isolatedBinding = binding
       await this.refresh()
       return
     }
@@ -262,6 +440,7 @@ export class SuperagentStore {
 
   private resetProject(projectId: string, workspace?: SuperagentWorkspaceView): void {
     // 新选择让此前所有在途读取失效：旧项目的 board/detail 与旧任务详情都不再属于当前上下文。
+    this.isolatedBinding = undefined
     this.projectEpoch += 1
     this.selectEpoch += 1
     this.refreshInFlight = undefined
@@ -270,42 +449,148 @@ export class SuperagentStore {
     this.update({
       ...(workspace ? { workspace } : {}),
       projectId, creating: false, detail: undefined, selectedTicketId: undefined, board: undefined, policy: undefined, runCenter: undefined,
-      policyLoading: true, policyError: undefined,
+      policyLoading: Boolean(projectId), policyError: undefined,
       workflow: undefined, tickets: [], contextItems: undefined, error: undefined,
       contextLoading: false, contextError: undefined, notice: undefined,
+    })
+  }
+
+  private failClosedIsolated(error: string, workspace?: SuperagentWorkspaceView, clearWorkspace = false): void {
+    this.isolatedBinding = undefined
+    this.projectEpoch += 1
+    this.selectEpoch += 1
+    this.refreshInFlight = undefined
+    if (this.refreshTimer !== undefined) { clearTimeout(this.refreshTimer); this.refreshTimer = undefined }
+    if (this.noticeTimer !== undefined) { clearTimeout(this.noticeTimer); this.noticeTimer = undefined }
+    this.update({
+      ...(clearWorkspace ? { workspace: undefined } : workspace ? { workspace } : {}),
+      projectId: '', loading: false, creating: false, detail: undefined, selectedTicketId: undefined,
+      board: undefined, policy: undefined, runCenter: undefined,
+      policyLoading: false, policyError: undefined,
+      workflow: undefined, tickets: [], contextItems: undefined, error,
+      contextLoading: false, contextError: undefined, notice: undefined,
+    })
+  }
+
+  private clearInvalidNativeResponse(error: string, workspace?: SuperagentWorkspaceView): void {
+    this.selectEpoch += 1
+    this.contextWriteEpoch += 1
+    if (this.noticeTimer !== undefined) { clearTimeout(this.noticeTimer); this.noticeTimer = undefined }
+    this.update({
+      ...(workspace ? { workspace } : {}),
+      board: undefined,
+      workflow: undefined,
+      tickets: [],
+      detail: undefined,
+      selectedTicketId: undefined,
+      policyLoading: false,
+      notice: undefined,
+      error,
     })
   }
 
   async refresh(): Promise<void> {
     const projectId = this.snapshotValue.projectId
     if (!projectId) return
-    // 同一项目的并发轮询合并成一次；换了项目则允许新项目立刻刷新，不被旧请求挡住。
-    if (this.refreshInFlight?.projectId === projectId) return
-    const token = { projectId, epoch: this.projectEpoch }
+    const epoch = this.projectEpoch
+    // 同一项目与代次的并发刷新共享完成态并登记一次尾随补刷，保证读在途期间的新写入会被因果更晚地读到。
+    const active = this.refreshInFlight
+    if (active && active.projectId === projectId && active.epoch === epoch) {
+      active.pending = true
+      return active.done
+    }
+    let resolveDone!: () => void
+    const done = new Promise<void>(resolve => { resolveDone = resolve })
+    const token: RefreshToken = { projectId, epoch, pending: false, done }
     this.refreshInFlight = token
-    if (!this.snapshotValue.policy && !this.snapshotValue.policyError) this.update({ policyLoading: true })
     const stillCurrent = (): boolean => this.projectEpoch === token.epoch && this.snapshotValue.projectId === projectId
     try {
-      const workspace = this.snapshotValue.workspace ?? await unwrap(this.api.workspace())
+      while (stillCurrent()) {
+        token.pending = false
+        await this.refreshOnce(projectId, stillCurrent)
+        if (!token.pending || !stillCurrent()) break
+      }
+    } finally {
+      if (this.refreshInFlight === token) this.refreshInFlight = undefined
+      resolveDone()
+    }
+  }
+
+  private async refreshOnce(projectId: string, stillCurrent: () => boolean): Promise<void> {
+    if (!this.snapshotValue.policy && !this.snapshotValue.policyError) {
+      this.update({ policyLoading: true })
       if (!stillCurrent()) return
-      // 工作台侧切换项目会更新同一个记忆键；面板在下一轮刷新时跟随，避免两处项目各说各话。
-      if (!this.isolated) {
+    }
+    let workspace: SuperagentWorkspaceView | undefined
+    try {
+      let expectedRoot = ''
+      if (this.isolated) {
+        const bound = this.isolatedBinding
+        if (!bound || bound.projectId !== canonicalId(projectId) || !bound.workspaceRoot || !bound.projectRoot) {
+          this.failClosedIsolated('当前项目绑定无效或已失效，已清空视图，请重新选择项目并重试')
+          return
+        }
+        try {
+          workspace = await unwrap(this.api.workspace())
+        } catch (error) {
+          if (!stillCurrent()) return
+          this.failClosedIsolated(`读取权威工作区失败，已清空当前项目视图，请重新选择项目并重试（${errorText(error)}）`, undefined, true)
+          return
+        }
+        if (!stillCurrent()) return
+        const currentBinding = resolveIsolatedBinding(workspace, bound.projectId)
+        if (!currentBinding || !sameIsolatedBinding(bound, currentBinding)) {
+          this.failClosedIsolated(isolatedMismatchError(bound, workspace, currentBinding), workspace)
+          return
+        }
+        expectedRoot = bound.projectRoot
+      } else {
+        workspace = this.snapshotValue.workspace ?? await unwrap(this.api.workspace())
+        if (!stillCurrent()) return
+        // 工作台侧切换项目会更新同一个记忆键；面板在下一轮刷新时跟随，避免两处项目各说各话。
         const followed = readWorkbenchProject(workspace.workspaceRoot)
         if (followed && followed !== projectId && workspace.projects.some(project => project.id === followed)) {
           this.update({ workspace })
+          if (!stillCurrent()) return
           await this.selectProject(followed)
           return
         }
+        expectedRoot = canonicalRoot(workspace.projects.find(project => canonicalId(project.id) === canonicalId(projectId))?.projectRoot)
       }
-      const [board, workflow, policyResult] = await Promise.all([
+      const [board, policyResult] = await Promise.all([
         unwrap(this.api.board(projectId, undefined)),
-        unwrap(this.api.workflow(projectId, undefined)).catch(() => undefined),
         unwrap(this.api.projectPolicy(projectId))
           .then(value => ({ ok: true as const, value }))
           .catch(error => ({ ok: false as const, error: errorText(error) })),
       ])
       // 等待期间用户可能已经切项目：旧项目的看板不能覆盖新项目。
       if (!stillCurrent()) return
+      const boardError = validateBoardResponse(board, projectId, expectedRoot, this.isolated)
+      if (boardError) {
+        if (this.isolated) {
+          this.failClosedIsolated(boardError, workspace)
+        } else {
+          this.clearInvalidNativeResponse(boardError, workspace)
+        }
+        return
+      }
+      let workflow = projectWorkflowFromBoard(board)
+      if (!workflow) {
+        if (this.isolated) {
+          this.failClosedIsolated('看板响应缺少完整工作流投影，已拒绝发布，请重新选择项目并重试', workspace)
+          return
+        }
+        const fallbackWorkflow = await unwrap(this.api.workflow(projectId, undefined)).catch(() => undefined)
+        if (!stillCurrent()) return
+        if (fallbackWorkflow) {
+          const workflowError = validateWorkflowResponse(fallbackWorkflow, projectId, expectedRoot)
+          if (workflowError) {
+            this.clearInvalidNativeResponse(workflowError, workspace)
+            return
+          }
+          workflow = fallbackWorkflow
+        }
+      }
       const tickets = board.tickets.map(item => item.ticket)
       const selectedBefore = this.snapshotValue.selectedTicketId
       const selected = selectedBefore
@@ -317,11 +602,16 @@ export class SuperagentStore {
         policyError: policyResult.ok ? undefined : policyResult.error,
       })
       // 自动选择只在用户没有中途换任务时生效；用户点了别的任务就不该被这轮刷新改回去。
-      if (selected && this.snapshotValue.selectedTicketId === selectedBefore) await this.select(selected, false)
+      if (stillCurrent() && selected && this.snapshotValue.selectedTicketId === selectedBefore) {
+        await this.select(selected, false)
+      }
     } catch (error) {
-      if (stillCurrent()) this.update({ error: errorText(error) })
-    } finally {
-      if (this.refreshInFlight === token) this.refreshInFlight = undefined
+      if (!stillCurrent()) return
+      if (this.isolated) {
+        this.failClosedIsolated(errorText(error), workspace)
+      } else {
+        this.update({ error: errorText(error), policyLoading: false })
+      }
     }
   }
 
@@ -464,8 +754,14 @@ export class SuperagentStore {
 
   private ticketInCurrentProject(ticket: TicketView): boolean {
     const { workspace, projectId } = this.snapshotValue
-    const projectRoot = workspace?.projects.find(project => project.id === projectId)?.projectRoot
-    return ticket.projectId === projectId && (!projectRoot || ticket.projectRoot === projectRoot)
+    const expectedId = canonicalId(projectId)
+    if (!expectedId || canonicalId(ticket.projectId) !== expectedId) return false
+    if (this.isolated) {
+      const boundRoot = this.isolatedBinding?.projectId === expectedId ? this.isolatedBinding.projectRoot : ''
+      return Boolean(boundRoot) && canonicalRoot(ticket.projectRoot) === boundRoot
+    }
+    const projectRoot = canonicalRoot(workspace?.projects.find(project => canonicalId(project.id) === expectedId)?.projectRoot)
+    return !rootMismatch(ticket.projectRoot, projectRoot, false)
   }
 
   /** 动作结果只刷新当前已选择任务；无选中任务也不能被过期回执抢占。 */

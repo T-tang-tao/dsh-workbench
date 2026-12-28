@@ -496,4 +496,256 @@ describe('independent review: late ticket actions and mismatched details', () =>
     expect(await action).toBe('old action error')
     expect(store.snapshot().error).toBeUndefined()
   })
+
+  it('rejects a native board with explicit mismatched projectRoot and clears previously published state', async () => {
+    let badRoot = false
+    const store = new SuperagentStore(api({
+      board: async projectId => ok(badRoot
+        ? { ...board(projectId), project: { id: projectId, name: projectId, projectRoot: '/different/' + projectId } } as unknown as BoardView
+        : board(projectId)),
+    }))
+    await store.connect()
+    await store.refresh()
+    await store.select('A')
+    expect(store.snapshot().board?.project.id).toBe('p1')
+    expect(store.snapshot().workflow?.project.id).toBe('p1')
+    expect(store.snapshot().selectedTicketId).toBe('A')
+    expect(store.snapshot().detail?.ticket.ticketId).toBe('A')
+
+    badRoot = true
+    await store.refresh()
+    expect(store.snapshot().board).toBeUndefined()
+    expect(store.snapshot().workflow).toBeUndefined()
+    expect(store.snapshot().tickets).toEqual([])
+    expect(store.snapshot().detail).toBeUndefined()
+    expect(store.snapshot().selectedTicketId).toBeUndefined()
+    expect(store.snapshot().error).toMatch(/根目录/)
+  })
+})
+
+describe('D3c2 refresh causality and fail-closed isolated board errors', () => {
+  const flushMicrotasks = async (turns = 6): Promise<void> => {
+    for (let i = 0; i < turns; i += 1) await Promise.resolve()
+  }
+
+  const scopedBoard = (projectId: string, revision: number, ticketId = 'T1'): BoardView => ({
+    project: { id: projectId, name: projectId, projectRoot: `/work/${projectId}` },
+    revision,
+    tickets: [{ ticket: { ticketId, projectId, projectRoot: `/work/${projectId}`, status: 'IN_PROGRESS' } }],
+    tasks: [{ ticket: { ticketId, projectId, projectRoot: `/work/${projectId}`, status: 'IN_PROGRESS' }, nodes: [] }],
+  } as unknown as BoardView)
+
+  it('coalesces three overlapping refresh callers into one trailing pass reading the fresh revision without premature completion', async () => {
+    const firstBoard = deferred<RemoteResult<BoardView>>()
+    const trailingBoard = deferred<RemoteResult<BoardView>>()
+    let boardCalls = 0
+    const store = new SuperagentStore(api({
+      board: async projectId => {
+        boardCalls += 1
+        if (boardCalls === 1) return firstBoard.promise
+        if (boardCalls === 2) return trailingBoard.promise
+        return ok({ ...board(projectId), revision: 99 } as unknown as BoardView)
+      },
+    }))
+    await store.connect()
+
+    const settled = [false, false, false, false]
+    const initial = store.refresh().then(() => { settled[0] = true })
+    expect(boardCalls).toBe(1)
+
+    const caller1 = store.refresh().then(() => { settled[1] = true })
+    const caller2 = store.refresh().then(() => { settled[2] = true })
+    const caller3 = store.refresh().then(() => { settled[3] = true })
+    await flushMicrotasks()
+    expect(boardCalls).toBe(1)
+    expect(settled).toEqual([false, false, false, false])
+
+    firstBoard.resolve(ok({ ...board('p1'), revision: 1 } as unknown as BoardView))
+    await flushMicrotasks()
+    expect(boardCalls).toBe(2)
+    expect(settled).toEqual([false, false, false, false])
+    expect(store.snapshot().board?.revision).toBe(1)
+
+    trailingBoard.resolve(ok({ ...board('p1'), revision: 2 } as unknown as BoardView))
+    await Promise.all([initial, caller1, caller2, caller3])
+    expect(settled).toEqual([true, true, true, true])
+    expect(boardCalls).toBe(2)
+    expect(store.snapshot().board?.revision).toBe(2)
+  })
+
+  it('schedules another pass when refresh arrives during a trailing pass and avoids self-await on listener reentry', async () => {
+    const pass1 = deferred<RemoteResult<BoardView>>()
+    const pass2 = deferred<RemoteResult<BoardView>>()
+    const pass3 = deferred<RemoteResult<BoardView>>()
+    let boardCalls = 0
+    const store = new SuperagentStore(api({
+      board: async projectId => {
+        boardCalls += 1
+        if (boardCalls === 1) return pass1.promise
+        if (boardCalls === 2) return pass2.promise
+        if (boardCalls === 3) return pass3.promise
+        return ok({ ...board(projectId), revision: 99 } as unknown as BoardView)
+      },
+    }))
+    await store.connect()
+
+    let reentered = false
+    let reentrantCall: Promise<void> | undefined
+    const unsubscribe = store.subscribe(() => {
+      if (!reentered && store.snapshot().policyLoading) {
+        reentered = true
+        reentrantCall = store.refresh()
+      }
+    })
+
+    const initial = store.refresh()
+    unsubscribe()
+    expect(reentered).toBe(true)
+    expect(boardCalls).toBe(1)
+
+    pass1.resolve(ok({ ...board('p1'), revision: 1 } as unknown as BoardView))
+    await flushMicrotasks()
+    expect(boardCalls).toBe(2)
+
+    let thirdSettled = false
+    const duringTrailing = store.refresh().then(() => { thirdSettled = true })
+    pass2.resolve(ok({ ...board('p1'), revision: 2 } as unknown as BoardView))
+    await flushMicrotasks()
+    expect(boardCalls).toBe(3)
+    expect(thirdSettled).toBe(false)
+
+    pass3.resolve(ok({ ...board('p1'), revision: 3 } as unknown as BoardView))
+    await Promise.all([initial, reentrantCall, duringTrailing])
+    expect(thirdSettled).toBe(true)
+    expect(boardCalls).toBe(3)
+    expect(store.snapshot().board?.revision).toBe(3)
+  })
+
+  it('does not read the old scope or erase the new token when switching projects while in-flight with pending trailing', async () => {
+    const slowP1 = deferred<RemoteResult<BoardView>>()
+    const slowP2 = deferred<RemoteResult<BoardView>>()
+    const boardCalls: string[] = []
+    let p2Reads = 0
+    const store = new SuperagentStore(api({
+      board: async projectId => {
+        boardCalls.push(projectId)
+        if (projectId === 'p1') return slowP1.promise
+        p2Reads += 1
+        if (p2Reads === 1) return slowP2.promise
+        return ok({ ...board('p2'), revision: 2 } as unknown as BoardView)
+      },
+    }))
+    await store.connect()
+
+    const firstP1 = store.refresh()
+    const trailingP1 = store.refresh()
+    expect(boardCalls).toEqual(['p1'])
+
+    const switchToP2 = store.selectProject('p2')
+    expect(boardCalls).toEqual(['p1', 'p2'])
+
+    slowP1.resolve(ok({ ...board('p1'), revision: 10 } as unknown as BoardView))
+    await Promise.all([firstP1, trailingP1])
+    expect(boardCalls).toEqual(['p1', 'p2'])
+    expect(store.snapshot().projectId).toBe('p2')
+    expect(store.snapshot().board).toBeUndefined()
+
+    const trailingP2 = store.refresh()
+    await flushMicrotasks()
+    expect(boardCalls).toEqual(['p1', 'p2'])
+
+    slowP2.resolve(ok({ ...board('p2'), revision: 1 } as unknown as BoardView))
+    await Promise.all([switchToP2, trailingP2])
+    expect(boardCalls).toEqual(['p1', 'p2', 'p2'])
+    expect(store.snapshot().projectId).toBe('p2')
+    expect(store.snapshot().board?.project.id).toBe('p2')
+    expect(store.snapshot().board?.revision).toBe(2)
+  })
+
+  it('fails closed and clears old state on isolated board RPC error and failed trailing admission while preserving native error behavior', async () => {
+    let currentWorkspace = workspace()
+    let boardCalls = 0
+    let pendingBoard: Deferred<RemoteResult<BoardView>> | undefined
+    const isolated = new SuperagentStore(api({
+      workspace: async () => ok(currentWorkspace),
+      board: async projectId => {
+        boardCalls += 1
+        if (pendingBoard) return pendingBoard.promise
+        return ok(scopedBoard(projectId, boardCalls))
+      },
+      ticket: async ticketId => ok(detail(ticketId, 'p1', '/work/p1')),
+    }), { isolated: true })
+
+    await isolated.selectProject('p1')
+    expect(isolated.snapshot().projectId).toBe('p1')
+    expect(isolated.snapshot().board?.project.id).toBe('p1')
+    expect(isolated.snapshot().workflow?.project.id).toBe('p1')
+    expect(isolated.snapshot().selectedTicketId).toBe('T1')
+    expect(isolated.snapshot().detail?.ticket.ticketId).toBe('T1')
+
+    // 1. Isolated board RPC error with a queued trailing caller fails closed and does not run another read
+    pendingBoard = deferred<RemoteResult<BoardView>>()
+    const failingRefresh = isolated.refresh()
+    await flushMicrotasks()
+    const queuedTrailing = isolated.refresh()
+    const callsDuringFailure = boardCalls
+    pendingBoard.resolve(fail('board rpc unavailable'))
+    pendingBoard = undefined
+    await Promise.all([failingRefresh, queuedTrailing])
+
+    expect(boardCalls).toBe(callsDuringFailure)
+    expect(isolated.snapshot().projectId).toBe('')
+    expect(isolated.snapshot().board).toBeUndefined()
+    expect(isolated.snapshot().workflow).toBeUndefined()
+    expect(isolated.snapshot().tickets).toEqual([])
+    expect(isolated.snapshot().detail).toBeUndefined()
+    expect(isolated.snapshot().selectedTicketId).toBeUndefined()
+    expect(isolated.snapshot().error).toContain('board rpc unavailable')
+
+    // 2. Rebind p1, then fail isolated admission on the trailing pass when workspaceRoot changes mid-flight
+    await isolated.selectProject('p1')
+    expect(isolated.snapshot().projectId).toBe('p1')
+    expect(isolated.snapshot().board?.project.id).toBe('p1')
+    expect(isolated.snapshot().detail?.ticket.ticketId).toBe('T1')
+
+    pendingBoard = deferred<RemoteResult<BoardView>>()
+    const pass1 = isolated.refresh()
+    await flushMicrotasks()
+    const callsBeforeTrailingAdmission = boardCalls
+    const trailingAdmission = isolated.refresh()
+    currentWorkspace = { ...workspace(), workspaceRoot: '/work-moved' }
+    pendingBoard.resolve(ok(scopedBoard('p1', 50)))
+    pendingBoard = undefined
+    await Promise.all([pass1, trailingAdmission])
+
+    expect(boardCalls).toBe(callsBeforeTrailingAdmission)
+    expect(isolated.snapshot().projectId).toBe('')
+    expect(isolated.snapshot().board).toBeUndefined()
+    expect(isolated.snapshot().workflow).toBeUndefined()
+    expect(isolated.snapshot().tickets).toEqual([])
+    expect(isolated.snapshot().detail).toBeUndefined()
+    expect(isolated.snapshot().selectedTicketId).toBeUndefined()
+    expect(isolated.snapshot().error).toMatch(/工作区根目录/)
+
+    // 3. Native mode preserves existing board RPC error behavior (keeps previous board/workflow/detail/selection)
+    let failNativeBoard = false
+    const nativeStore = new SuperagentStore(api({
+      board: async projectId => (failNativeBoard ? fail('native board failed') : ok(scopedBoard(projectId, 1))),
+      ticket: async ticketId => ok(detail(ticketId, 'p1', '/work/p1')),
+    }))
+    await nativeStore.connect()
+    await nativeStore.refresh()
+    expect(nativeStore.snapshot().board?.project.id).toBe('p1')
+    expect(nativeStore.snapshot().workflow?.project.id).toBe('p1')
+    expect(nativeStore.snapshot().selectedTicketId).toBe('T1')
+    expect(nativeStore.snapshot().detail?.ticket.ticketId).toBe('T1')
+
+    failNativeBoard = true
+    await nativeStore.refresh()
+    expect(nativeStore.snapshot().error).toBe('native board failed')
+    expect(nativeStore.snapshot().board?.project.id).toBe('p1')
+    expect(nativeStore.snapshot().workflow?.project.id).toBe('p1')
+    expect(nativeStore.snapshot().selectedTicketId).toBe('T1')
+    expect(nativeStore.snapshot().detail?.ticket.ticketId).toBe('T1')
+  })
 })
