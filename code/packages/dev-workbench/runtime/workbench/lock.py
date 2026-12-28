@@ -83,15 +83,20 @@ def write_lock(project: Path | str):
     directory.mkdir(parents=True, exist_ok=True)
     lock_file = directory / LOCK_FILE_NAME
     with lock_file.open("a+b") as stream:
-        if stream.tell() == 0:
-            stream.write(b"0")
-            stream.flush()
+        # Windows locks byte ranges even beyond EOF. Only the holder may
+        # initialize the sentinel; writing before locking can race a peer
+        # holding byte zero and fail with an uncaught PermissionError.
         _acquire(stream, project_path)
-        _LOCK_STATE.depth = 1
-        _LOCK_STATE.project = project_path
         try:
-            yield project_path
+            if os.fstat(stream.fileno()).st_size == 0:
+                stream.write(b"0")
+                stream.flush()
+            _LOCK_STATE.depth = 1
+            _LOCK_STATE.project = project_path
+            try:
+                yield project_path
+            finally:
+                _LOCK_STATE.depth = 0
+                _LOCK_STATE.project = None
         finally:
-            _LOCK_STATE.depth = 0
-            _LOCK_STATE.project = None
             _release(stream)

@@ -551,7 +551,24 @@ describe('execution isolation', () => {
     await rm(second, { recursive: true, force: true })
   })
 
-  it('cleans lease directories that have no record during startup reconcile', async () => {
+  it('does not delete a live lease belonging to another store sharing the temporary root', async () => {
+    const root = await tempDir()
+    const project = await tempDir()
+    try {
+      const owner = new ExecutionIsolationManager(fakeStore(), { root })
+      const other = new ExecutionIsolationManager(fakeStore(), { root })
+      const lease = await owner.acquire({ ticketId: 'foreign', assignmentId: 'assignment', sessionId: 'session', projectRoot: project, intent: 'read' })
+      await other.reconcile(new Set())
+      await access(lease.reportRoot)
+      await access(lease.dataRoot)
+      await owner.release(lease.isolationId, 'fixture complete')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+      await rm(project, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves unowned and nonempty directories and cleans only the exact terminal empty residue', async () => {
     const root = await tempDir()
     const project = await tempDir()
     const store = fakeStore()
@@ -569,9 +586,15 @@ describe('execution isolation', () => {
     await mkdir(receiptOnly, { recursive: true })
     await writeFile(join(receiptOnly, 'outputs-retention.json'), 'retain receipt')
 
+    const terminal = await manager.acquire({ ticketId: 'terminal', assignmentId: 'assignment', sessionId: 'session', projectRoot: project, intent: 'read' })
+    await manager.release(terminal.isolationId, 'fixture complete')
+    await mkdir(terminal.reportRoot, { recursive: true })
+    await mkdir(terminal.dataRoot, { recursive: true })
+
     await manager.reconcile(new Set())
 
-    await expect(access(orphan)).rejects.toThrow()
+    await expect(access(dirname(terminal.reportRoot))).rejects.toThrow()
+    await expect(access(orphan)).resolves.toBeUndefined()
     expect(await readFile(join(uncertain, 'unhanded.txt'), 'utf8')).toBe('retain')
     expect(await readFile(join(orphanReport, 'report.txt'), 'utf8')).toBe('retain report')
     expect(await readFile(join(receiptOnly, 'outputs-retention.json'), 'utf8')).toBe('retain receipt')

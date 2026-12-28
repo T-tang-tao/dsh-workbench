@@ -17,7 +17,7 @@ import { apply as applySuperagent } from '../superagent/client/index.js'
 import { createWorkbenchMode } from './workbenchMode.js'
 import { WorkbenchModeShell, workbenchModePanel } from './WorkbenchModeShell.js'
 import { Workbench } from './Workbench.js'
-import { WorkbenchStore } from './store.js'
+import { WorkbenchStore, canComposeProjectInitialization } from './store.js'
 import { domains, domainDefinition, domainOf, firstSection, legacyTarget, registeredLegacyPanels, resolveSectionId, type DomainId, type SectionId } from './navigation.js'
 import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { ProjectInitPanel } from './modules/ProjectInitPanel.js'
@@ -34,6 +34,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
     'workbench.mode.init': { kind: 'single'; scope: 'root' }
     'workbench.mode.init.conversation': { kind: 'single'; scope: 'session' }
+    'workbench.mode.init.history': { kind: 'single'; scope: 'session' }
   }
 }
 
@@ -198,29 +199,37 @@ export function apply(ctx: Context): void {
         React.createElement('h3', null, '项目初始化'),
         entries.map(item => React.createElement('button', { key: item.sessionId, type: 'button', className: 'twb-progress-work', title: item.label, onClick: () => store.openProjectInitSession(item.sessionId) }, React.createElement('span', null, item.label))))
     }
-    function ProjectInitPage({ SessionProvider, renderConversation }: {
+    function ProjectInitPage({ SessionProvider, renderConversation, renderHistory }: {
       SessionProvider: SessionProviderComponent
       renderConversation: () => React.ReactNode
+      renderHistory: () => React.ReactNode
     }) {
       const { projectInit } = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+      const canCompose = !!projectInit && canComposeProjectInitialization(projectInit)
       return React.createElement('section', { className: 'twb-mode-init', 'aria-label': '项目初始化' },
         React.createElement('header', null,
           React.createElement('button', { type: 'button', onClick: () => mode.enter('progress') }, '返回项目推进')),
         projectInit && React.createElement('div', { className: 'twb-mode-init-columns', key: projectInit.sessionId },
           React.createElement('div', { className: 'twb-mode-init-chat sa-chat-tab' },
-            React.createElement(WorkConversation, { sessionId: projectInit.sessionId, sessions: scoped.sessions, SessionProvider, renderConversation })),
+            !canCompose && React.createElement('p', { className: 'twb-init-history-note', role: 'status' }, '仅查看原会话记录；当前状态不可发送消息。'),
+            React.createElement(WorkConversation, { sessionId: projectInit.sessionId, sessions: scoped.sessions, SessionProvider, renderConversation: canCompose ? renderConversation : renderHistory })),
           React.createElement(ProjectInitPanel, { store, services: agentServices, sessionId: projectInit.sessionId, immersive: true })),
         !projectInit && React.createElement('p', { role: 'status' }, '没有正在准备的初始化草稿。'))
     }
     scoped.slots.inject('workbench.mode.init', () => scoped.slots.register({
       name: 'workbench.mode.init',
-      children: { 'workbench.mode.init.conversation': { kind: 'single', scope: 'session' } },
+      children: { 'workbench.mode.init.conversation': { kind: 'single', scope: 'session' }, 'workbench.mode.init.history': { kind: 'single', scope: 'session' } },
     }, ({ SessionProvider, renderSlot }) => React.createElement(ProjectInitPage, {
       SessionProvider, renderConversation: () => renderSlot('workbench.mode.init.conversation', {}),
+      renderHistory: () => renderSlot('workbench.mode.init.history', {}),
     })))
     scoped.slots.inject('workbench.mode.init.conversation', () => scoped.slots.register({
       name: 'workbench.mode.init.conversation', inject: sessionId => ({ sessionId: String(sessionId) }),
     }, ConversationSlotPanel))
+    scoped.slots.inject('workbench.mode.init.history', () => scoped.slots.register({
+      name: 'workbench.mode.init.history',
+      inject: sessionId => ({ sessionId: String(sessionId), historyBinding: scoped.sessions.binding(sessionId as Parameters<typeof scoped.sessions.binding>[0]) }),
+    }, props => React.createElement(ConversationSlotPanel, { ...props, readOnly: true })))
     const mode = createWorkbenchMode(() => scoped.slots.register({
       name: 'root', priority: -15, children: { 'workbench.mode.progress': { kind: 'single', scope: 'root' }, 'workbench.mode.init': { kind: 'single', scope: 'root' } },
     }, ({ renderSlot }) => React.createElement(WorkbenchModeShell, {

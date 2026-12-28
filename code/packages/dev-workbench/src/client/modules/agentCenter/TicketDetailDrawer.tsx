@@ -31,7 +31,7 @@ const TABS: { id: DrawerTab; label: string }[] = [
  * 容器复用：切换 Ticket 不卸载，只换内容并保留当前 Tab；关闭只清选中（由页面 closeDetail 负责）。
  * 打开时焦点进入关闭按钮，关闭后还原到触发卡片；Esc 关闭；历史记录只读。
  */
-export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nodeFocusId, isHistory, busy, actionError, detailLoading, detailError, onOpenSession, onOpenWork, onToolAudit, onAction, onRetry, onConfirmHandoff, onStartReview, onDecide, onApprove, onRefresh, onReadOnlyHistory, onClearActionError }: {
+export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nodeFocusId, isHistory, busy, actionError, detailLoading, detailError, onOpenSession, onOpenWork, onToolAudit, onAction, onRetry, onConfirmHandoff, onStartReview, pendingDecision, onDecide, onApprove, onRefresh, onReadOnlyHistory, onClearActionError }: {
   detail?: TicketDetailView
   task?: TaskWorkflow
   pod?: TicketPodView
@@ -51,7 +51,8 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
   onRetry: (mode: RetryMode) => void
   onConfirmHandoff?: (input: VersionHandoffInput) => void
   onStartReview: (target: ReviewTargetKind) => void
-  onDecide: (decision: Decision, note: string) => void
+  pendingDecision?: import('../../../superagent/client/human-decision.ts').PendingTicketDecision
+  onDecide: (decision: Decision, note: string, replay?: boolean) => void
   onApprove: (approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket') => void
   onRefresh: () => void
   onReadOnlyHistory: () => void
@@ -154,6 +155,7 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
           onRetry={onRetry}
           onConfirmHandoff={onConfirmHandoff}
           onStartReview={onStartReview}
+          pendingDecision={pendingDecision}
           onDecide={onDecide}
           onApprove={onApprove}
           onRefresh={onRefresh}

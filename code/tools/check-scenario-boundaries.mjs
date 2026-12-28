@@ -93,7 +93,11 @@ const sharedRemoteInventory = {
   "resumeTicket": "Ticket 与执行",
   "cancelTicket": "Ticket 与执行",
   "failTicket": "Ticket 与执行",
-  "decideTicket": "Ticket 与执行",
+  "decideTicket": "已停用",
+  "decideTicketV2": "Ticket 与执行",
+  "ticketDecisionContext": "Ticket 与执行",
+  "decideApprovalV2": "审批与授权",
+  "recordWorkKickoff": "工作主控",
   "runCenter": "Ticket 与执行",
   "events": "Ticket 与执行",
   "promptVersions": "Prompt 与迁移",
@@ -121,22 +125,32 @@ function inspectShared(host,tools,technicalAudit,known,expectedTools){
  const sharedRun=host.match(/private async run<T>[\s\S]*?(?=@Remote\()/)?.[0]??'';
  const runGuard=sharedRun.includes('this.assertHumanRemote(operation)')&&sharedRun.indexOf('this.assertHumanRemote(operation)')<sharedRun.indexOf('return await action()')&&sharedRun.indexOf('await this.ready()')<sharedRun.indexOf('this.assertHumanRemote(operation)');
  if(!runGuard)errors.push('SuperAgent Remote shared wrapper lacks readiness/human guard before action');
+ const ownerOnly=new Set(['ticketDecisionContext','decideTicketV2','decideApprovalV2','recordWorkKickoff','grantMandate','revokeMandate']);
+ const ownerWrapper=host.match(/private async runOwner<T>[^]*?(?=@Remote\()/)?.[0]??'';
+ if(!/await this\.ready\(\)\s+this\.assertOwnerRemote\(operation\)\s+return await action\(\)/.test(ownerWrapper)
+   || !/private assertOwnerRemote[^]*?this\.assertHumanRemote\(operation\)[^]*?principal\?\.kind !== 'owner'[^]*?throw new DecisionRejection/.test(host))
+   errors.push('SuperAgent owner wrapper lacks readiness, principal or human check');
  for(let i=0;i<remotes.length;i++){
    const match=remotes[i],name=match[1],body=host.slice(match.index,remotes[i+1]?.index??host.length);
    if(found.has(name)||!Object.hasOwn(known,name))errors.push(`Unknown or duplicate SuperAgent Remote: ${name}`);
    found.add(name);
    const direct=new RegExp("this\\.assertHumanRemote\\('"+name+"'\\)").test(body);
    const wrapped=/return this\.run\(\s*async\s*\(\)\s*=>/.test(body);
-   if(direct===wrapped)errors.push(`Expected one SuperAgent human Remote guard: ${name}`);
+   const owner=/return this\.runOwner\(/.test(body)&&body.includes(", '"+name+"')");
+   if(ownerOnly.has(name)!==owner)errors.push('Incorrect owner guard: '+name);
+   if(Number(direct)+Number(wrapped)+Number(owner)!==1)errors.push(`Expected one SuperAgent human Remote guard: ${name}`);
    const service=[...new Set([...body.matchAll(/this\.service!\.(\w+)\(/g)].map(m=>m[1]))];
-   if(!service.length)errors.push(`Missing visible SuperAgent service delegation: ${name}`);
-   rows.push({name,group:known[name],guard:direct?'direct':'shared run',service});
+   const retired=name==='decideTicket'||name==='decideApproval';
+   if(retired && (service.length || !direct || !body.includes('throw errorOf(') || /\breturn\b/.test(body)))
+     errors.push('Retired Remote must fail closed: '+name);
+   if(!retired&&!service.length)errors.push(`Missing visible SuperAgent service delegation: ${name}`);
+   rows.push({name,group:known[name],guard:direct?'direct':owner?'owner':'shared run',service});
  }
  for(const name of Object.keys(known))if(!found.has(name))errors.push(`Stale SuperAgent Remote inventory: ${name}`);
  const auditRead=technicalAudit.match(/export const AUDIT_READ = '(dsh_superagent_[a-z_]+)'/)?.[1];
  const names=[...tools.matchAll(/^\s*name:\s*('dsh_superagent_[a-z_]+'|AUDIT_READ|TEST_ASSET_TOOL),/gm)].map(m=>m[1]==='AUDIT_READ'?auditRead:m[1]==='TEST_ASSET_TOOL'?'dsh_superagent_test_asset':m[1].slice(1,-1));
  if(names.length!==new Set(names).size||names.length!==expectedTools.length||names.some(name=>!expectedTools.includes(name))||expectedTools.some(name=>!names.includes(name)))errors.push('SuperAgent tool inventory mismatch');
- return {errors,rows,counts:{remotes:remotes.length,direct:rows.filter(r=>r.guard==='direct').length,wrapped:rows.filter(r=>r.guard==='shared run').length,tools:names.length}};
+ return {errors,rows,counts:{remotes:remotes.length,direct:rows.filter(r=>r.guard==='direct').length,owner:rows.filter(r=>r.guard==='owner').length,wrapped:rows.filter(r=>r.guard==='shared run').length,tools:names.length}};
 }
 
 const readShared = name => readFileSync(new URL('../packages/dev-workbench/src/superagent/host/' + name, import.meta.url), 'utf8')

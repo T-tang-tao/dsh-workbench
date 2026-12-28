@@ -1,12 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Activity, Bot, Bug, CheckCircle2, Clock3, FileText, ListChecks, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
 import type { AssetSummary, CockpitProjectRow, CockpitSummary, CockpitTodo, TaskView } from '../../shared/api.js'
 import type { SectionId } from '../navigation.js'
 import { Badge, Empty, Hint, Loading, Metric, Priority, Status, formatTime, statusTone, type ModuleProps, type Tone } from '../ui.js'
-import { pendingTodos, TICKET_TODO_SOURCE } from './collab.js'
+import { beginProjectReads, settleProjectRead, projectAttentionSnapshot, pendingTodos, unifiedAttentionTodos, readWorkAttentionPages, planAttentionState, TICKET_TODO_SOURCE, type ProjectReadState, type AttentionTodo, type WorkAttentionPage } from './collab.js'
+import { value, errorText } from '../api.js'
+import { workBelongsToProject } from '../../superagent/client/immersiveProjectScope.js'
 import { createAgentCenterStore } from './agentCenter/agentCenterStore.js'
 import { CurrentProjectOverview } from './CurrentProjectOverview.js'
-import { projectPendingCounts, runtimeOverviewCounts } from './agentCenter/runtime-canvas-model.js'
+import { runtimeOverviewCounts } from './agentCenter/runtime-canvas-model.js'
 
 /** 运行中的任务状态。 */
 const ACTIVE = new Set(['queued', 'starting', 'running', 'cancelling'])
@@ -19,7 +21,7 @@ const TODO_STATUS: Record<string, string> = { pending: '待处理', open: '待�
 function todoStatus(value: string): string { return TODO_STATUS[value.trim().toLowerCase()] || value || '未知状态' }
 
 /** REQ-006：去处理的可测交互与禁用态渲染契约。 */
-export async function openTicketTodo(todo: CockpitTodo, deps: {
+export async function openTicketTodo(todo: Pick<CockpitTodo,'projectId'|'id'>, deps: {
   accessible: (projectId: string) => boolean
   selectProject: (projectId: string) => Promise<unknown>
   open: (projectId: string, ticketId: string) => Promise<void>
@@ -35,15 +37,17 @@ const assetActions: Record<CockpitTodo['source'], string> = {
   feedback: '查看问题', defect: '查看缺陷', proposal: '审阅方案', cases: '查看用例',
 }
 
-export function TicketTodoButton({ todo, accessible, onOpen }: {
-  todo: CockpitTodo & { actionLabel?: string }
+export function TicketTodoButton({ todo, accessible, refreshing = false, onOpen }: {
+  todo: AttentionTodo
   accessible: boolean
+  refreshing?: boolean
   onOpen: () => void
 }) {
-  const action = String(todo.source) === TICKET_TODO_SOURCE ? todo.actionLabel || '查看任务' : assetActions[todo.source] || '查看来源'
+  const action = todo.source === 'work' ? todo.actionLabel || '查看工作' : todo.source === TICKET_TODO_SOURCE ? todo.actionLabel || '查看任务' : assetActions[todo.source] || '查看来源'
   return <div className="twb-todo-action">
-    <button type="button" disabled={!accessible} aria-label={`${action}：${todo.title || todo.id}`} onClick={onOpen}>{action}</button>
+    <button type="button" disabled={!accessible} aria-disabled={refreshing || undefined} aria-label={`${action}：${todo.title || todo.id}`} onClick={() => { if (!refreshing) onOpen() }}>{action}</button>
     {!accessible && <small>所属项目不可访问</small>}
+    {accessible && refreshing && <small>正在重新核对</small>}
   </div>
 }
 
@@ -138,9 +142,28 @@ function roleMetrics(summary: CockpitSummary | undefined, role: Role): { label: 
 }
 
 /** From either overview or My Work, select the exact owning project before opening the record. */
-function openCockpitTodo(todo: CockpitTodo, {store,navigate,services}: Pick<ModuleProps,'store'|'navigate'|'services'>): void {
+function openCockpitTodo(todo: AttentionTodo, {store,navigate,services}: Pick<ModuleProps,'store'|'navigate'|'services'>): void {
     const accessible = (projectId: string) => !!store.getSnapshot().workspace?.projects.some(project => project.id === projectId)
     const superagentProjects = services?.superagentProject
+    if (todo.source === 'work') {
+      if (!accessible(todo.projectId)) { store.fail('该工作所属项目当前不可访问。'); return }
+      const workspaceRoot=store.getSnapshot().workspace?.workspaceRoot
+      const owningPath=store.getSnapshot().workspace?.projects.find(project=>project.id===todo.projectId)?.path
+      void (async()=>{
+        try{
+          await store.selectProject(todo.projectId)
+          const same=()=>store.getSnapshot().filters.projectId===todo.projectId&&accessible(todo.projectId)&&store.getSnapshot().workspace?.workspaceRoot===workspaceRoot&&store.getSnapshot().workspace?.projects.find(project=>project.id===todo.projectId)?.path===owningPath
+          if(!same()){store.fail('项目已变化，请重新选择待办。');return}
+          const work=await value(store.api.getWork(todo.id))
+          if(!same()||!work||work.workId!==todo.id||!workBelongsToProject(work,todo.projectId)){store.fail('工作归属已变化，请重新汇总。');return}
+          if(work.revision!==todo.workRevision){store.fail('工作版本已更新，请重新汇总后核对。');return}
+          if(todo.planTarget&&planAttentionState(work,todo.planTarget)!=='current'){store.fail('计划版本已更新，请重新汇总后核对。');return}
+          store.setViewFilter('work-center',{query:work.workId,module:todo.planTarget?JSON.stringify(todo.planTarget):''})
+          navigate('work-center')
+        }catch(error){store.fail(errorText(error))}
+      })()
+      return
+    }
     if (String(todo.source) === TICKET_TODO_SOURCE) {
       if (!superagentProjects) { store.fail('任务服务暂不可用，无法打开看板。'); return }
       void openTicketTodo(todo, {
@@ -171,6 +194,89 @@ function openCockpitTodo(todo: CockpitTodo, {store,navigate,services}: Pick<Modu
     })
 }
 
+function boundedAttentionRead<T>(read:()=>Promise<T>):Promise<T> {
+  let timer:ReturnType<typeof setTimeout>|undefined
+  return Promise.race([Promise.resolve().then(read),new Promise<T>((_,reject)=>{timer=setTimeout(()=>reject(new Error('读取超时，请重试')),10000)})]).finally(()=>clearTimeout(timer))
+}
+function distinctAttentionRows(rows:readonly AttentionTodo[]):AttentionTodo[]{
+  return Array.from(new Map(rows.map(todo=>[JSON.stringify([todo.projectId,todo.source,todo.id]),todo])).values())
+}
+
+/** Both overview and My Work use one read/aggregation contract; only mounted page polls. */
+function useUnifiedAttention(store: ModuleProps['store'],state: ModuleProps['state'],services?: ModuleProps['services']) {
+  const cockpit=state.cockpit
+  const projects=cockpit?.projects??[]
+  const [ticketRead, setTicketRead] = useState<ProjectReadState>()
+  const [workRead,setWorkRead]=useState<{scope:string;generation:number;projects:Record<string,{status:'loading'|'ready';data?:WorkAttentionPage;lastKnown?:WorkAttentionPage}>}>()
+  const [ticketRefresh, refreshTickets] = useState(0)
+  const [now, setNow] = useState(() => Date.now())
+  const superagentProjects = services?.superagentProject
+  const generation = useRef(0)
+  const pendingReads = useRef(0)
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return
+      setNow(Date.now())
+      if (!pendingReads.current) refreshTickets(value=>value+1)
+    }
+    const timer = window.setInterval(refresh, 30000)
+    document.addEventListener('visibilitychange',refresh)
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange',refresh) }
+  }, [])
+  const scope = JSON.stringify([state.workspace?.workspaceRoot ?? '', projects.map(project=>[project.id,project.path]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))])
+  const ticketReadKey = JSON.stringify([scope,cockpit?.generatedAt ?? '',ticketRefresh])
+  const ticketAvailable = !!superagentProjects?.workflow
+  const workAvailable = typeof store.api?.listWorkPage === 'function'
+  const workProjects = workAvailable && workRead?.scope===scope ? workRead.projects : {}
+  const workUnknown = projects.filter(project=>workProjects[project.id]?.status!=='ready'||!workProjects[project.id]?.data?.complete).map(project=>project.id)
+  const workLoading = workAvailable && projects.some(project=>workProjects[project.id]?.status!=='ready')
+  const workReady = !projects.length || (workAvailable && workUnknown.length===0)
+  const scopedWorks = Object.entries(workProjects).flatMap(([projectId,item])=>item.status==='ready'?(item.data?.items??[]).map(work=>({projectId,work})):[])
+
+  const read = ticketRead?.scope === scope && ticketAvailable ? ticketRead : beginProjectReads(undefined,scope,projects.map(project=>project.id),0)
+  const projection = projectAttentionSnapshot(read)
+  const ticketReady = projects.length === 0 || (ticketAvailable && projection.complete)
+  const ticketError = ticketAvailable && projection.errors.length > 0
+  const ticketLoading = !ticketReady && ticketAvailable && Object.values(read.projects).some(item=>item.status==='loading')
+  useEffect(() => {
+    if ((!ticketAvailable && !workAvailable) || !cockpit || !projects.length) return
+    const current = ++generation.current
+    const ids = projects.map(project=>project.id)
+    let cancelled = false
+    pendingReads.current = ids.length*((ticketAvailable?1:0)+(workAvailable?1:0))
+    if(ticketAvailable)setTicketRead(previous=>beginProjectReads(previous,scope,ids,current))
+    if(workAvailable)setWorkRead(previous=>({scope,generation:current,projects:Object.fromEntries(ids.map(id=>{
+      const old=previous?.scope===scope?previous.projects[id]:undefined
+      return [id,{status:'loading' as const,lastKnown:old?.data??old?.lastKnown}]
+    }))}))
+    for (const projectId of ids) {
+      if(ticketAvailable)void boundedAttentionRead(()=>superagentProjects!.workflow!(projectId)).then(rows=>{
+        if (!cancelled) setTicketRead(previous=>previous ? settleProjectRead(previous,scope,current,projectId,{rows}) : previous)
+      }, error=>{
+        if (!cancelled) setTicketRead(previous=>previous ? settleProjectRead(previous,scope,current,projectId,{error:error instanceof Error ? error.message : String(error)}) : previous)
+      }).finally(()=>{if(!cancelled) pendingReads.current=Math.max(0,pendingReads.current-1)})
+      if(workAvailable)void readWorkAttentionPages(projectId,request=>boundedAttentionRead(()=>value(store.api.listWorkPage(request)))).then(data=>{
+        if(!cancelled)setWorkRead(previous=>previous?.scope===scope&&previous.generation===current?
+          {...previous,projects:{...previous.projects,[projectId]:{status:'ready',data,lastKnown:data.complete?data:previous.projects[projectId]?.lastKnown}}}:previous)
+      }).finally(()=>{if(!cancelled)pendingReads.current=Math.max(0,pendingReads.current-1)})
+    }
+    return () => { cancelled=true; pendingReads.current=0 }
+  }, [ticketReadKey,superagentProjects,workAvailable,store])
+  const ticketTodos = useMemo(() => unifiedAttentionTodos(projection.rows,scopedWorks,now,id=>projects.find(project=>project.id===id)?.name||id),[ticketRead,workRead,scope,ticketAvailable,workAvailable,now,projects])
+  const refreshingIds = new Set(projects.filter(project=>(ticketAvailable&&read.projects[project.id]?.status==='loading')||(workAvailable&&workProjects[project.id]?.status==='loading')).map(project=>project.id))
+  const displayTickets = Object.entries(read.projects).flatMap(([id,item])=>refreshingIds.has(id)&&item.lastKnown.length?item.lastKnown: ['ready','partial'].includes(item.status)?item.rows:[])
+  const displayWorks = Object.entries(workProjects).flatMap(([projectId,item])=>{
+    const page=refreshingIds.has(projectId)?item.lastKnown??item.data:item.status==='ready'?item.data:undefined
+    return (page?.items??[]).map(work=>({projectId,work}))
+  })
+  const displayTicketTodos = unifiedAttentionTodos(displayTickets,displayWorks,now,id=>projects.find(project=>project.id===id)?.name||id)
+
+  const attentionReady=ticketReady&&workReady&&Boolean(cockpit&&!cockpit.errors.length&&!cockpit.ignoredProjectIds.length&&projects.every(project=>Number.isInteger(project.pending)))
+  const staleTicketTodos = pendingTodos(projection.staleRows,now,id=>projects.find(project=>project.id===id)?.name || id)
+  const knownProjectIds=projects.filter(project=>ticketAvailable&&read.projects[project.id]?.status==='ready'&&workAvailable&&workProjects[project.id]?.status==='ready'&&workProjects[project.id]?.data?.complete).map(project=>project.id)
+  return { scope,displayTicketTodos,refreshingIds,ticketTodos,staleTicketTodos,attentionReady,ticketReady,ticketError,ticketLoading,ticketAvailable,projection,workReady,workAvailable,workLoading,workUnknown,knownProjectIds,refreshTickets }
+}
+
 /** 待我决定：先回答「现在要做什么」，再给正在跑的任务与角色指标。 */
 function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' | 'state' | 'navigate' | 'services'>) {
   const [role, setRole] = useState<Role>(readRole)
@@ -182,44 +288,56 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
   const tasks = state.tasks
   const loading = state.loading.includes('cockpit')
   const taskLoading = state.loading.includes('tasks')
-  const [ticketRead, setTicketRead] = useState<{ key: string; status: 'loading' | 'ready' | 'error'; inputs: import('./collab.js').PendingTicketInput[] }>({ key: '', status: 'loading', inputs: [] })
-  const [ticketRefresh, refreshTickets] = useState(0)
-  const [now, setNow] = useState(() => Date.now())
   const accessible = (projectId: string): boolean => !!state.workspace?.projects.some(project => project.id === projectId)
-  const superagentProjects = services?.superagentProject
-  useEffect(() => {
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') setNow(Date.now()) }, 60000)
-    return () => window.clearInterval(timer)
-  }, [])
-  const ticketReadKey = `${cockpit?.generatedAt ?? ''}:${projects.map(project => project.id).join('|')}:${ticketRefresh}`
-  const ticketAvailable = !!superagentProjects?.workflow
-  const ticketReady = projects.length === 0 || (ticketAvailable && ticketRead.key === ticketReadKey && ticketRead.status === 'ready')
-  const ticketError = projects.length > 0 && ticketAvailable && ticketRead.key === ticketReadKey && ticketRead.status === 'error'
-  const ticketLoading = !ticketReady && ticketAvailable && !ticketError
-  useEffect(() => {
-    if (!superagentProjects?.workflow || !cockpit || !projects.length) return
-    let cancelled = false
-    setTicketRead({ key: ticketReadKey, status: 'loading', inputs: [] })
-    void Promise.all(projects.map(project => superagentProjects.workflow!(project.id)))
-      .then(groups => {
-        if (!cancelled) setTicketRead({ key: ticketReadKey, status: 'ready', inputs: groups.flat() })
-      })
-      .catch(() => { if (!cancelled) setTicketRead({ key: ticketReadKey, status: 'error', inputs: [] }) })
-    return () => { cancelled = true }
-  }, [ticketReadKey, superagentProjects])
-  const ticketTodos = useMemo(() => pendingTodos(ticketReady && ticketRead.key === ticketReadKey ? ticketRead.inputs : [], now, id => projects.find(project => project.id === id)?.name || id), [ticketRead, ticketReadKey, ticketReady, now, projects])
-  const mine = useMemo(() => [...todosForRole(cockpit?.todos || [], role), ...ticketTodos], [cockpit, role, ticketTodos])
+  const {scope,displayTicketTodos,refreshingIds,ticketTodos,staleTicketTodos,attentionReady,ticketReady,ticketError,ticketLoading,ticketAvailable,projection,workReady,workAvailable,workLoading,workUnknown,knownProjectIds,refreshTickets}=useUnifiedAttention(store,state,services)
+  const mine = distinctAttentionRows([...todosForRole(cockpit?.todos || [], role), ...displayTicketTodos.filter(todo=>accessible(todo.projectId))])
+  const [deferred,setDeferred]=useState<{scope:string;keys:Set<string>}>({scope:'',keys:new Set()})
+  const isDeferred=(todo:AttentionTodo)=>Boolean(todo.deferKey&&deferred.scope===scope&&deferred.keys.has(todo.deferKey))
+  const deferredRows=mine.filter(isDeferred)
+  const activeMine=mine.filter(todo=>!isDeferred(todo))
+  const deferTodo=(todo:AttentionTodo)=>{if(todo.deferKey&&knownProjectIds.includes(todo.projectId)&&!refreshingIds.has(todo.projectId)&&accessible(todo.projectId))setDeferred(previous=>({scope,keys:new Set([...(previous.scope===scope?previous.keys:[]),todo.deferKey!])}))}
+  const restoreTodo=(todo:AttentionTodo)=>setDeferred(previous=>({scope,keys:new Set([...previous.keys].filter(key=>key!==todo.deferKey))}))
+  const seen=useRef<{scope:string;projects:Map<string,Set<string>>}|undefined>(undefined)
+  const knownKey=JSON.stringify([...knownProjectIds].sort())
+  const [attentionUpdate,setAttentionUpdate]=useState<{scope:string;count:number}>()
+  useEffect(()=>{
+    // Independently verified projects can notify even if a neighbor is down.
+    if(seen.current?.scope!==scope){
+      seen.current={scope,projects:new Map()};setAttentionUpdate(undefined)
+      setDeferred({scope,keys:new Set()})
+    }
+    const known=JSON.parse(knownKey) as string[]
+    let addedCount=0
+    for(const projectId of known){
+      const versions=new Set(ticketTodos.flatMap(todo=>todo.projectId===projectId&&todo.attentionVersion?[JSON.stringify([todo.source,todo.id,todo.attentionVersion])]:[]))
+      const previous=seen.current.projects.get(projectId)
+      if(!previous){seen.current.projects.set(projectId,versions);continue}
+      const added=[...versions].filter(key=>!previous.has(key))
+      addedCount+=added.length;added.forEach(key=>previous.add(key))
+      while(previous.size>4096)previous.delete(previous.values().next().value!)
+    }
+    if(addedCount)setAttentionUpdate({scope,count:addedCount})
+    // Unknown reads never authorize a new deferral. Known changed requests
+    // invalidate it; a return to the original version requires a new choice.
+    const liveKeys=new Set(ticketTodos.flatMap(todo=>todo.deferKey?[todo.deferKey]:[]))
+    setDeferred(previous=>{
+      if(previous.scope!==scope)return previous
+      const keys=new Set([...previous.keys].filter(key=>!known.includes(JSON.parse(key)[0])||liveKeys.has(key)))
+      return keys.size===previous.keys.size?previous:{scope,keys}
+    })
+  },[knownKey,ticketTodos,scope])
   // 首页只给最靠前的五条：再多就变成第二张台账表，用户又要在列表里找重点。
   const [showAll, setShowAll] = useState(false)
   const groups = [
-    { label: '需决策', rows: mine.filter(item => !['等你启动', '等你恢复'].includes(item.module || '') && !['FAILED', 'BLOCKED', 'PAUSED'].includes(item.status)) },
-    { label: '待启动', rows: mine.filter(item => item.module === '等你启动' && !['FAILED', 'BLOCKED', 'PAUSED'].includes(item.status)) },
-    { label: '异常与恢复', rows: mine.filter(item => item.module === '等你恢复' || ['FAILED', 'BLOCKED', 'PAUSED'].includes(item.status)) },
+    { label: '需决策', rows: activeMine.filter(item => !['等你启动', '等你恢复','异常与恢复'].includes(item.module || '') && !['FAILED', 'BLOCKED', 'PAUSED'].includes(item.status)) },
+    { label: '待启动', rows: activeMine.filter(item => item.module === '等你启动' && !['FAILED', 'BLOCKED', 'PAUSED'].includes(item.status)) },
+    { label: '异常与恢复', rows: activeMine.filter(item => ['等你恢复','异常与恢复'].includes(item.module) || ['FAILED', 'BLOCKED', 'PAUSED'].includes(item.status)) },
   ]
-  const running = (tasks || []).filter(task => ACTIVE.has(task.status)).slice(0, 5)
+  const runningAll = (tasks || []).filter(task => ACTIVE.has(task.status))
+  const running = runningAll.slice(0,5)
   const projectName = (projectId: string): string => state.workspace?.projects.find(project => project.id === projectId)?.name || projects.find(project => project.id === projectId)?.name || projectId
 
-  const openTodo = (todo: CockpitTodo) => openCockpitTodo(todo, { store, navigate, services })
+  const openTodo = (todo: AttentionTodo) => openCockpitTodo(todo, { store, navigate, services })
 
   const reload = (): void => {
     if (loading) return
@@ -247,39 +365,44 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
       ? <section className="twb-card">{loading ? <Loading label="正在汇总可访问项目…" /> : <Empty title="未能读取全局概览" action={<button onClick={() => { void store.loadCockpit() }}>重试汇总</button>}><p>{state.error ? '读取失败，请重试。' : '请先在项目配置中选择项目数据目录。'}</p></Empty>}</section>
       : <>
         {!!cockpit.errors.length && <div className="twb-alert" role="alert"><strong>部分项目无法读取</strong><span>{cockpit.errors.join('；')}</span><button aria-label="重新汇总" onClick={reload}>重试</button></div>}
-        {ticketError && <div className="twb-alert" role="alert"><strong>任务快照读取失败，待决区暂不可信</strong><button aria-label="重试任务快照" onClick={reload}>重试</button></div>}
+        {ticketError && <div className="twb-alert" role="alert"><strong>部分任务快照读取失败</strong><span>{projection.errors.map(item=>projectName(item.id)).join('、')}：状态待同步；其他项目仍可处理。</span><button aria-label="重试任务快照" onClick={reload}>重试</button></div>}
         {!!cockpit.warnings.length && <details className="twb-asset-warnings"><summary>概览提示 ({cockpit.warnings.length})</summary>{cockpit.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
         {!!cockpit.ignoredProjectIds.length && <details className="twb-asset-warnings"><summary>已跳过部分无法访问的项目</summary><code>{cockpit.ignoredProjectIds.join('、')}</code></details>}
 
         <section className="twb-card" aria-label="等我决定">
           <div className="twb-section-head">
-            <div><h2>待处理事项 <span className="twb-muted">({ticketReady ? mine.length : `已读取 ${mine.length}`})</span></h2></div>
+            <div><h2>待处理事项 <span className="twb-muted">({attentionReady ? mine.length : `已读取 ${mine.length}`})</span></h2></div>
             <div className="twb-flags"><span className="twb-muted">数据更新 {formatTime(cockpit.generatedAt)}</span><button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button></div>
           </div>
-          {!ticketReady && !ticketError && <p className="twb-muted" role="status">{ticketLoading ? '正在读取任务单…' : '任务单服务暂不可用，仅显示已读取资产事项。'}</p>}
-          {!ticketReady && !mine.length ? null : role === 'delivery' && !ticketTodos.length
+          {attentionUpdate?.scope===scope && <p className="twb-muted" role="status" data-attention-update>{attentionUpdate.count} 项待处理事项新增或版本发生变化。</p>}
+          {!ticketReady && (ticketLoading || !ticketAvailable) && <p className="twb-muted" role="status">{ticketLoading ? '正在读取任务单…' : '任务单服务暂不可用，仅显示已读取资产事项。'}</p>}
+          {!workReady && <p className="twb-muted" role="status">{!workAvailable?'工作计划服务暂不可用。':workLoading?'正在读取工作与计划…':`工作与计划部分未核实：${workUnknown.map(projectName).join('、')}`}</p>}
+          {staleTicketTodos.length > 0 && <details className="twb-asset-warnings"><summary>上次已读取、当前待同步（{staleTicketTodos.length}）</summary>{staleTicketTodos.map(item=><p key={JSON.stringify([item.projectId,item.id])}>{projectName(item.projectId)} · {item.title} · 需重新核实</p>)}</details>}
+          {!attentionReady && !mine.length ? null : role === 'delivery' && !mine.length
             ? <Empty title="交付角色没有独立待办来源" action={<button onClick={() => navigate('projects')}>看项目总览的风险</button>}><p>上线前要看的未关闭缺陷与高风险未覆盖在「项目总览」的风险列；代码变更在「交付」域。</p></Empty>
             : !mine.length
               ? <Empty title={role === 'all' ? '目前没有待处理事项' : `没有属于「${ROLE_LABELS[role]}」的待处理事项`}><p>当前没有需要处理的问题、缺陷、方案或待评审用例。</p></Empty>
               : <>
                 {groups.filter(group => group.rows.length).map(group => <section className="twb-todo-group" key={group.label}>
                 <h3>{group.label} · {group.rows.length}</h3>
-                <ul className="twb-action-list">{(showAll ? group.rows : group.rows.slice(0, 5)).map(todo => <li key={`${todo.projectId}:${todo.source}:${todo.id}`}>
+                <ul className="twb-action-list">{(showAll ? group.rows : group.rows.filter((todo,index)=>index<5||todo.critical||['P0','P1','urgent','high'].includes(todo.priority))).map(todo => <li key={`${todo.projectId}:${todo.source}:${todo.id}`}>
                   <div className="twb-action-main">
                     <div className="twb-action-title"><strong>{todo.title || '未命名事项'}</strong><Badge tone="gray">{todo.sourceLabel || todo.source}</Badge>{todo.priority ? <Priority value={todo.priority} /> : null}</div>
-                    <div className="twb-action-meta"><span>{projectName(todo.projectId)}</span>{todo.module && <span>{todo.module}</span>}<span>{String(todo.source) === TICKET_TODO_SOURCE ? <Status value={todo.status} namespace="ticket" /> : <Badge tone={statusTone(todo.status)}>{todoStatus(todo.status)}</Badge>}</span>{todo.at && <span className="twb-source">{todo.atLabel ? `${todo.atLabel} ` : ''}{todo.at}</span>}</div>
+                    <div className="twb-action-meta"><span>{projectName(todo.projectId)}</span>{todo.source==='work' && todo.reasons?.length ? <span>{todo.reasons.join(' · ')}</span> : todo.module && <span>{todo.module}</span>}<span>{todo.source === 'work' ? <Status value={todo.status} namespace="work" /> : todo.source === TICKET_TODO_SOURCE ? <Status value={todo.status} namespace="ticket" /> : <Badge tone={statusTone(todo.status)}>{todoStatus(todo.status)}</Badge>}</span>{todo.dueAt && <span className="twb-source">截止：{formatTime(todo.dueAt)}</span>}{todo.at && <span className="twb-source">{todo.atLabel ? `${todo.atLabel} ` : ''}{todo.at}</span>}</div>
                   </div>
-                  <TicketTodoButton todo={todo} accessible={accessible(todo.projectId)} onOpen={() => openTodo(todo)} />
+                  <div className="twb-attention-actions"><TicketTodoButton todo={todo} accessible={accessible(todo.projectId)} refreshing={refreshingIds.has(todo.projectId)&&['ticket','work'].includes(todo.source)} onOpen={() => openTodo(todo)} />
+                  {todo.deferKey && knownProjectIds.includes(todo.projectId) && !refreshingIds.has(todo.projectId) && <button type="button" aria-label={`稍后处理：${todo.title}`} onClick={()=>deferTodo(todo)}>稍后</button>}</div>
                 </li>)}</ul>
                 </section>)}
-                {groups.some(group => group.rows.length > 5) && <button type="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>{showAll ? '收起待办' : '展开全部待办'}</button>}
+                {deferredRows.length>0 && <details className="twb-deferred-attention"><summary>稍后处理 ({deferredRows.length}) · 本次页面</summary><ul className="twb-action-list">{deferredRows.map(todo=><li key={todo.deferKey}><strong>{todo.title}</strong><button type="button" onClick={()=>restoreTodo(todo)}>恢复显示</button></li>)}</ul></details>}
+                {groups.some(group => group.rows.some((todo,index)=>index>=5&&!todo.critical&&!['P0','P1','urgent','high'].includes(todo.priority))) && <button type="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>{showAll ? '收起待办' : '展开全部待办'}</button>}
               </>}
         </section>
 
         <details className="twb-card twb-running-summary" aria-label="正在跑">
-          <summary>正在跑 · {tasks === undefined ? '待确认' : running.length}</summary>
+          <summary>正在跑 · {tasks === undefined ? '待确认' : runningAll.length}</summary>
           <div className="twb-section-head">
-            <div><h2><Bot size={18} />正在跑 ({running.length})</h2></div>
+            <div><h2><Bot size={18} />正在跑 ({runningAll.length})</h2></div>
             <div className="twb-flags"><button disabled={taskLoading} aria-busy={taskLoading || undefined} onClick={() => { void store.loadTasks(true) }}><RefreshCw size={14} className={taskLoading ? 'twb-spin' : undefined} />{taskLoading ? '正在读取…' : '刷新任务'}</button><button onClick={() => navigate('records')}>全部执行记录</button></div>
           </div>
           {tasks === undefined
@@ -322,22 +445,18 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
   const loading = state.loading.includes('cockpit')
   const counts = cockpit && runtime.overviewUpdatedAt && !runtime.overviewError && !runtime.overviewStale
     ? runtimeOverviewCounts(runtime.summaries, projects.map(row => row.id)) : null
-  const pending = projectPendingCounts(runtime.summaries, projects, Boolean(runtime.overviewUpdatedAt && !runtime.overviewError && !runtime.overviewStale))
-  const freshRuntime = Boolean(runtime.overviewUpdatedAt && !runtime.overviewError && !runtime.overviewStale)
+  const attention=useUnifiedAttention(store,state,services)
   const running = projects.length === 0 ? 0 : counts?.running ?? null
   const transitioning = counts?.queued ?? 0
   const completed = projects.length === 0 ? 0 : counts === null ? null : new Set(runtime.summaries.flatMap(row =>
     projects.some(project => project.id === row.project.id) && row.board && !row.error && !row.stale
       ? row.board.tickets.filter(item => item.ticket.projectId === row.project.id && item.ticket.status === 'COMPLETED').map(item => `${row.project.id}:${item.ticket.ticketId}`)
       : [])).size
-  const overviewTodos = useMemo(() => {
-    const assets = cockpit?.todos ?? []
-    const tickets = freshRuntime ? pendingTodos(runtime.summaries.flatMap(row =>
-      projects.some(project => project.id === row.project.id) && row.board && !row.error && !row.stale
-        ? row.board.tickets.filter(item => item.ticket.projectId === row.project.id).map(({ticket,pendingApprovals}) => ({ticketId:ticket.ticketId,projectId:ticket.projectId,title:ticket.title,status:ticket.status,waitingOn:ticket.waitingOn,pendingApprovals,updatedAt:ticket.updatedAt}))
-        : []),Date.now(),id=>projects.find(project=>project.id===id)?.name || id) : []
-    return Array.from(new Map([...assets,...tickets].map(todo=>[`${todo.projectId}:${todo.source}:${todo.id}`,todo])).values())
-  },[cockpit,projects,runtime.summaries,freshRuntime])
+  const overviewTodos:AttentionTodo[] = useMemo(() => {
+    return distinctAttentionRows([...(cockpit?.todos??[]),...attention.ticketTodos])
+  },[cockpit,attention.ticketTodos])
+  const pendingByProject=new Map(projects.map(project=>[project.id,!Number.isInteger(project.pending)||!attention.knownProjectIds.includes(project.id)?null:overviewTodos.filter(todo=>todo.projectId===project.id).length]))
+  const pending={byProject:pendingByProject,total:!attention.attentionReady||[...pendingByProject.values()].some(count=>count===null)?null:[...pendingByProject.values()].reduce<number>((sum,count)=>sum+(count??0),0)}
   const accessible = (projectId: string): boolean => !!state.workspace?.projects.some(project => project.id === projectId)
   const current = projects.find(project => project.id === state.filters.projectId && accessible(project.id))
   const runtimeRow = current && runtime.summaries.find(row => row.project.id === current.id)
@@ -358,6 +477,7 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
   const reload = (): void => {
     if (!loading) void store.loadCockpit()
     if (workspaceRoot && agentService) void runtimeStore.loadOverview()
+    attention.refreshTickets(value=>value+1)
   }
 
   if (!cockpit) return <div className="twb-module twb-cockpit">{loading ? <Loading label="正在汇总可访问项目…" /> : <section className="twb-card"><Empty title="未能读取全局概览" action={<button onClick={() => { void store.loadCockpit() }}>重试汇总</button>}><p>{state.error ? '读取失败，请重试。' : '请先在项目配置中选择项目数据目录。'}</p></Empty></section>}</div>
@@ -371,7 +491,7 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
         </div>
       </div>
       <section className="twb-prototype-overview-metrics" aria-label="全局指标">
-        <button type="button" className="twb-prototype-stat" aria-label="查看待办" onClick={() => navigate('cockpit')}><span className="twb-prototype-stat-icon"><Clock3 size={19} aria-hidden /></span><span className="twb-prototype-stat-body"><span>待我决定</span><strong>{pending.total === null ? <Unknown title="任务单待处理状态暂不可用" /> : pending.total}</strong><small>{pending.total === null ? (runtime.overviewLoading ? '正在汇总资产和任务单' : '资产或任务单待处理状态暂不可用') : '资产事项与待处理任务单'}</small></span></button>
+        <button type="button" className="twb-prototype-stat" aria-label="查看待办" onClick={() => navigate('cockpit')}><span className="twb-prototype-stat-icon"><Clock3 size={19} aria-hidden /></span><span className="twb-prototype-stat-body"><span>待我决定</span><strong>{pending.total === null ? <Unknown title="工作或任务待处理状态暂不可用" /> : pending.total}</strong><small>{pending.total === null ? (attention.ticketLoading||attention.workLoading ? '正在汇总工作、计划与任务' : '部分来源状态待核实') : '按工作与事项去重'}</small></span></button>
         <button type="button" className="twb-prototype-stat" aria-label="查看运行总览" onClick={() => navigate('agent-center')}><span className="twb-prototype-stat-icon"><Activity size={19} aria-hidden /></span><span className="twb-prototype-stat-body"><span>进行中</span><strong>{running === null ? (runtime.overviewLoading ? '读取中…' : <Unknown title="未能读取完整的 Agent 运行总览。" />) : running}</strong><small>{running === null ? (runtime.overviewLoading ? '正在读取运行总览' : '运行状态暂不可用') : transitioning ? `另有 ${transitioning} 项等待执行` : '与 Agent 中心运行总览一致'}</small></span></button>
         <div className="twb-prototype-stat" role="group" aria-label="已完成任务单"><span className="twb-prototype-stat-icon"><CheckCircle2 size={19} aria-hidden /></span><span className="twb-prototype-stat-body"><span>已完成任务单</span><strong>{completed === null ? <Unknown title="任务单完成状态暂不可用" /> : completed}</strong><small>仅统计已完成，不含取消</small></span></div>
       </section>
@@ -380,7 +500,7 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
     <section className="twb-card twb-prototype-overview-pending" aria-label="待我决定预览">
       <div className="twb-section-head"><h2>待我决定</h2><button type="button" onClick={() => navigate('cockpit')}>查看全部待办</button></div>
       {pending.total === null && <p className="twb-muted" role="status">只显示已读取的事项，完整待办数量暂不可用。</p>}
-      {!overviewTodos.length ? (pending.total === 0 ? <Empty title="目前没有待处理事项" /> : <p className="twb-muted">暂无可展示的已读取事项</p>) : <ul className="twb-prototype-todo-list">{overviewTodos.slice(0,5).map(todo => <li key={`${todo.projectId}:${todo.source}:${todo.id}`}><span className="twb-prototype-todo-icon">{todo.source === 'defect' ? <Bug size={18} aria-hidden /> : todo.source === 'cases' ? <ListChecks size={18} aria-hidden /> : String(todo.source) === TICKET_TODO_SOURCE ? <Bot size={18} aria-hidden /> : <FileText size={18} aria-hidden />}</span><div className="twb-prototype-todo-main"><strong>{todo.title || '未命名事项'}</strong><span>{todo.projectName || projects.find(project=>project.id===todo.projectId)?.name || todo.projectId} · {todo.sourceLabel || todo.source}{todo.module ? ` · ${todo.module}` : ''}</span></div><span className="twb-prototype-todo-status">{todoStatus(todo.status)}</span><TicketTodoButton todo={todo} accessible={accessible(todo.projectId)} onOpen={() => openCockpitTodo(todo,{store,navigate,services})}/></li>)}</ul>}
+      {!overviewTodos.length ? (pending.total === 0 ? <Empty title="目前没有待处理事项" /> : <p className="twb-muted">暂无可展示的已读取事项</p>) : <ul className="twb-prototype-todo-list">{overviewTodos.slice(0,5).map(todo => <li key={`${todo.projectId}:${todo.source}:${todo.id}`}><span className="twb-prototype-todo-icon">{todo.source === 'defect' ? <Bug size={18} aria-hidden /> : todo.source === 'cases' ? <ListChecks size={18} aria-hidden /> : todo.source === 'work' || String(todo.source) === TICKET_TODO_SOURCE ? <Bot size={18} aria-hidden /> : <FileText size={18} aria-hidden />}</span><div className="twb-prototype-todo-main"><strong>{todo.title || '未命名事项'}</strong><span>{todo.projectName || projects.find(project=>project.id===todo.projectId)?.name || todo.projectId} · {todo.sourceLabel || todo.source}{todo.module ? ` · ${todo.module}` : ''}</span></div><span className="twb-prototype-todo-status">{todo.source==='work'?<Status value={todo.status} namespace="work"/>:todo.source===TICKET_TODO_SOURCE?<Status value={todo.status} namespace="ticket"/>:todoStatus(todo.status)}</span><TicketTodoButton todo={todo} accessible={accessible(todo.projectId)} onOpen={() => openCockpitTodo(todo,{store,navigate,services})}/></li>)}</ul>}
     </section>
 
     {!!cockpit.errors.length && <div className="twb-alert" role="alert"><strong>部分项目无法读取</strong><span>{cockpit.errors.join('；')}</span><button aria-label="重新汇总" onClick={reload}>重试</button></div>}

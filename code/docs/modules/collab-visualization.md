@@ -39,9 +39,9 @@ status: active
 - 折叠态固定三项：阶段名、任务级覆盖比、最近审核结论；卡内同时上屏三态计数 `met/unmet/pending`（如 3、1、1）并标注「任务级」。展开态逐条列出 `artifacts` 与 `acceptance` 全部条目，在任务单内保持，切换任务单重置。
 
 ### 2.4 待决汇聚（REQ-006）
-- `isPendingTicket(ticket): boolean`：`waitingOn ∈ {start, approval, review, human}` 或 `pendingApprovals > 0`；`worker/queue/none` 不纳入。同一 Ticket 只产一条。
+- `isPendingTicket(ticket): boolean`：`waitingOn ∈ {start, approval, review, human}` 或 `pendingApprovals > 0`；`worker/queue/none` 不纳入。驾驶舱另据当前 nextAction 判定明确的人工作业；已完成/取消不复活，按项目与 Ticket 精确修订去重，同修订矛盾标未知。
 - `waitingInfo(ticket, now, timeoutMs = 24 * 3600_000)`：`minutes = floor((now - updatedAt)/60000)`，`overdue` 为超过阈值；`updatedAt` 缺失或未来时间返回 `minutes: null, overdue: false`。常量集中一处。
-- `TODO_SECTION.ticket` 指向驾驶舱；「去处理」先切项目再打开 Ticket 看板，项目不可访问禁用。提示条计数与驾驶舱同一份快照。
+- `TODO_SECTION.ticket` 指向驾驶舱；「去处理」先切项目再打开 Ticket 看板，项目不可访问禁用。项目总览和我的工作复用同一待办聚合：单一拥有项目与 Work ID 合并关联 Ticket、待审计划和当前成果审批，未绑定 Work 的 Ticket 原入口保留；跨项目失败隔离，分页未完整/快照矛盾或缺服务显式部分未知。跳 Work 前核对项目与修订，唯一待审计划定位其精确修订；审批仍走原 CAS 与理由。
 
 ### 2.5 审批事件（REQ-007）
 - `FleetEventKind` 扩为 `'message' | 'report' | 'delegation' | 'approval'`；`buildFleetEvents` 把审批行从 `delegation` 改归 `approval`，委派计数相应减少；事件流上限 200 不变。

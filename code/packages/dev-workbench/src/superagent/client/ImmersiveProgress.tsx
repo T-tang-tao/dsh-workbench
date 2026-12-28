@@ -1,13 +1,16 @@
-import React, { useEffect, useMemo, useState, type ReactNode } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { SessionAreaProps } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ISessions, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import { value, type WorkbenchRemote } from '../../client/api.js'
 import { WORK_STATUS_LABELS } from '../../client/ui.js'
-import { STATUS_LABEL } from './labels.js'
+import { NODE_STATUS_LABEL, STATUS_LABEL } from './labels.js'
 import type { ProjectOption, SuperagentWorkspaceView, TicketView } from '../shared/api.js'
 import { progressWorkState, scopedProjectId, workBelongsToProject } from './immersiveProjectScope.js'
 import type { Work } from '../../work/model.js'
-import { resolveWorkSession, visibleWorkConversation, type WorkSessionDetail } from './immersiveWorkSession.js'
+import { resolveWorkSession, type WorkSessionDetail } from './immersiveWorkSession.js'
+import { resolveWorkerEvidence, workSessionDirectory, type WorkerEvidenceSource, type WorkSessionDirectorySource, type DirectoryFilter } from './readonlyEvidence.js'
+import { resolveAcceptanceEvidence } from './TaskResultSummary.js'
+import { redactEvidenceText } from '../../shared/evidence-redaction.js'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotScopeTargetMap { session: SessionReference }
@@ -29,7 +32,7 @@ type Props = {
   bindController: (workId: string, sessionId: string) => Promise<string>
   SessionProvider: (props: SessionAreaProps) => ReactNode
   renderConversation: () => ReactNode
-  renderBoard: (sessionId: string, open: (id: string) => void) => ReactNode
+  renderBoard: (sessionId: string, open: (id: string, source?: WorkerEvidenceSource) => void, onSelectTask?: (ticketId: string) => void, inspect?: (source: WorkerEvidenceSource, acId: string) => void, directory?: (source?: WorkSessionDirectorySource) => void) => ReactNode
   preferredProject: () => string
   rememberProject: (id: string) => void
   preferredWork: () => string
@@ -94,8 +97,68 @@ function PreparedWorkConversation({ workId, sessionId, bindController, ...props 
   return <WorkConversation sessionId={sessionId} {...props} />
 }
 
+function ReadonlyWorkerRecord({ source, controllerSessionId, sessionId }: { source: WorkerEvidenceSource; controllerSessionId: string; sessionId: string }) {
+  const snapshot = useSyncExternalStore(source.subscribe, source.snapshot, source.snapshot)
+  const evidence = resolveWorkerEvidence({ controllerSessionId, targetSessionId: sessionId, activeTicketId: source.activeTicketId, snapshot })
+  if (!evidence) return <p role="status">当前执行记录已失效，请从当前任务重新打开。</p>
+  return <div className="twb-progress-evidence">
+    <h3>{evidence.ticketTitle}</h3>
+    <dl>
+      {evidence.role && <><dt>角色</dt><dd>{evidence.role}</dd></>}
+      {evidence.agent && <><dt>执行者</dt><dd>{evidence.agent}</dd></>}
+      {evidence.attempt !== undefined && <><dt>执行轮次</dt><dd>{evidence.attempt}</dd></>}
+      <dt>状态</dt><dd>{evidence.status ? NODE_STATUS_LABEL[evidence.status] ?? STATUS_LABEL[evidence.status as keyof typeof STATUS_LABEL] ?? '待核实' : '未知'}</dd>
+      {evidence.expectedOutput && <><dt>预期产出</dt><dd>{redactEvidenceText(evidence.expectedOutput)}</dd></>}
+    </dl>
+    {evidence.availability === 'unverified' ? <p role="status">尚无可核验的本次执行记录。</p> : !evidence.reports.length ? <p>本次执行尚未登记报告。</p> :
+      evidence.reports.map(report => <article key={report.reportId}>
+        <h4>执行报告</h4><p>{redactEvidenceText(report.summary)}</p>
+        {report.receiptState && report.receiptState !== 'applied' && <p role="status">报告尚未完成入账核验。</p>}
+        {report.evidence.length > 0 && <ul aria-label="验收证据">{report.evidence.map((item, i) => <li key={i}>{item.acId} · {redactEvidenceText(item.locator)}{item.note && <p>{redactEvidenceText(item.note)}</p>}</li>)}</ul>}
+        {report.unresolved.length > 0 && <ul aria-label="未解决事项">{report.unresolved.map((item, i) => <li key={i}>{redactEvidenceText(item)}</li>)}</ul>}
+      </article>)}
+  </div>
+}
+
+function ExecutionDirectory({ source, controllerSessionId }: { source: WorkSessionDirectorySource; controllerSessionId: string }) {
+  const snapshot = useSyncExternalStore(source.subscribe, source.snapshot, source.snapshot)
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<DirectoryFilter>('all')
+  const [limit, setLimit] = useState(20)
+  const entries = workSessionDirectory(controllerSessionId, snapshot, query, filter)
+  const available = Boolean(snapshot.projectId && (snapshot.workflow ?? snapshot.board)?.project.id === snapshot.projectId)
+  return <section className="twb-execution-directory" aria-label="执行记录目录">
+    <h3>执行记录</h3>
+    <input type="search" aria-label="搜索执行记录" placeholder="单号、角色、标题或会话" value={query} onChange={e=>{setQuery(e.target.value);setLimit(20)}}/>
+    <select aria-label="筛选执行记录" value={filter} onChange={e=>{setFilter(e.target.value as DirectoryFilter);setLimit(20)}}>
+      <option value="all">全部记录</option><option value="failed">失败或阻塞</option><option value="waiting">待答或待处理</option><option value="artifact">含登记产出</option><option value="history">历史记录</option>
+    </select>
+    {!available ? <p role="status">执行记录范围尚未核实。</p> : !entries.length ? <p>{query || filter !== 'all' ? '没有匹配的执行记录。' : '尚无可核验的执行记录。'}</p> :
+      <ul>{entries.slice(0,limit).map(entry=><li key={entry.sessionId}><button type="button" onClick={()=>source.open(entry.ticketId,entry.sessionId)}>
+        <strong>{entry.ticketTitle}</strong><span>{entry.role ?? entry.nodeTitle}{entry.attempt !== undefined ? ' · 第 '+entry.attempt+' 轮' : ''}</span>
+        <small>{entry.ticketId} · {NODE_STATUS_LABEL[entry.status ?? ''] ?? STATUS_LABEL[entry.status as keyof typeof STATUS_LABEL] ?? '待核实'}</small>
+      </button></li>)}</ul>}
+    {entries.length>limit && <button type="button" onClick={()=>setLimit(n=>n+20)}>加载更多记录</button>}
+  </section>
+}
+
+function AcceptanceRecord({ source, controllerSessionId, acId }: { source: WorkerEvidenceSource; controllerSessionId: string; acId: string }) {
+  const snapshot = useSyncExternalStore(source.subscribe, source.snapshot, source.snapshot)
+  const record = resolveAcceptanceEvidence({ controllerSessionId, activeTicketId: source.activeTicketId, acId, snapshot })
+  if (!record) return <p role="status">当前依据已失效，请重新选择验收项。</p>
+  return <div className="twb-progress-evidence" aria-label="验收依据">
+    <h3>{record.acceptance.acId}</h3><p>{record.acceptance.text}</p>
+    <p>执行单 {record.ticketId} · 版本 {record.revision}</p>
+    {record.availability === 'unverified' ? <p role="status">当前版本的证据尚未核验。</p> :
+      !record.acceptance.evidence.length ? <p>本次分派尚无已核验的关联证据。</p> :
+      record.acceptance.evidence.map((item,i)=><article key={i}><h4>{redactEvidenceText(item.locator)}</h4>
+        {item.note && <p>{redactEvidenceText(item.note)}</p>}<small>报告 {item.reportId} · {item.createdAt}</small></article>)}
+  </div>
+}
+
 export function ImmersiveProgress(props: Props) {
   const [workId, setWorkId] = useState(props.preferredWork)
+  const [mobileList, setMobileList] = useState(() => !props.preferredWork())
   const [workspace, setWorkspace] = useState<{ projects: ProjectOption[]; selected?: string }>()
   const [requestedProject, setRequestedProject] = useState(props.preferredProject)
   const [workspaceError, setWorkspaceError] = useState(false)
@@ -113,10 +176,13 @@ export function ImmersiveProgress(props: Props) {
   const [detail, setDetail] = useState<{ projectId: string; workId: string; work?: Work }>()
   const current = detail?.projectId === projectId && detail.workId === workId ? detail : undefined
   const selected = current?.work ? workId : ''
-  const [worker, setWorker] = useState<WorkSessionDetail | null>(null)
-  const [draftChat, setDraftChat] = useState('')
+  const [worker, setWorker] = useState<(WorkSessionDetail & { source?: WorkerEvidenceSource }) | null>(null)
+  const [controllerRequest, setControllerRequest] = useState<WorkSessionDetail | null>(null)
+  const [controllerScopeNotice, setControllerScopeNotice] = useState<WorkSessionDetail | null>(null)
+  const [directorySource, setDirectorySource] = useState<{ workId: string; source: WorkSessionDirectorySource }>()
+  const [selectedEvidence, setSelectedEvidence] = useState<{ workId: string; source: WorkerEvidenceSource; acId: string } | null>(null)
   const [retry, setRetry] = useState(0)
-  const retryCurrent = () => { setDetail(undefined); setTicketsView(undefined); setRetry(value => value + 1) }
+  const retryCurrent = () => { setDetail(undefined); setTicketsView(undefined); setWorker(null); setControllerRequest(null); setSelectedEvidence(null); setRetry(value => value + 1) }
   useEffect(() => {
     let active = true
     void props.readWorkspace().then(result => {
@@ -175,39 +241,82 @@ export function ImmersiveProgress(props: Props) {
   }
   const selectedState = current?.work && stateOf(current.work)
   const isDraft = selectedState === 'draft'
-  const conversation = isDraft && draftChat !== selected ? null : visibleWorkConversation(selected, controller, worker)
-  const viewingWorker = !!conversation && conversation !== controller
-  // Paused work may resume; terminal history/archived work and Worker views must not acquire a new control grant.
+  const activeWorker = controller && worker?.workId === selected ? worker : null
+  const activeController = controller && controllerRequest?.workId === selected && controllerRequest.sessionId === controller
+  const scopeNotice = controller && controllerScopeNotice?.workId === selected && controllerScopeNotice.sessionId === controller
+  const activeEvidence = controller && selectedEvidence?.workId === selected ? selectedEvidence : null
+  const directory = controller && directorySource?.workId === selected ? directorySource.source : undefined
+  const viewingWorker = Boolean(activeWorker)
+  const conversation = activeWorker?.sessionId ?? (activeController ? controller : null)
+  // Native conversation is write-capable. Only an explicit current, authorized
+  // controller request may mount it; historical and Worker views use evidence.
   const controlWork = current?.work
   const paused = tickets?.some(ticket => ticket.status === 'PAUSED' && ticket.links.some(link => link.kind === 'work' && link.id === selected))
-  const prepareController = !viewingWorker && !!controlWork && !controlWork.archivedAt
+  const prepareController = !viewingWorker && !!activeController && !!controlWork && !controlWork.archivedAt
     && !['completed', 'canceled', 'failed'].includes(controlWork.status) && (selectedState !== 'history' || paused)
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const surfaceRef = useRef<HTMLElement | null>(null)
+  const rememberTrigger = () => { triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null }
+  const showController = () => {
+    if (!selected || !controller) return
+    rememberTrigger()
+    setMobileList(false)
+    setWorker(null)
+    setSelectedEvidence(null)
+    setControllerRequest({ workId: selected, sessionId: controller })
+    setMobileChat(true)
+  }
+  const focusReturn = useRef<{ trigger: HTMLElement | null } | null>(null)
+  const closeConversation = () => {
+    focusReturn.current = { trigger: triggerRef.current }
+    triggerRef.current = null
+    setWorker(null); setControllerRequest(null); setSelectedEvidence(null); setMobileChat(false)
+  }
+  useLayoutEffect(() => {
+    const request = focusReturn.current
+    if (!request) return
+    focusReturn.current = null
+    const trigger = request.trigger
+    if (trigger?.isConnected && trigger.getClientRects().length) trigger.focus()
+    else {
+      const row = surfaceRef.current?.querySelector<HTMLElement>('.twb-progress-work[aria-current="true"]')
+      const mode = surfaceRef.current?.querySelector<HTMLElement>('.twb-progress-context button[aria-pressed="true"]')
+      if (row?.getClientRects().length) row.focus()
+      else if (mode?.getClientRects().length) mode.focus()
+    }
+  })
   const row = (work: Work) => <button className="twb-progress-work" key={work.workId} type="button" aria-current={selected === work.workId ? 'true' : undefined} onClick={() => select(work.workId)} title={work.title}><span>{work.title}</span><small>{labelOf(work)}</small></button>
   const select = (id: string) => {
+    setMobileList(false)
+    setMobileChat(false)
     if (id === workId) return
     setDetail(undefined)
+    triggerRef.current = null
     setWorker(null)
-    setDraftChat('')
+    setControllerRequest(null)
+    setControllerScopeNotice(null)
+    setSelectedEvidence(null)
+    setDirectorySource(undefined)
     setWorkId(id)
     props.rememberWork(id)
   }
   const [mobileChat, setMobileChat] = useState(false)
-  useEffect(() => { if (!conversation) setMobileChat(false) }, [conversation])
-  return <section className="twb-progress" aria-label="项目推进" data-pane={mobileChat && conversation ? 'chat' : 'board'}>
+  useEffect(() => { if (!controller) setMobileChat(false) }, [controller])
+  return <section ref={surfaceRef} className="twb-progress" aria-label="项目推进" data-pane={mobileList ? 'list' : mobileChat && controller ? 'chat' : 'board'}>
     <div className="twb-progress-context">
       <strong>{workspace?.projects.find(project => project.id === projectId)?.name || projectId || '未选择项目'}</strong>
       {selected && <span>{rows.find(item => item.workId === selected)?.title || selected}</span>}
-      {conversation && <><code>{conversation}</code>
-        <div className="twb-switcher" role="group" aria-label="推进视图">
-          <button type="button" aria-pressed={!mobileChat} onClick={() => setMobileChat(false)}>流程看板</button>
-          <button type="button" aria-pressed={mobileChat} onClick={() => setMobileChat(true)}>{viewingWorker ? '执行会话' : '主控对话'}</button>
-        </div></>}
+      <div className="twb-switcher" role="group" aria-label="推进视图">
+        <button type="button" className="twb-progress-list-switch" aria-pressed={mobileList} onClick={() => { setMobileList(true); setMobileChat(false) }}>工作列表</button>
+        <button type="button" aria-pressed={!mobileList && !mobileChat} disabled={!workId} onClick={() => { setMobileList(false); setMobileChat(false) }}>流程看板</button>
+        {controller && <button type="button" aria-pressed={!mobileList && mobileChat} onClick={() => { setMobileList(false); setMobileChat(true) }}>{viewingWorker ? '执行记录' : '证据与会话'}</button>}
+      </div>
     </div>
     <aside className="twb-progress-list" aria-label="按项目查看工作">
       <header><h2>项目推进</h2><button type="button" onClick={props.manageWork}>管理工作</button></header>
       {props.initializations}
       {workspace && <select aria-label="当前项目" value={projectId} disabled={!workspace.projects.length} onChange={event => {
-        props.rememberProject(event.target.value); setRequestedProject(event.target.value); setQuery(''); setRequest({}); setWorkId(''); setDetail(undefined); setWorker(null); setDraftChat(''); props.rememberWork('')
+        props.rememberProject(event.target.value); setRequestedProject(event.target.value); setQuery(''); setRequest({}); setWorkId(''); setDetail(undefined); setWorker(null); setControllerRequest(null); setControllerScopeNotice(null); setSelectedEvidence(null); setDirectorySource(undefined); setMobileList(true); setMobileChat(false); props.rememberWork('')
       }}>
         {!workspace.projects.length && <option value="">暂无项目</option>}
         {workspace.projects.map(project => <option value={project.id} key={project.id}>{project.name}</option>)}
@@ -226,18 +335,47 @@ export function ImmersiveProgress(props: Props) {
       {visibleList?.cursor && <button type="button" className="twb-progress-more" disabled={visibleList.loading} onClick={() => setRequest({ cursor: visibleList.cursor })}>{visibleList.loading ? '正在加载…' : '加载更多'}</button>}
     </aside>
     <div className="twb-progress-board" role="region" aria-label="当前工作流程">
-      {isDraft && <p role="status">这是工作草稿，尚未创建执行单，也没有派工。
-        {controller && draftChat !== selected && <button type="button" onClick={() => { setDraftChat(selected); setMobileChat(true) }}>查看草稿对话</button>}
-      </p>}
-      {current && !current.work || ticketsReady && !tickets ? <p role="alert">{current && !current.work ? '工作详情读取失败。' : '执行状态读取失败。'}<button type="button" onClick={retryCurrent}>重试</button></p> : controller ? props.renderBoard(controller, sessionId => {
-        if (isDraft) setDraftChat(selected)
+      {isDraft && <p role="status">这是工作草稿，尚未创建执行单，也没有派工。</p>}
+      {current && !current.work || ticketsReady && !tickets ? <p role="alert">{current && !current.work ? '工作详情读取失败。' : '执行状态读取失败。'}<button type="button" onClick={retryCurrent}>重试</button></p> : controller ? props.renderBoard(controller, (sessionId, source) => {
+        if (!sessionId) return
+        if (sessionId === controller) { showController(); return }
+        rememberTrigger()
+        setMobileList(false)
+        setControllerRequest(null)
+        setSelectedEvidence(null)
         setMobileChat(true)
-        setWorker(sessionId === controller || !sessionId.startsWith('sa-worker-') ? null : { workId: selected, sessionId })
+        setWorker({ workId: selected, sessionId, source })
+      }, () => {
+        // A task/attempt switch must not expose the Work-level composer as
+        // if it were a draft scoped to the newly selected ticket. Release
+        // only the view reference; never mutate the native unsent draft.
+        if (activeController && controller) setControllerScopeNotice({ workId: selected, sessionId: controller })
+        setWorker(null)
+        setSelectedEvidence(null)
+        setControllerRequest(null)
+        setMobileChat(false)
+      }, (source, acId) => {
+        rememberTrigger()
+        setMobileList(false)
+        setWorker(null)
+        setControllerRequest(null)
+        setSelectedEvidence({ workId: selected, source, acId })
+        setMobileChat(true)
+      }, source => {
+        setDirectorySource(current => source ? { workId: selected, source } : current?.workId === selected ? undefined : current)
       }) : <p role="status">{!workId ? '选择工作，查看流程与主控对话。' : !current || !ticketsReady ? '正在读取当前工作…' : selectedState === 'history' ? '历史工作，可在「管理工作」查看结果。' : '未绑定主控，可在「管理工作」中交给主控。'}</p>}
     </div>
-    {conversation && <aside className="twb-progress-chat" aria-label={viewingWorker ? '执行会话' : '当前工作主控对话'}>
-      <header><h2>{viewingWorker ? '执行会话' : '主控对话'}</h2>{viewingWorker && <button type="button" onClick={() => setWorker(null)}>返回主控对话</button>}</header>
-      <div className="sa-chat-tab">{prepareController ? <PreparedWorkConversation key={selected + ':' + conversation} workId={selected} sessionId={conversation} {...props} /> : <WorkConversation key={conversation} sessionId={conversation} {...props} />}</div>
+    {controller && <aside className="twb-progress-chat" aria-label={viewingWorker ? '执行记录' : '当前工作证据与会话'} onKeyDown={event => {
+      if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing && (conversation || activeEvidence)) {
+        event.preventDefault(); event.stopPropagation(); closeConversation()
+      }
+    }}>
+      <header><h2>{viewingWorker ? '执行记录' : conversation ? '主控对话' : '工作证据'}</h2>{(conversation || activeEvidence) && <button type="button" onClick={closeConversation}>返回成果</button>}</header>
+      {prepareController && conversation ? <div className="sa-chat-tab"><p className="twb-controller-scope-note">发送给当前工作的主控。发送前请核对草稿与引用。</p><PreparedWorkConversation key={selected + ':' + conversation} workId={selected} sessionId={conversation} {...props} /></div>
+        : <section aria-label="只读工作记录" data-readonly-session={conversation ?? undefined}>
+          {conversation ? <><p>{viewingWorker ? '执行会话仅供核对，不能在此发送消息。' : '历史工作只读，不能重新授权或发送消息。'}</p><p>会话编号：<code>{conversation}</code></p>{viewingWorker && activeWorker?.source && <ReadonlyWorkerRecord source={activeWorker.source} controllerSessionId={controller} sessionId={conversation} />}{viewingWorker && !activeWorker?.source && <p>尚无可核验的本次执行记录。</p>}</>
+            : <>{scopeNotice && <p role="status">当前任务或执行批次已变更。未发送草稿属于原工作主控，请重新打开核对后再发送。</p>}{activeEvidence ? <AcceptanceRecord source={activeEvidence.source} controllerSessionId={controller} acId={activeEvidence.acId}/> : <p>选择验收项，查看对应依据。</p>}<button type="button" onClick={showController}>{selectedState === 'history' && !paused ? '查看历史主控记录' : '打开主控对话'}</button>{!activeEvidence && directory && <ExecutionDirectory source={directory} controllerSessionId={controller}/>}</>}
+        </section>}
     </aside>}
   </section>
 }

@@ -562,7 +562,7 @@ it.skipIf(!browser)('transitions plans and steps without native window.prompt, w
   try {
     const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
       "import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {WorkPlanSection} from './src/client/WorkPlanSection.tsx';",
-      "let promptCalls=0,calls=[];window.prompt=()=>{promptCalls++;throw Error('prompt() is not supported')};const plan={planId:'plan-1',version:1,status:'draft',revision:2,goalSnapshot:'Fixture',acceptanceCriteria:['Evidence'],nonGoals:[]},step={stepId:'step-1',planId:'plan-1',revision:1,status:'pending',order:1,title:'Test step',objective:'Real test',acceptanceCriteria:['Pass'],dependsOn:[],statusHistory:[]};let current={workId:'work-1',revision:7,goal:'Fixture',plans:[plan],steps:[step],planDecisions:[]};const ok=value=>({ok:true,value});let reject=true;const api={listWorkLegacyPlans:async()=>ok([]),transitionWorkPlan:async req=>{calls.push(req);if(reject){reject=false;throw Error('fixture CAS conflict')}current={...current,revision:current.revision+1,plans:[{...current.plans[0],status:req.to,revision:current.plans[0].revision+1}]};return ok(current)},transitionWorkStep:async req=>{calls.push(req);current={...current,revision:9,steps:[{...step,status:'blocked',revision:2}]};return ok(current)}};",
+      "let promptCalls=0,calls=[];window.prompt=()=>{promptCalls++;throw Error('prompt() is not supported')};const plan={planId:'plan-1',workId:'work-1',version:1,status:'draft',revision:2,goalSnapshot:'Fixture',acceptanceCriteria:['Evidence'],nonGoals:[]},step={stepId:'step-1',planId:'plan-1',revision:1,status:'pending',order:1,title:'Test step',objective:'Real test',acceptanceCriteria:['Pass'],dependsOn:[],statusHistory:[]};let current={workId:'work-1',revision:7,goal:'Fixture',plans:[plan],steps:[step],planDecisions:[]};const ok=value=>({ok:true,value});let reject=true;const api={listWorkLegacyPlans:async()=>ok([]),transitionWorkPlan:async req=>{calls.push(req);if(reject){reject=false;throw Error('fixture CAS conflict')}current={...current,revision:current.revision+1,plans:[{...current.plans[0],status:req.to,revision:current.plans[0].revision+1}]};return ok(current)},transitionWorkStep:async req=>{calls.push(req);current={...current,revision:9,steps:[{...step,status:'blocked',revision:2}]};return ok(current)}};",
       "function App(){const [w,setW]=useState(current);window.activate=()=>{current={...current,revision:10,activePlanId:'plan-1',plans:[{...plan,status:'active',revision:4}],steps:[{...step,status:'running',revision:3}]};setW(current)};return <WorkPlanSection api={api} work={w} onWorkUpdated={setW}/>};createRoot(document.querySelector('main')).render(<App/>);",
       "const sleep=ms=>new Promise(r=>setTimeout(r,ms)),btn=t=>[...document.querySelectorAll('button')].find(x=>x.textContent.trim()===t),form=()=>document.querySelector('[role=dialog].twb-work-plan-transition'),submit=()=>form()?.querySelector('button[type=submit]'),fill=t=>{const e=form().querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,t);e.dispatchEvent(new Event('input',{bubbles:true}));};",
       "const run=async()=>{for(let i=0;i<30&&!btn('提交审核');i++)await sleep(40);btn('提交审核').click();await sleep(100);const out={found:!!form(),promptCalls};if(!form()){document.querySelector('#result').textContent=JSON.stringify(out);return}out.blank=submit().disabled;out.noAuto=calls.length===0;fill('Submit real fixture plan');await sleep(70);submit().click();await sleep(120);out.preserved=!!form()&&form().querySelector('textarea').value==='Submit real fixture plan'&&form().innerText.includes('fixture CAS conflict');submit().click();await sleep(120);out.closed=!form()&&document.body.innerText.includes('待审核');btn('标记阻塞').click();await sleep(80);out.step=!!form()&&submit().disabled;fill('Real fixture step is blocked');await sleep(80);submit().click();await sleep(120);out.stepClosed=!form()&&document.body.innerText.includes('阻塞');window.activate();await sleep(80);btn('废弃并替代').click();await sleep(80);fill('Replan intent only');await sleep(80);out.dispositionRequired=submit().disabled;const choice=form().querySelector('select');choice.value='stop_and_replan';choice.dispatchEvent(new Event('change',{bubbles:true}));await sleep(80);out.dispositionReady=!submit().disabled;submit().click();await sleep(120);out.supersedeClosed=!form();out.calls=calls;out.promptCalls=promptCalls;document.querySelector('#result').textContent=JSON.stringify(out)};setTimeout(()=>void run().catch(e=>document.querySelector('#result').textContent=JSON.stringify({error:String(e)})),50);",
@@ -1496,6 +1496,214 @@ it.skipIf(!browser)('keeps Agent Center Overview skeleton geometry aligned with 
     expect(result.errorState.text).toContain('工作区运行状态读取失败')
     expect(result.errorState.text).toContain('主机连接超时')
     expect(result.errorState.refreshCalls).toBe(1)
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 3 })
+  }
+}, 25_000)
+
+it.skipIf(!browser)('distinguishes unknown vs refused Home handoff recovery without duplicate Works or raw errors', async () => {
+  const work = join(root, 'packages/dev-workbench')
+  const scratch = join(root, '..', 'tmp', 'workbench-home-recovery', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'home-recovery-'))
+  const target = join(home, 'fixture.html')
+  try {
+    const built = await build({
+      stdin: {
+        loader: 'jsx',
+        resolveDir: work,
+        contents: [
+          "import React, { useState } from 'react';",
+          "import { createRoot } from 'react-dom/client';",
+          "import { Home } from './src/client/modules/Home.tsx';",
+          "const works = []; const created = []; const openCalls = []; const notifications = []; const filters = []; const navigated = [];",
+          "let seq = 0; let openMode = 'unknown'; let notifyThrows = false;",
+          "const store = {",
+          "  api: {",
+          "    listWorks: async () => ({ ok: true, value: [...works] }),",
+          "    createWork: async (input) => {",
+          "      const workId = 'work-raw-id-' + (++seq);",
+          "      const row = { workId, title: input.title, goal: input.goal, status: 'draft', priority: input.priority || 'normal' };",
+          "      works.push(row);",
+          "      created.push({ workId, title: input.title, idempotencyKey: input.idempotencyKey });",
+          "      return { ok: true, value: { work: row } };",
+          "    },",
+          "  },",
+          "  notify: (msg) => { if (notifyThrows) { throw new Error('toast host failed'); } notifications.push(msg); },",
+          "  setViewFilter: (view, filter) => filters.push({ view, filter }),",
+          "};",
+          "const services = {",
+          "  superagentWorkControl: {",
+          "    open: async (workId, options) => {",
+          "      openCalls.push({ workId, options });",
+          "      if (openMode === 'unknown') { const err = new Error('ETIMEDOUT transport dropped'); err.kickoffOutcome = 'unknown'; throw err; }",
+          "      if (openMode === 'accepted-nav-fail') { const err = new Error('E_PANEL_MOUNT nav failed'); err.kickoffOutcome = 'accepted'; throw err; }",
+          "      if (openMode === 'refused-then-accept') { openMode = 'accept'; const err = new Error('ECONNREFUSED socket closed'); err.kickoffOutcome = 'refused'; throw err; }",
+          "      if (openMode === 'preinvoke-fail') { throw new Error('EHOSTUNREACH raw error'); }",
+          "      return { kickoffOutcome: 'accepted' };",
+          "    },",
+          "  },",
+          "};",
+          "function Fixture() {",
+          "  const [projectId, setProjectId] = useState('proj-1');",
+          "  return <main className='twb twb-page'><Home store={store} state={{ workspace: { projects: [{ id: 'proj-1', name: '示例项目' }] } }} navigate={view => navigated.push(view)} services={services} projectId={projectId} onProjectChange={setProjectId} /></main>;",
+          "}",
+          "createRoot(document.querySelector('#app')).render(<Fixture />);",
+          "const wait = ms => new Promise(resolve => setTimeout(resolve, ms));",
+          "const until = async fn => { for (let i = 0; i < 60; i++) { if (fn()) return; await wait(25); } throw new Error('timeout'); };",
+          "const goalInput = () => document.querySelector('[data-home-goal]');",
+          "const findBtn = (rootEl, label) => [...rootEl.querySelectorAll('button')].find(b => b.textContent.includes(label));",
+          "const setGoal = text => { const el = goalInput(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, text); el.dispatchEvent(new Event('input', { bubbles: true })); };",
+          "(async () => {",
+          "  await until(() => !!goalInput() && !goalInput().disabled);",
+          "  setGoal('分析登录超时');",
+          "  await until(() => !findBtn(document, '交给主控安排').disabled);",
+          "  findBtn(document, '交给主控安排').click();",
+          "  await until(() => !!document.querySelector('[role=\"alert\"]'));",
+          "  const unknownAlert = document.querySelector('[role=\"alert\"]');",
+          "  const unknownButtons = [...unknownAlert.querySelectorAll('button')].map(b => b.textContent);",
+          "  const unknownState = { text: unknownAlert.textContent, buttons: unknownButtons, locked: goalInput().disabled, createdCount: created.length, openCalls: [...openCalls], notifications: [...notifications] };",
+          "  findBtn(unknownAlert, '查看已创建工作').click();",
+          "  await wait(20);",
+          "  const afterUnknownView = { filters: [...filters], navigated: [...navigated], openCallsCount: openCalls.length, createdCount: created.length };",
+          "  findBtn(unknownAlert, '暂不交接，继续新建').click();",
+          "  await until(() => !document.querySelector('[role=\"alert\"]') && !goalInput().disabled);",
+          "  const afterUnknownDismiss = { unlocked: !goalInput().disabled, worksCount: works.length, createdCount: created.length, openCallsCount: openCalls.length };",
+          "  openMode = 'refused-then-accept';",
+          "  setGoal('修复支付回调幂等');",
+          "  await until(() => !findBtn(document, '交给主控安排').disabled);",
+          "  findBtn(document, '交给主控安排').click();",
+          "  await until(() => !!document.querySelector('[role=\"alert\"]'));",
+          "  const refusedAlert = document.querySelector('[role=\"alert\"]');",
+          "  const refusedButtons = [...refusedAlert.querySelectorAll('button')].map(b => b.textContent);",
+          "  const refusedState = { text: refusedAlert.textContent, buttons: refusedButtons, locked: goalInput().disabled, createdCount: created.length, lastOpen: openCalls.at(-1) };",
+          "  findBtn(refusedAlert, '查看已创建工作').click();",
+          "  await wait(20);",
+          "  findBtn(refusedAlert, '重试发送规划请求').click();",
+          "  await until(() => !document.querySelector('[role=\"alert\"]') && notifications.length === 1);",
+          "  const afterRetryAccepted = { unlocked: !goalInput().disabled, createdCount: created.length, lastOpen: openCalls.at(-1), notifications: [...notifications] };",
+          "  openMode = 'preinvoke-fail';",
+          "  setGoal('补齐边界单测');",
+          "  await until(() => !findBtn(document, '交给主控安排').disabled);",
+          "  findBtn(document, '交给主控安排').click();",
+          "  await until(() => !!document.querySelector('[role=\"alert\"]'));",
+          "  const preinvokeAlert = document.querySelector('[role=\"alert\"]');",
+          "  const preinvokeText = preinvokeAlert.textContent;",
+          "  findBtn(preinvokeAlert, '暂不交接，继续新建').click();",
+          "  await until(() => !document.querySelector('[role=\"alert\"]') && !goalInput().disabled);",
+          "  openMode = 'accept';",
+          "  setGoal('继续新建的工作');",
+          "  await until(() => !findBtn(document, '交给主控安排').disabled);",
+          "  findBtn(document, '交给主控安排').click();",
+          "  await until(() => notifications.length === 2);",
+          "  const afterContinueNew = { createdIds: created.map(item => item.workId), lastOpen: openCalls.at(-1), notifications: [...notifications], filters: [...filters], navigated: [...navigated] };",
+          "  openMode = 'accepted-nav-fail';",
+          "  setGoal('验证已受理但页面未打开');",
+          "  await until(() => !findBtn(document, '交给主控安排').disabled);",
+          "  findBtn(document, '交给主控安排').click();",
+          "  await until(() => !!document.querySelector('[role=\"alert\"]'));",
+          "  const acceptedNavAlert = document.querySelector('[role=\"alert\"]');",
+          "  const acceptedNavButtons = [...acceptedNavAlert.querySelectorAll('button')].map(b => b.textContent);",
+          "  const acceptedNavState = { text: acceptedNavAlert.textContent, buttons: acceptedNavButtons, locked: goalInput().disabled, createdCount: created.length, openCallsCount: openCalls.length, lastOpen: openCalls.at(-1), notificationsCount: notifications.length };",
+          "  findBtn(acceptedNavAlert, '查看已创建工作').click();",
+          "  await wait(20);",
+          "  const afterAcceptedNavView = { lastFilter: filters.at(-1), navigatedCount: navigated.length, openCallsCount: openCalls.length, createdCount: created.length };",
+          "  findBtn(acceptedNavAlert, '继续新建').click();",
+          "  await until(() => !document.querySelector('[role=\"alert\"]') && !goalInput().disabled);",
+          "  const afterAcceptedNavDismiss = { unlocked: !goalInput().disabled, createdCount: created.length, openCallsCount: openCalls.length };",
+          "  openMode = 'accept'; notifyThrows = true;",
+          "  setGoal('验证通知异常不误报未发送');",
+          "  await until(() => !findBtn(document, '交给主控安排').disabled);",
+          "  findBtn(document, '交给主控安排').click();",
+          "  await until(() => openCalls.length === 7 && !goalInput().disabled);",
+          "  await wait(30);",
+          "  const afterNotifyThrow = { hasAlert: !!document.querySelector('[role=\"alert\"]'), unlocked: !goalInput().disabled, createdCount: created.length, openCallsCount: openCalls.length, lastOpen: openCalls.at(-1) };",
+          "  document.querySelector('#result').textContent = JSON.stringify({ unknownState, afterUnknownView, afterUnknownDismiss, refusedState, afterRetryAccepted, preinvokeText, afterContinueNew, acceptedNavState, afterAcceptedNavView, afterAcceptedNavDismiss, afterNotifyThrow });",
+          "})().catch(err => { document.querySelector('#result').textContent = JSON.stringify({ error: String(err) }); });",
+        ].join('\n'),
+      },
+      platform: 'browser',
+      bundle: true,
+      format: 'iife',
+      write: false,
+    })
+    const css = await readFile(join(work, 'src/client/styles.css'), 'utf8')
+    await writeFile(target, '<!doctype html><meta charset="utf-8"><style>' + css + '</style><div id="app"></div><pre id="result"></pre><script>' + built.outputFiles[0].text + '</script>', 'utf8')
+    const { stdout } = await renderFile(browser!, [
+      '--headless', '--disable-gpu', '--disable-background-networking', '--disable-extensions',
+      '--no-first-run', '--window-size=1200,900', '--virtual-time-budget=3000',
+      '--user-data-dir=' + join(home, 'profile'), '--dump-dom', pathToFileURL(target).href,
+    ], { encoding: 'utf8', timeout: 20_000, maxBuffer: 4_000_000, windowsHide: true })
+    const raw = stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1]
+    expect(raw, 'Chromium should report Home recovery flow results').toBeTruthy()
+    const result = JSON.parse(raw!)
+    expect(result.error).toBeUndefined()
+
+    expect(result.unknownState.text).toContain('规划请求结果待核对')
+    expect(result.unknownState.text).not.toContain('work-raw-id-1')
+    expect(result.unknownState.text).not.toContain('ETIMEDOUT')
+    expect(result.unknownState.buttons).toEqual(['查看已创建工作', '暂不交接，继续新建'])
+    expect(result.unknownState.locked).toBe(true)
+    expect(result.unknownState.createdCount).toBe(1)
+    expect(result.unknownState.openCalls).toEqual([{ workId: 'work-raw-id-1', options: { kickoff: true } }])
+    expect(result.unknownState.notifications).toEqual([])
+    expect(result.afterUnknownView).toEqual({
+      filters: [{ view: 'work-center', filter: { query: 'work-raw-id-1' } }],
+      navigated: ['work-center'],
+      openCallsCount: 1,
+      createdCount: 1,
+    })
+    expect(result.afterUnknownDismiss).toEqual({ unlocked: true, worksCount: 1, createdCount: 1, openCallsCount: 1 })
+
+    expect(result.refusedState.text).toContain('工作已创建，规划未发送')
+    expect(result.refusedState.text).not.toContain('work-raw-id-2')
+    expect(result.refusedState.text).not.toContain('ECONNREFUSED')
+    expect(result.refusedState.buttons).toEqual(['重试发送规划请求', '查看已创建工作', '暂不交接，继续新建'])
+    expect(result.refusedState.locked).toBe(true)
+    expect(result.refusedState.createdCount).toBe(2)
+    expect(result.refusedState.lastOpen).toEqual({ workId: 'work-raw-id-2', options: { kickoff: true } })
+    expect(result.afterRetryAccepted).toEqual({
+      unlocked: true,
+      createdCount: 2,
+      lastOpen: { workId: 'work-raw-id-2', options: { kickoff: true } },
+      notifications: ['工作已创建，主控已受理规划请求。'],
+    })
+
+    expect(result.preinvokeText).toContain('工作已创建，规划未发送')
+    expect(result.preinvokeText).not.toContain('work-raw-id-3')
+    expect(result.preinvokeText).not.toContain('EHOSTUNREACH')
+    expect(result.afterContinueNew.createdIds).toEqual(['work-raw-id-1', 'work-raw-id-2', 'work-raw-id-3', 'work-raw-id-4'])
+    expect(result.afterContinueNew.lastOpen).toEqual({ workId: 'work-raw-id-4', options: { kickoff: true } })
+    expect(result.afterContinueNew.notifications).toEqual(['工作已创建，主控已受理规划请求。', '工作已创建，主控已受理规划请求。'])
+    expect(result.afterContinueNew.filters).toEqual([
+      { view: 'work-center', filter: { query: 'work-raw-id-1' } },
+      { view: 'work-center', filter: { query: 'work-raw-id-2' } },
+    ])
+    expect(result.afterContinueNew.navigated).toEqual(['work-center', 'work-center'])
+
+    expect(result.acceptedNavState.text).toContain('规划请求已受理，主控页面未打开')
+    expect(result.acceptedNavState.text).not.toContain('work-raw-id-5')
+    expect(result.acceptedNavState.text).not.toContain('E_PANEL_MOUNT')
+    expect(result.acceptedNavState.buttons).toEqual(['查看已创建工作', '继续新建'])
+    expect(result.acceptedNavState.locked).toBe(true)
+    expect(result.acceptedNavState.createdCount).toBe(5)
+    expect(result.acceptedNavState.openCallsCount).toBe(6)
+    expect(result.acceptedNavState.lastOpen).toEqual({ workId: 'work-raw-id-5', options: { kickoff: true } })
+    expect(result.acceptedNavState.notificationsCount).toBe(2)
+    expect(result.afterAcceptedNavView).toEqual({
+      lastFilter: { view: 'work-center', filter: { query: 'work-raw-id-5' } },
+      navigatedCount: 3,
+      openCallsCount: 6,
+      createdCount: 5,
+    })
+    expect(result.afterAcceptedNavDismiss).toEqual({ unlocked: true, createdCount: 5, openCallsCount: 6 })
+    expect(result.afterNotifyThrow).toEqual({
+      hasAlert: false,
+      unlocked: true,
+      createdCount: 6,
+      openCallsCount: 7,
+      lastOpen: { workId: 'work-raw-id-6', options: { kickoff: true } },
+    })
   } finally {
     await rm(home, { recursive: true, force: true, maxRetries: 3 })
   }

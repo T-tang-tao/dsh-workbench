@@ -8,9 +8,10 @@ import type {} from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
+import { DecisionRejection } from './human-decision.ts'
 import type {
   AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, ScenarioSourceOption, ScenarioTicketPreview,
-  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, SessionToolAuditView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, WorkControlView, WorkControlBindResult, WorkScenarioDraft, VersionHandoffInput,
+  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDecisionContext, TicketDecisionInputV2, TicketDecisionResponse, TicketDetailView, SessionToolAuditView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, WorkKickoffInput, WorkKickoffReceipt, WorkControlView, WorkControlBindResult, WorkScenarioDraft, VersionHandoffInput,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
 import { ChangeBus } from './events.ts'
@@ -51,7 +52,8 @@ declare module '@deepseek-ai/cordis' {
 
 function errorOf(error: unknown): RemoteError<'superagent/runtime'> {
   const message = error instanceof Error ? error.message : String(error)
-  return new RemoteError('superagent/runtime', message, { message }, { cause: error })
+  const details = error instanceof DecisionRejection ? { message, decisionRejection: error.code } : { message }
+  return new RemoteError('superagent/runtime', message, details, { cause: error })
 }
 
 /**
@@ -229,7 +231,9 @@ export class Superagent extends TypertRemoteService {
     this.policy = new PolicyEngine(this.store, this.config)
     const workbench = new WorkbenchAdapter(internalRegistry.require<RawWorkbench>('workbench'), internalRegistry.require<ContextCenterPort>('context-center'))
     const workControl = internalRegistry.has('work-control') ? internalRegistry.require<WorkControlPort>('work-control') : undefined
-    this.service = new SuperagentService({ store: this.store, config: this.config, runtime: this.runtime, workbench, policy: this.policy, workControl })
+    this.service = new SuperagentService({ store: this.store, config: this.config, runtime: this.runtime, workbench, policy: this.policy, workControl,
+      assertDecisionOwner: () => this.assertOwnerRemote('humanDecision'),
+    })
     this.service.setChangeBus(this.changeBus)
     await this.service.initialize()
     this.guardDispose = this.ctx.tools.guard(toolGuard(this.policy))
@@ -250,6 +254,29 @@ export class Superagent extends TypertRemoteService {
     try {
       await this.ready()
       this.assertHumanRemote(operation)
+      return await action()
+    } catch (error) {
+      throw errorOf(error)
+    }
+  }
+
+  private assertOwnerRemote(operation: string): void {
+    try {
+      this.assertHumanRemote(operation)
+    } catch (error) {
+      throw new DecisionRejection('DECISION_FORBIDDEN', error instanceof Error ? error.message : '权限失效')
+    }
+    const principal = this.ctx?.invocation?.peer?.principal as { kind?: string; sessionId?: string } | undefined
+    if (principal?.kind !== 'owner') {
+      const kind = typeof principal?.kind === 'string' && principal.kind ? principal.kind : 'absent'
+      throw new DecisionRejection('DECISION_FORBIDDEN', `Host Remote ${operation} requires owner principal (received: ${kind})`)
+    }
+  }
+
+  private async runOwner<T>(action: () => Promise<T>, operation: string): Promise<T> {
+    try {
+      await this.ready()
+      this.assertOwnerRemote(operation)
       return await action()
     } catch (error) {
       throw errorOf(error)
@@ -360,6 +387,11 @@ export class Superagent extends TypertRemoteService {
     return this.run(async () => this.service!.ensureOrchestrator(projectId, sessionId))
   }
 
+  @Remote('recordWorkKickoff')
+  async recordWorkKickoff(input: WorkKickoffInput): Promise<WorkKickoffReceipt> {
+    return this.runOwner(() => this.service!.recordWorkKickoff(input), 'recordWorkKickoff')
+  }
+
   @Remote('workControlContext')
   async workControlContext(workId: string): Promise<WorkControlView> {
     return this.run(async () => this.service!.workControlContext(workId))
@@ -468,9 +500,27 @@ export class Superagent extends TypertRemoteService {
     return this.run(async () => this.service!.failTicket(ticketId, reason))
   }
 
+  @Remote('ticketDecisionContext')
+  async ticketDecisionContext(ticketId: string): Promise<TicketDecisionContext> {
+    return this.runOwner(async () => this.service!.ticketDecisionContext(ticketId), 'ticketDecisionContext')
+  }
+
+  @Remote('decideTicketV2')
+  async decideTicketV2(input: TicketDecisionInputV2): Promise<TicketDecisionResponse> {
+    return this.runOwner(async () => this.service!.decideTicketV2(input), 'decideTicketV2')
+  }
+
   @Remote('decideTicket')
   async decideTicket(ticketId: string, decision: 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE', note: string): Promise<TicketView> {
-    return this.run(async () => this.service!.decideTicket(ticketId, decision, note))
+    void ticketId
+    void decision
+    void note
+    try {
+      this.assertHumanRemote('decideTicket')
+    } catch (error) {
+      throw errorOf(new Error('旧版 decideTicket 已停用，请升级。' + (error instanceof Error ? error.message : '无权限')))
+    }
+    throw errorOf(new Error('旧版 decideTicket 远程接口已停用，请刷新页面或升级客户端后使用 decideTicketV2'))
   }
 
   @Remote('approvals')
@@ -480,7 +530,13 @@ export class Superagent extends TypertRemoteService {
 
   @Remote('decideApproval')
   async decideApproval(approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket', decidedBy: string): Promise<TicketDetailView> {
-    return this.run(async () => this.service!.decideApproval(approvalId, approve, scope, decidedBy))
+    this.assertHumanRemote('decideApproval')
+    throw errorOf(new Error('审批接口已更新，请刷新工作台后重新核对申请。'))
+  }
+
+  @Remote('decideApprovalV2')
+  async decideApprovalV2(ticketId: string, approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket', requestId: string): Promise<TicketDetailView> {
+    return this.runOwner(() => this.service!.decideApprovalV2(ticketId, approvalId, approve, scope, requestId), 'decideApprovalV2')
   }
 
   @Remote('mandates')
@@ -490,12 +546,12 @@ export class Superagent extends TypertRemoteService {
 
   @Remote('grantMandate')
   async grantMandate(ticketId: string, operation: string, scope: 'once' | 'session' | 'ticket', issuedBy: string): Promise<MandateView> {
-    return this.run(async () => this.service!.grantMandate(ticketId, operation, scope, issuedBy))
+    return this.runOwner(async () => this.service!.grantMandate(ticketId, operation, scope, 'owner'), 'grantMandate')
   }
 
   @Remote('revokeMandate')
   async revokeMandate(mandateId: string): Promise<MandateView> {
-    return this.run(async () => this.service!.revokeMandate(mandateId))
+    return this.runOwner(async () => this.service!.revokeMandate(mandateId), 'revokeMandate')
   }
 
   @Remote('promptVersions')

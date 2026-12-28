@@ -403,6 +403,36 @@ def test_same_idempotency_key_replays_without_second_write(project):
 # ---------------------------------------------------------------------------
 # 并发
 # ---------------------------------------------------------------------------
+@pytest.mark.skipif(os.name != "nt", reason="Windows byte-range lock semantics")
+def test_empty_lock_file_does_not_write_until_exclusive_lock(tmp_path, monkeypatch):
+    import msvcrt
+    from workbench import lock
+
+    project = tmp_path / "project"
+    directory = project / ".index"
+    directory.mkdir(parents=True)
+    path = directory / lock.LOCK_FILE_NAME
+    monkeypatch.setattr(lock, "LOCK_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(lock, "LOCK_POLL_SECONDS", 0.01)
+    # Windows can lock a byte beyond EOF. A competing opener must not flush
+    # the first sentinel byte until it has acquired the exclusive range.
+    with path.open("a+b") as held:
+        held.seek(0)
+        msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
+        try:
+            with pytest.raises(wio.WriteError) as caught:
+                with lock.write_lock(project):
+                    pytest.fail("competing writer acquired a held lock")
+            assert caught.value.code == "LOCKED"
+        finally:
+            held.seek(0)
+            msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, 1)
+    assert path.read_bytes() == b""
+    with lock.write_lock(project):
+        assert path.stat().st_size == 1
+    assert path.read_bytes() == b"0"
+
+
 def test_concurrent_patches_with_same_revision_only_one_wins(project):
     outcomes: list[object] = []
     barrier = threading.Barrier(2)

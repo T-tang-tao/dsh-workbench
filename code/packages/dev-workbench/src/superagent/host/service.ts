@@ -3,6 +3,7 @@ import { captureRequirementScope, sameRequirementScope, requirementScopeStatus }
 import { confirmedMergeActor } from './gh.ts'
 import type { RequirementActivationEvent, WorkbenchProject, WorkbenchToolScope } from '../../shared/ports.ts'
 import { sameWorkbenchPath } from '../../shared/workbench-tool-project-scope.ts'
+import { redactEvidenceText } from '../../shared/evidence-redaction.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { buildAgentExtensions } from './extensions.ts'
@@ -13,7 +14,7 @@ import type {
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
   ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewCoverageItem, ReviewInput, ReviewView, SessionView, SessionToolAuditView,
   PromptStateView, ReviewTargetKind, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, SavePromptsInput, StageName, StageState, SuperagentTeamView, SuperagentWorkspaceView,
-  TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, VersionHandoffInput, VersionHandoffReceipt, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem, WorkspaceCapabilities, WorkControlView, WorkScenarioDraft,
+  TaskContextView, TaskOrigin, TaskWorkflow, TicketDecisionContext, TicketDecisionInputV2, TicketDecisionResponse, TicketDetailView, VersionHandoffInput, VersionHandoffReceipt, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem, WorkspaceCapabilities, WorkKickoffInput, WorkKickoffReceipt, WorkControlView, WorkScenarioDraft,
 } from '../shared/api.ts'
 import { effectiveTimeoutMinutes, type SuperagentConfig } from './config.ts'
 import { AGENT_SEEDS, TEST_DEVELOPMENT_AGENT, REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, stepReviewTarget, STAGE_AGENT } from './agents.ts'
@@ -29,7 +30,7 @@ import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, sameIntegrationTa
 import { autoAction, decideNext, findingsFingerprint, type DecisionKind } from './autonomy.ts'
 import { promotionBlockers } from './promotion.ts'
 import { boardStats, stageProgress } from './board.ts'
-import { attachNeedsRefresh, contextOf, importedStagesFor, mergeImportedStages, nextActionFor, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
+import { attachNeedsRefresh, contextOf, importedStagesFor, mergeImportedStages, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
 import { buildTaskWorkflow } from './workflow.ts'
 import { assertUpgradedWorkflow, FULL_STAGES, resolveWorkflowRoute } from './workflow-route.ts'
 import { adaptDefaultCompositionPlan, COMPOSITION_RESOLVER_VERSION, resolveCompositionPreview, resolveCompositionRoute } from './composition-preview.ts'
@@ -64,8 +65,9 @@ import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProj
 import { ExecutionIsolationManager, findProjectWriteLease, versionWriteScope } from './isolation.ts'
 import { assertTicketDependenciesCompleted, normalizeTicketDependencies } from './ticket-dependencies.ts'
 import { countOccupiedWorkers, WorkerSlotManager, type WorkerEntrypoint } from './slots.ts'
+import { DecisionRejection, buildTicketDecisionContext, decisionIntentHash, publicDecisionReceipt, validateTicketDecisionInput } from './human-decision.ts'
 import type {
-  ApprovalRecord, AssignmentRecord, DeliverableRecord, EvalRecord, IsolationRecord, MandateRecord, ReportRecord, ReviewRecord,
+  ApprovalRecord, AssignmentRecord, DeliverableRecord, EvalRecord, HumanDecisionReceiptRecord, IsolationRecord, MandateRecord, ReportRecord, ReviewRecord,
   SessionRecord, TicketRecord,
 } from './schema.ts'
 import type { Store } from './store.ts'
@@ -85,6 +87,7 @@ function codedError(code: string, message: string): Error {
 }
 /** Assignment 角色 → 中文，与客户端 PLAN_ROLE_LABEL 同义；host 侧不复用客户端词表。 */
 const PLAN_ROLE_LABEL: Record<PlanRole, string> = { execute: '执行', review: '审核', test: '测试', deliver: '交付' }
+const NO_NEXT_ACTION: NextAction = { kind: 'none', label: '暂不需要人工动作' }
 
 export const DEFAULT_PROJECT_POLICY: Omit<ProjectPolicy, 'autonomy' | 'maxAttempts' | 'revision'> = {
   requirementReviewMode: 'automatic',
@@ -156,6 +159,8 @@ export function defaultPlan(stages: StageName[], _policy: ProjectPolicy): PlanSt
 }
 
 export interface ServiceDeps {
+  /** Production rechecks the active Typert invocation at the mutation boundary. */
+  assertDecisionOwner?: () => void
   store: Store
   config: SuperagentConfig
   runtime: Runtime
@@ -210,6 +215,7 @@ export class SuperagentService {
       report: (input, sessionId) => this.report(input, sessionId),
     })
     this.approvalDesk = new ApprovalDesk({
+      assertOwner: () => this.verifyDecisionOwner(),
       store: this.deps.store,
       policy: this.deps.policy,
       mustTicket: ticketId => this.mustTicket(ticketId),
@@ -540,13 +546,17 @@ export class SuperagentService {
     return this.projectPolicy(projectId).autonomy
   }
 
+  private ticketInProjectScope(ticket: TicketRecord, project: WorkbenchProject): boolean {
+    return ticket.projectId === project.id && sameWorkbenchPath(ticket.projectRoot, project.projectRoot)
+  }
+
   /**
    * 项目看板。`summary=true` 时省略 `tasks`（总览只需要统计/当前项，不传每个 Ticket 的节点/边/attempts）。
    * 完整模式与摘要模式共用同一份 Ticket 快照，口径不因读取方式不同而改变。
    */
   async board(projectId: string, summary = false): Promise<BoardView> {
     const project = await this.requireProject(projectId)
-    const raw = this.store.tickets().filter(ticket => ticket.projectId === projectId)
+    const raw = this.store.tickets().filter(ticket => this.ticketInProjectScope(ticket, project))
     const queue = raw
       .filter(ticket => (ticket.status === 'READY' || ticket.status === 'REVIEW' || ticket.status === 'BLOCKED' && ticket.queuedRetry) && ticket.queuedAt)
       .sort((left, right) => (left.queuedAt ?? '').localeCompare(right.queuedAt ?? ''))
@@ -575,7 +585,7 @@ export class SuperagentService {
     const updatedAt = raw.reduce((latest, ticket) => ticket.updatedAt > latest ? ticket.updatedAt : latest, '')
     return {
       project: { id: project.id, name: project.name, projectRoot: project.projectRoot },
-      autonomy: this.projectAutonomy(projectId),
+      autonomy: this.projectAutonomy(project.id),
       tickets,
       stats,
       health: {
@@ -678,16 +688,23 @@ export class SuperagentService {
 
   async workflow(projectId: string, ticketId?: string): Promise<ProjectWorkflow> {
     const project = await this.requireProject(projectId)
-    const tickets = ticketId
-      ? [this.mustTicket(ticketId)]
-      : this.store.tickets().filter(ticket => ticket.projectId === projectId)
+    let tickets: TicketRecord[]
+    if (ticketId) {
+      const ticket = this.store.ticket(ticketId)
+      if (!ticket || (ticket.creationReceipt && !ticket.creationReceipt.complete) || !this.ticketInProjectScope(ticket, project)) {
+        throw new Error('任务单不存在或不属于当前项目，拒绝读取')
+      }
+      tickets = [ticket]
+    } else {
+      tickets = this.store.tickets().filter(ticket => this.ticketInProjectScope(ticket, project))
+    }
     const tasks = tickets
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
       .map(ticket => this.taskWorkflow(ticket))
     return {
       project: { id: project.id, name: project.name, projectRoot: project.projectRoot },
       tasks,
-      autonomy: this.projectAutonomy(projectId),
+      autonomy: this.projectAutonomy(project.id),
       orchestratorSessionId: Runtime.orchestratorSessionId(project.id, project.projectRoot),
       revision: tickets.reduce((max, ticket) => Math.max(max, ticket.revision), 0),
       updatedAt: tickets.reduce((latest, ticket) => ticket.updatedAt > latest ? ticket.updatedAt : latest, ''),
@@ -695,14 +712,15 @@ export class SuperagentService {
   }
 
   private taskWorkflow(ticket: TicketRecord): TaskWorkflow {
+    const view = this.view(ticket)
     const projected = projectExecutionState(ticket)
     const context = contextOf(projected)
     const pending = this.store.approvals(projected.ticketId).filter(item => item.status === 'pending').length
     const gate = this.latestGate(projected)
-    const nextAction = nextActionFor(projected, context, { pendingApprovals: pending, gate })
+    const nextAction = view.nextAction ?? NO_NEXT_ACTION
     return buildTaskWorkflow({
       ticket: projected,
-      view: this.view(ticket),
+      view,
       context,
       nextAction,
       pendingApprovals: pending,
@@ -1043,6 +1061,18 @@ export class SuperagentService {
 
   async ticketWithDelivery(ticketId: string): Promise<TicketDetailView> {
     const detail = this.ticket(ticketId)
+    if (detail.decisionContext) {
+      try {
+        const current = await this.scopedHumanDecisionTicket(ticketId)
+        await this.assertAdvanceGates(current, true)
+      } catch (error) {
+        detail.passBlocker = redactEvidenceText(error instanceof Error ? error.message : '无法核对验收条件')
+      }
+      const fresh = this.ticket(ticketId)
+      if (fresh.decisionContext?.contextHash !== detail.decisionContext.contextHash) {
+        return { ...fresh, decisionContext: undefined, passBlocker: '验收依据已更新，请刷新后核对。' }
+      }
+    }
     if (!detail.ticket.versionTarget || detail.ticket.pullRequest?.state !== 'MERGED' || !this.workbench.releaseTargetSnapshot) return detail
     try {
       const root = await this.versionSourceRoot(this.mustTicket(ticketId))
@@ -1121,6 +1151,51 @@ export class SuperagentService {
 
   orchestratorSession(projectId: string, projectRoot: string): string {
     return Runtime.orchestratorSessionId(projectId, projectRoot)
+  }
+
+  private kickoffTail: Promise<void> = Promise.resolve()
+
+  recordWorkKickoff(input: WorkKickoffInput): Promise<WorkKickoffReceipt> {
+    const result = this.kickoffTail.then(() => this.updateWorkKickoff(input))
+    this.kickoffTail = result.then(() => {}, () => {})
+    return result
+  }
+
+  private async updateWorkKickoff(input: WorkKickoffInput): Promise<WorkKickoffReceipt> {
+    const { workId, sessionId, requestId, status } = input
+    if (!workId || typeof requestId !== 'string' || !requestId.trim() || requestId.length > 256
+      || !['unknown', 'accepted', 'refused'].includes(status) || sessionId !== Runtime.workSessionId(workId)) {
+      throw new Error('启动请求与主控会话不匹配')
+    }
+    const context = await this.deps.workControl?.context(workId)
+    const identity = this.policy.identity(sessionId)
+    const scope = identity?.workbenchScope
+    if (!context || context.archived || context.workId !== workId || context.missingProjectIds.length
+      || identity?.role !== 'orchestrator' || identity.workId !== workId || !scope
+      || !sameWorkbenchPath(scope.workspaceRoot, context.workbenchWorkspaceRoot ?? context.workspaceRoot)
+      || scope.projects.length !== context.projects.length || context.projectIds.length !== context.projects.length
+      || context.projects.some(p => !context.projectIds.includes(p.id) || !scope.projects.some(q =>
+        q.id === p.id && sameWorkbenchPath(q.projectRoot, p.projectRoot) && q.projectPath === p.projectPath))) {
+      throw new Error('工作区、项目或主控绑定已变化，无法启动')
+    }
+    const key = 'work-kickoff:' + createHash('sha256').update(workId).digest('hex')
+    const binding = createHash('sha256').update(JSON.stringify([scope.workspaceRoot, context.workspaceRoot,
+      context.primaryProjectId, context.projects.map(p => [p.id, p.projectRoot, p.projectPath]).sort()])).digest('hex')
+    const raw = this.store.idempotency(key)
+    const prior = raw === undefined ? undefined : JSON.parse(raw)
+    if (raw !== undefined && (!prior || prior.binding !== binding || prior.workId !== workId || prior.sessionId !== sessionId
+      || !prior.requestId || !['unknown', 'accepted', 'refused'].includes(prior.status))) throw new Error('无法核对原工作启动记录')
+    if (status === 'unknown') {
+      if (prior && (prior.status !== 'refused' || prior.requestId === requestId)) {
+        return { workId, sessionId, requestId: prior.requestId, status: prior.status, send: false }
+      }
+    } else if (!prior || prior.requestId !== requestId || (prior.status !== 'unknown' && prior.status !== status)) {
+      throw new Error('启动回执与原请求不一致')
+    }
+    const record = { workId, sessionId, requestId, status }
+    this.verifyDecisionOwner()
+    await this.store.putIdempotency(key, JSON.stringify({ ...record, binding, actor: 'owner' }))
+    return { ...record, send: status === 'unknown' }
   }
 
   /** Read-only Work context for opening the Work-scoped main control. */
@@ -2495,6 +2570,188 @@ export class SuperagentService {
     }
   }
 
+  private verifyDecisionOwner(): void {
+    try {
+      this.deps.assertDecisionOwner?.()
+    } catch {
+      throw new DecisionRejection('DECISION_FORBIDDEN', '当前验收权限已失效，请重新打开任务。')
+    }
+  }
+
+  private async scopedHumanDecisionTicket(ticketId: string): Promise<TicketRecord> {
+    const initial = this.mustTicket(ticketId)
+    const project = await this.requireProject(initial.projectId)
+    const fresh = this.mustTicket(ticketId)
+    if (!this.ticketInProjectScope(initial, project) || !this.ticketInProjectScope(fresh, project)) {
+      throw new Error('Ticket 所属项目或根目录已变化，拒绝人工验收')
+    }
+    return fresh
+  }
+
+  async ticketDecisionContext(ticketId: string): Promise<TicketDecisionContext> {
+    const current = await this.scopedHumanDecisionTicket(ticketId)
+    this.assertReportSettled(current.ticketId)
+    if (!['REVIEW', 'BLOCKED'].includes(current.status)) {
+      throw new Error(`Ticket 当前状态 ${current.status}，不能验收`)
+    }
+    return buildTicketDecisionContext(current, this.projectPolicy(current.projectId), this.store)
+  }
+
+  private assertHumanDecisionMatches(current: TicketRecord, input: TicketDecisionInputV2): void {
+    this.verifyDecisionOwner()
+    if (current.revision !== input.expectedRevision || !['REVIEW', 'BLOCKED'].includes(current.status)) {
+      throw new DecisionRejection('DECISION_CONTEXT_STALE', `你查看的是 v${input.expectedRevision}，当前是 v${current.revision}。请刷新并重新核对。`)
+    }
+    try {
+      this.assertReportSettled(current.ticketId)
+    } catch {
+      throw new DecisionRejection('DECISION_GATE', '汇报尚未完成，请稍后刷新。')
+    }
+    const context = buildTicketDecisionContext(current, this.projectPolicy(current.projectId), this.store)
+    if (context.contextHash !== input.contextHash) {
+      throw new DecisionRejection('DECISION_CONTEXT_STALE', `验收依据已变化，你查看的是 v${input.expectedRevision}，当前是 v${current.revision}。请刷新并重新核对。`)
+    }
+  }
+
+  private matchingHumanDecisionReceipt(current: TicketRecord, input: TicketDecisionInputV2): HumanDecisionReceiptRecord | undefined {
+    const existing = current.humanDecisionReceipts?.find(receipt => receipt.requestId === input.requestId)
+    if (!existing) return undefined
+    const intentHash = decisionIntentHash(input)
+    if (
+      existing.intentHash !== intentHash
+      || existing.ticketId !== current.ticketId
+      || existing.projectId !== current.projectId
+      || !sameWorkbenchPath(existing.projectRoot, current.projectRoot)
+    ) {
+      throw new DecisionRejection('DECISION_REQUEST_CONFLICT', '验收请求 ID 与已有决策不一致，拒绝重复提交')
+    }
+    return existing
+  }
+
+  private makeHumanDecisionReceipt(
+    current: TicketRecord,
+    input: TicketDecisionInputV2,
+    resultStage: StageName,
+    resultStatus: TicketStatus,
+    at: string,
+    eventMessage: string,
+  ): HumanDecisionReceiptRecord {
+    return {
+      decidedBy: 'owner',
+      requestId: input.requestId,
+      ticketId: current.ticketId,
+      projectId: current.projectId,
+      projectRoot: current.projectRoot,
+      contextHash: input.contextHash,
+      decision: input.decision,
+      stageBefore: current.stage,
+      revisionBefore: current.revision,
+      resultStage,
+      resultRevision: current.revision + 1,
+      resultStatus,
+      decidedAt: at,
+      intentHash: decisionIntentHash(input),
+      eventMessage,
+    }
+  }
+
+  private persistedHumanDecisionReceipt(
+    ticket: TicketRecord,
+    receipt: HumanDecisionReceiptRecord,
+  ): HumanDecisionReceiptRecord {
+    const persisted = ticket.humanDecisionReceipts?.find(item => item.requestId === receipt.requestId)
+    if (
+      receipt.ticketId !== ticket.ticketId
+      || receipt.projectId !== ticket.projectId
+      || !sameWorkbenchPath(receipt.projectRoot, ticket.projectRoot)
+      || !persisted
+      || persisted.decidedBy !== receipt.decidedBy
+      || persisted.intentHash !== receipt.intentHash
+      || persisted.ticketId !== receipt.ticketId
+      || persisted.projectId !== receipt.projectId
+      || !sameWorkbenchPath(persisted.projectRoot, receipt.projectRoot)
+      || persisted.contextHash !== receipt.contextHash
+      || persisted.decision !== receipt.decision
+      || persisted.stageBefore !== receipt.stageBefore
+      || persisted.revisionBefore !== receipt.revisionBefore
+      || persisted.resultStage !== receipt.resultStage
+      || persisted.resultRevision !== receipt.resultRevision
+      || persisted.resultStatus !== receipt.resultStatus
+      || persisted.decidedAt !== receipt.decidedAt
+      || persisted.eventMessage !== receipt.eventMessage
+    ) {
+      throw new Error('人工验收回执与当前任务状态不一致，拒绝返回结果')
+    }
+    return persisted
+  }
+
+  private async humanDecisionResponse(ticketId: string, receipt: HumanDecisionReceiptRecord): Promise<TicketDecisionResponse> {
+    const before = await this.scopedHumanDecisionTicket(ticketId)
+    const persisted = this.persistedHumanDecisionReceipt(before, receipt)
+    await this.store.putHumanDecisionEventOnce(persisted)
+    const fresh = await this.scopedHumanDecisionTicket(ticketId)
+    const latestReceipt = this.persistedHumanDecisionReceipt(fresh, persisted)
+    // Do not label a post-commit read failure as a pre-commit refusal.
+    this.deps.assertDecisionOwner?.()
+    return {
+      receipt: publicDecisionReceipt(latestReceipt),
+      ticket: this.view(fresh),
+    }
+  }
+
+  async decideTicketV2(input: TicketDecisionInputV2): Promise<TicketDecisionResponse> {
+    try {
+      validateTicketDecisionInput(input)
+    } catch (error) {
+      throw new DecisionRejection('DECISION_INVALID', error instanceof Error ? error.message : '验收参数无效')
+    }
+    const initial = await this.scopedHumanDecisionTicket(input.ticketId)
+    const existing = this.matchingHumanDecisionReceipt(initial, input)
+    if (existing) return this.humanDecisionResponse(input.ticketId, existing)
+    this.assertHumanDecisionMatches(initial, input)
+    if ((input.decision === 'FAIL' || input.decision === 'INCOMPLETE') && !input.note?.trim()) {
+      throw new DecisionRejection('DECISION_INVALID', '请填写退回或不通过的理由。')
+    }
+
+    let mutationFailed = false
+    let mutationError: unknown
+    try {
+      if (input.decision === 'PASS') {
+        await this.advanceTicket(input.ticketId, 'human', input.note, input)
+      } else {
+        const now = new Date().toISOString()
+        const status: TicketStatus = input.decision === 'NEEDS_REVIEW' ? 'REVIEW' : 'BLOCKED'
+        const eventMessage = `验收结论 ${input.decision}${input.note ? `：${input.note}` : ''}`
+        await this.store.updateTicket(input.ticketId, current => {
+          if (this.matchingHumanDecisionReceipt(current, input)) {
+            throw codedError('DECISION_ALREADY_COMMITTED', '验收请求已提交')
+          }
+          this.assertHumanDecisionMatches(current, input)
+          const receipt = this.makeHumanDecisionReceipt(current, input, current.stage, status, now, eventMessage)
+          return {
+            ...current,
+            latestDecision: input.decision,
+            status,
+            blockedReason: input.decision === 'NEEDS_REVIEW' ? current.blockedReason : eventMessage,
+            humanDecisionReceipts: [...(current.humanDecisionReceipts ?? []), receipt],
+            revision: current.revision + 1,
+            updatedAt: now,
+          }
+        })
+      }
+    } catch (error) {
+      mutationFailed = true
+      mutationError = error
+    }
+
+    if (mutationError instanceof DecisionRejection && mutationError.code === 'DECISION_FORBIDDEN') throw mutationError
+    const latest = await this.scopedHumanDecisionTicket(input.ticketId)
+    const persisted = this.matchingHumanDecisionReceipt(latest, input)
+    if (persisted) return this.humanDecisionResponse(input.ticketId, persisted)
+    if (mutationFailed) throw mutationError
+    throw new Error('人工验收回执未落盘，拒绝返回结果')
+  }
+
   async decideTicket(ticketId: string, decision: 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE', note?: string): Promise<TicketView> {
     this.assertReportSettled(ticketId)
     const ticket = this.mustTicket(ticketId)
@@ -2514,14 +2771,18 @@ export class SuperagentService {
     return this.view(updated)
   }
 
-  private async advanceTicket(ticketId: string, actor: 'human' | 'agent', note?: string): Promise<TicketView> {
-    this.assertReportSettled(ticketId)
-    const ticket = this.mustTicket(ticketId)
+  private async assertAdvanceGates(ticket: TicketRecord, verifyAssignment: boolean): Promise<void> {
+    const { ticketId } = ticket
     if (!['REVIEW', 'BLOCKED'].includes(ticket.status)) throw new Error(`Ticket 当前状态 ${ticket.status}，不能验收`)
     if (ticket.queuedRetry) throw new Error('原 Assignment 重试正在排队，不能提前验收')
     const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
     if (evalRecord?.gate !== 'PASS') throw new Error('最近一次 Eval 未通过，不能直接验收通过')
     if (evalRecord.ticketId !== ticketId || (evalRecord.stage && evalRecord.stage !== ticket.stage)) throw new Error('最近一次 Eval 不属于当前任务阶段')
+    if (verifyAssignment) {
+      const assignment = this.store.assignment(evalRecord.assignmentId)
+      if (!assignment || assignment.ticketId !== ticketId || assignment.stage !== ticket.stage
+        || ticket.activeAssignmentId !== evalRecord.assignmentId) throw new Error('评估不属于当前分派，请核对本阶段汇报。')
+    }
     await this.assertEvaluationRequirementScope(ticket,evalRecord)
     if (this.store.approvals(ticketId).some(item => item.status === 'pending')) throw new Error('存在待审批事项，不能验收')
     if (evalRecord.integrationDirectory) {
@@ -2573,41 +2834,69 @@ export class SuperagentService {
         }
       }
     }
+  }
+
+  private async advanceTicket(ticketId: string, actor: 'human' | 'agent', note?: string, humanInput?: TicketDecisionInputV2): Promise<TicketView> {
+    this.assertReportSettled(ticketId)
+    const ticket = this.mustTicket(ticketId)
+    if (humanInput) {
+      if (this.matchingHumanDecisionReceipt(ticket, humanInput)) {
+        throw codedError('DECISION_ALREADY_COMMITTED', '验收请求已提交')
+      }
+      this.assertHumanDecisionMatches(ticket, humanInput)
+    }
+    try {
+      await this.assertAdvanceGates(ticket, !!humanInput)
+    } catch (error) {
+      if (!humanInput) throw error
+      throw new DecisionRejection('DECISION_GATE', redactEvidenceText(error instanceof Error ? error.message : '无法核实验收条件'))
+    }
     const now = new Date().toISOString()
-    const stages = ticket.stages.map(item => item.name === ticket.stage ? { ...item, status: 'PASSED' as const, acceptedAt: now } : item)
-    const next = stages.find(item => item.status !== 'PASSED')
-    await this.store.updateTicket(ticketId, current => {
-        if (current.revision !== ticket.revision || current.latestEvalId !== ticket.latestEvalId
-          || this.store.approvals(ticketId).some(item => item.status === 'pending')) {
+    const eventMessage = actor === 'agent'
+      ? `Agent 自动验收通过${note ? `：${note}` : ''}`
+      : (note ? `验收通过：${note}` : '验收通过')
+    const updated = await this.store.updateTicket(ticketId, current => {
+      if (humanInput) {
+        if (this.matchingHumanDecisionReceipt(current, humanInput)) {
+          throw codedError('DECISION_ALREADY_COMMITTED', '验收请求已提交')
+        }
+        this.assertHumanDecisionMatches(current, humanInput)
+      }
+      if (current.revision !== ticket.revision
+        || current.latestEvalId !== ticket.latestEvalId
+        || current.status !== ticket.status
+        || current.stage !== ticket.stage
+        || current.queuedRetry !== ticket.queuedRetry
+        || this.store.approvals(ticketId).some(item => item.status === 'pending')) {
         throw new Error('任务状态已变化，请刷新后重新验收')
       }
+      const stages = current.stages.map(item => item.name === current.stage ? { ...item, status: 'PASSED' as const, acceptedAt: now } : item)
+      const next = stages.find(item => item.status !== 'PASSED')
+      const resultStage = next?.name ?? current.stage
+      const resultStatus: TicketStatus = next ? 'READY' : 'COMPLETED'
+      const receipt = humanInput
+        ? this.makeHumanDecisionReceipt(current, humanInput, resultStage, resultStatus, now, eventMessage)
+        : undefined
       return {
         ...current,
-        stages: stages.map(item => item.name === next?.name ? { ...item, enteredAt: now, acceptedAt: undefined } : item),
+        stages: stages.map(item => item.name === next?.name ? { ...item, status: 'READY' as const, enteredAt: now, acceptedAt: undefined } : item),
         latestDecision: 'PASS',
-        status: next ? 'READY' : 'COMPLETED',
-        stage: next?.name ?? current.stage,
+        status: resultStatus,
+        stage: resultStage,
         attempt: 0,
         activeAssignmentId: undefined,
         activeStepId: undefined,
         blockedReason: undefined,
         completedAt: next ? undefined : now,
+        ...(receipt ? { humanDecisionReceipts: [...(current.humanDecisionReceipts ?? []), receipt] } : {}),
         revision: current.revision + 1,
         updatedAt: now,
       }
     })
-    await this.store.appendEvent(ticketId, 'ticket.decided', actor === 'agent'
-      ? `Agent 自动验收通过${note ? `：${note}` : ''}`
-      : (note ? `验收通过：${note}` : '验收通过'))
-    if (next) {
-      await this.store.updateTicket(ticketId, current => ({
-        ...current,
-        stages: current.stages.map(item => item.name === next.name ? { ...item, status: 'READY' as const } : item),
-        revision: current.revision + 1,
-        updatedAt: new Date().toISOString(),
-      }))
+    if (!humanInput) {
+      await this.store.appendEvent(ticketId, 'ticket.decided', eventMessage)
     }
-    return this.view(this.mustTicket(ticketId))
+    return this.view(updated)
   }
 
   /**
@@ -4088,8 +4377,35 @@ export class SuperagentService {
     return [...this.store.reviews(ticketId)].reverse().find(item => item.targetKind === 'code')
   }
 
-  decideApproval(approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket', decidedBy: string): Promise<TicketDetailView> {
-    return this.approvalDesk.decideApproval(approvalId, approve, scope, decidedBy)
+  private readonly approvalWrites = new Set<string>()
+
+  async decideApprovalV2(ticketId: string, approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket', requestId: string): Promise<TicketDetailView> {
+    const ticket = await this.scopedHumanDecisionTicket(ticketId)
+    const approval = this.store.approval(approvalId)
+    if (!approval || approval.ticketId !== ticketId || approval.projectId !== ticket.projectId) {
+      throw new Error('申请与当前项目或任务不匹配')
+    }
+    this.verifyDecisionOwner()
+    if (approval.resource && !sameWorkbenchPath(approval.resource, ticket.projectRoot)) throw new Error('申请所属项目已变化')
+    if (approval.assignmentId || approval.sessionId) {
+      const assignment = approval.assignmentId && this.store.assignment(approval.assignmentId)
+      const session = approval.sessionId && this.store.session(approval.sessionId)
+      if (!assignment || !session || assignment.ticketId !== ticketId || session.ticketId !== ticketId
+        || session.assignmentId !== assignment.assignmentId || assignment.agentId !== approval.agentId
+        || session.agentId !== approval.agentId || !assignment.sessionIds.includes(session.sessionId)
+        || (assignment.currentSessionId && assignment.currentSessionId !== session.sessionId)
+        || (ticket.activeAssignmentId && ticket.activeAssignmentId !== assignment.assignmentId)) {
+        throw new Error('审批分派或会话与当前任务不匹配')
+      }
+    }
+    if (!requestId?.trim() || requestId.length > 128) throw new Error('审批请求编号无效')
+    if (this.approvalWrites.has(approvalId)) throw new Error('该审批正在提交，请刷新后核对')
+    this.approvalWrites.add(approvalId)
+    try {
+      return await this.approvalDesk.decideApproval(approvalId, approve, scope, 'owner', requestId)
+    } finally {
+      this.approvalWrites.delete(approvalId)
+    }
   }
 
   promptVersions(): PromptStateView {
@@ -4226,28 +4542,52 @@ export class SuperagentService {
    * 正文带状态版本，便于主控区分这条汇报对应的状态，而不是拿旧汇报描述当前。
    */
   private async relay(ticket: TicketRecord, report: ReportRecord, evalRecord: EvalRecord, assignment: AssignmentRecord): Promise<void> {
-    const sessionId = Runtime.orchestratorSessionId(ticket.projectId, ticket.projectRoot)
-    if (!this.policy.identity(sessionId)) return
-    const waiting = this.store.approvals(ticket.ticketId).filter(item => item.status === 'pending').length
-    const action = nextActionFor(ticket, contextOf(ticket), { pendingApprovals: waiting })
+    const before = this.store.ticket(ticket.ticketId)
+    if (!before || (before.creationReceipt && !before.creationReceipt.complete)) return
+    if (
+      report.ticketId !== before.ticketId
+      || evalRecord.ticketId !== before.ticketId
+      || assignment.ticketId !== before.ticketId
+      || report.assignmentId !== assignment.assignmentId
+      || evalRecord.assignmentId !== assignment.assignmentId
+      || (evalRecord.stage && assignment.stage && evalRecord.stage !== assignment.stage)
+    ) return
+    const project = await this.requireProject(before.projectId).catch(() => undefined)
+    const current = this.store.ticket(ticket.ticketId)
+    if (
+      !project
+      || !current
+      || (current.creationReceipt && !current.creationReceipt.complete)
+      || !this.ticketInProjectScope(current, project)
+      || !this.ticketInProjectScope(ticket, project)
+    ) return
+    const sessionId = Runtime.orchestratorSessionId(project.id, project.projectRoot)
+    const identity = this.policy.identity(sessionId)
+    if (!identity || (identity.projectIds && !identity.projectIds.includes(project.id))) return
+    const reportStage = assignment.stage ?? evalRecord.stage
+    const view = this.view(current)
+    const action = view.nextAction ?? NO_NEXT_ACTION
     const nextStep = action.kind === 'none' || action.kind === 'wait' ? '暂不需要人工动作' : action.label
     const lines = [
-      `[Ticket ${ticket.ticketId}] ${stageLabel(ticket.stage)}阶段执行汇报`,
-      `任务状态：${ticket.status} · revision ${ticket.revision}`,
+      `[Ticket ${view.ticketId}] ${stageLabel(reportStage)}阶段执行汇报`,
+      `汇报阶段：${stageLabel(reportStage)}（${reportStage}）`,
       `Assignment：${assignment.assignmentId}（${PLAN_ROLE_LABEL[assignment.role ?? 'execute']} · 第 ${assignment.attempt} 次）`,
       `Eval：${evalRecord.gate} · ${evalRecord.summary}`,
-      ticket.blockedReason ? `阻塞原因：${ticket.blockedReason}` : undefined,
       `汇报摘要：${report.summary}`,
       report.deliverables.length > 0 ? `产物：${report.deliverables.join('、')}` : undefined,
       report.unresolved.length > 0 ? `未解决：${report.unresolved.join('；')}` : undefined,
+      '--- 当前任务状态（以最新持久化状态为准） ---',
+      `当前阶段：${stageLabel(view.stage)}（${view.stage}）`,
+      `任务状态：${view.status} · revision ${view.revision}`,
+      view.blockedReason ? `阻塞原因：${view.blockedReason}` : undefined,
       `需要你处理：${nextStep}`,
-      `状态版本：revision ${ticket.revision} · ${ticket.updatedAt}`,
+      `状态版本：revision ${view.revision} · ${view.updatedAt}`,
     ].filter((line): line is string => Boolean(line))
-    await this.deliver(ticket.ticketId, sessionId, lines.join('\n'), {
-      ticketId: ticket.ticketId,
+    await this.deliver(view.ticketId, sessionId, lines.join('\n'), {
+      ticketId: view.ticketId,
       assignmentId: assignment.assignmentId,
       form: 'relay',
-      id: `sa:report:${ticket.ticketId}:${Date.now().toString(36)}`,
+      id: `sa:report:${view.ticketId}:${Date.now().toString(36)}`,
     })
   }
 
@@ -4575,7 +4915,17 @@ export class SuperagentService {
   }
 
   private detail(ticket: TicketRecord): TicketDetailView {
-    return ticketDetail(this.store, ticket, this.view(ticket))
+    const detail = ticketDetail(this.store, ticket, this.view(ticket))
+    if (!['REVIEW', 'BLOCKED'].includes(ticket.status)) return detail
+    try {
+      this.assertReportSettled(ticket.ticketId)
+      return {
+        ...detail,
+        decisionContext: buildTicketDecisionContext(ticket, this.projectPolicy(ticket.projectId), this.store),
+      }
+    } catch {
+      return detail
+    }
   }
 }
 

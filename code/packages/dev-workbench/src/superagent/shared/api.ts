@@ -218,6 +218,17 @@ export interface StageState { name: StageName; status: StageStatus; assignmentId
 export interface TicketLink { kind: OriginKind | 'run' | 'work'; id: string; title: string }
 
 /** Work-scoped main-control context; the Work stays the authority for these fields. */
+export interface WorkKickoffInput {
+  workId: string
+  sessionId: string
+  requestId: string
+  status: 'unknown' | 'accepted' | 'refused'
+}
+
+export interface WorkKickoffReceipt extends WorkKickoffInput {
+  send: boolean
+}
+
 export interface WorkControlView {
   sessionId: string
   workId: string
@@ -718,6 +729,9 @@ export interface ApprovalView {
   createdAt: string
   decidedAt?: string
   decidedBy?: string
+  decisionRequestId?: string
+  requestedScope?: 'once' | 'session' | 'ticket'
+  decisionComplete?: boolean
 }
 
 export interface DeliverableView {
@@ -895,6 +909,8 @@ export interface TicketDetailView {
   messages: MessageView[]
   notifications: NotificationView[]
   context?: TaskContextView
+  decisionContext?: TicketDecisionContext
+  passBlocker?: string
 }
 
 export interface ProjectOption { id: string; name: string; projectRoot: string }
@@ -991,6 +1007,48 @@ export interface CreateTicketInput {
 }
 
 export interface SubmitTicketInput extends CreateTicketInput { requestId: string }
+
+export interface TicketDecisionContext {
+  ticketId: string
+  projectId: string
+  projectRoot: string
+  stage: StageName
+  status: TicketStatus
+  revision: number
+  policyRevision: number
+  contextHash: string
+}
+
+export interface TicketDecisionInputV2 {
+  ticketId: string
+  requestId: string
+  expectedRevision: number
+  contextHash: string
+  decision: Decision
+  note?: string
+}
+
+export interface TicketDecisionReceipt {
+  decidedBy?: 'owner'
+  requestId: string
+  ticketId: string
+  projectId: string
+  projectRoot: string
+  contextHash: string
+  decision: Decision
+  stageBefore: StageName
+  revisionBefore: number
+  resultStage: StageName
+  resultRevision: number
+  resultStatus: TicketStatus
+  decidedAt: string
+}
+
+/** Public decision result: receipt is immutable for the requestId, ticket reflects latest state. */
+export interface TicketDecisionResponse {
+  receipt: TicketDecisionReceipt
+  ticket: TicketView
+}
 
 export interface ReportEvidenceInput { acId: string; kind: string; locator: string; note?: string }
 export interface ReportArtifactInput { kind: OriginKind; id: string; title: string; moduleId?: string; path?: string; requirementVersionId?: string }

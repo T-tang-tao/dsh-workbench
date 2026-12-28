@@ -52,7 +52,7 @@ Workbench client   ──✗──► SuperAgent 业务模块
 ### 2.6 组织模型与并发单位
 扁平单层「一主控 + 多并行任务」，不新增 Agent 层级、不派生子主控（不存在二级主控）：
 - **主控会话按作用域一个**：项目主控由 `sa-orchestrator-<projectHash>` 确定性生成；Work 主控由 `sa-work-<workId>` 生成，工作区根取主项目根，无项目时取工作台工作区根；重复打开复用同一会话。主控定位为「任务总控」——项目或 Work 的唯一对话入口与调度台，理解目标、判断是否建单、拆分任务、跟踪汇总；只读、不占 Worker 槽（§9 `agent-orchestrator` 不可分配，只协调）。
-- Work 主控的读取与绑定由 `workControlContext` / `bindWorkControl` 与内部 `WorkControlPort` 承担；Work 持久保存 `mainControl`（会话、工作区根、项目锚点、时间与主体），绑定不是 Work 状态变更，也不写 Work 状态历史。
+- Work 主控的读取与绑定由 `workControlContext` / `bindWorkControl` 与内部 `WorkControlPort` 承担；Work 持久保存 `mainControl`（会话、工作区根、项目锚点、时间与主体），绑定不是 Work 状态变更，也不写 Work 状态历史。启动前由 owner 通过 recordWorkKickoff 在 Host 留下请求号并核对 Work、会话、工作区和项目范围。首次预留才允许发送，已受理或结果未知均不再派发，明确拒绝后可另发新请求。
 - 从 Work 主控创建 Ticket 时按调用方会话自动写入 `{kind:'work'}` 链接；有项目关联时 Ticket 项目必须是关联项目之一，无项目 Work 不自动补关联，建单前必须显式选择项目。
 - **并发单位是 Ticket**，不是会话也不是 Agent 层级：同一项目可并列多张 Ticket，各有独立 Assignment / Session / Guard / Mandate；`parentTicketId` 与 `dependsOn` 表达拆分与依赖。用户从主控进入是把目标拆成多张 Ticket 交给各自 Worker，而不是派生下级主控。创建 Ticket 时可声明已存在的同项目前置 Ticket；依赖不可重复，与 `plan[].dependsOn` 分开。所有前置 Ticket 进入 `COMPLETED` 后才允许启动或重试；被拒绝的启动不占 Worker 槽，需在前置完成后重新启动。取消、失败、仅进入审核而未完成均不满足依赖。
 - 全局 Worker 槽由 Host 的 `maxConcurrentWorkers` 配置（默认值 1），`activeWorkers()` 跨所有 Ticket 统计。READY Ticket 在槽位繁忙或目标项目有未释放写租约时记录 `queuedAt`。出队在可派发项中按时间顺序；租约仍占用时保留该任务原队列时间，其他项目可继续，不提前创建 Assignment 或共享写入。项目策略页展示真实 Worker 使用量和队列；全局槽位上限不自动提高，不提供项目级配额或分布式调度。同一项目仅允许经版本台账确认、固定 GitHub 仓库与任务分支、独立 worktree 且无未知停止或集成冲突的不同分支受控并行；未绑定版本、旧租约、非 Git 或测试写入保持项目互斥。同一仓库分支单写入者。Git 项目优先用 Worktree，非 Git 项目用隔离目录，测试数据与报告按租约隔离；显式申请的端口在同一 Host 内跨项目互斥，未确认停止的租约仍占用端口。写入/测试任务的项目根必须是可访问目录，否则拒绝派发。共享只读会话不写入项目。Windows 下 Git Worktree 的 add/remove 固定带 `-c core.longpaths=true`，避免深项目路径与隔离根拼接后超过 MAX_PATH；新建 Git 仓库无首次提交时，写/测试隔离预检明确提示先核对骨架并创建本地初始提交再重试（Host 不自动提交）；Worktree 创建或清理失败时不回退到共享写。
@@ -293,16 +293,16 @@ Stage: PENDING → READY → RUNNING → REVIEW → PASSED
 
 ### 4.3 决策表
 
-`decideTicket` 只在 `REVIEW` 可用；一次 Assignment 覆盖整阶段时，汇报通过 Eval 后同阶段仍为 `PENDING` 的执行步骤一并记为完成（事件 `ticket.steps-attributed`），审核步骤不参与归集，验收因此不会被从未派发的执行步骤挡住：
+页面在 REVIEW 用 decideTicketV2 提交决定。Host 只接受 owner，核对项目根、修订、策略和证据摘要，写入时再次校验。同请求同意图回读原回执并补齐唯一事件，冲突须重新核对。旧 decideTicket 与 decideApproval 远程写入口停用。一次 Assignment 覆盖整阶段时，汇报通过 Eval 后同阶段仍为 `PENDING` 的执行步骤一并记为完成（事件 `ticket.steps-attributed`），审核步骤不参与归集，验收因此不会被从未派发的执行步骤挡住：
 
 | 决策 | stage | Ticket |
 |---|---|---|
-| PASS | PASSED | 全部完成 → COMPLETED；否则 READY（pass-and-continue）或 PAUSED（pass-only） |
+| PASS | PASSED | 全部完成 → COMPLETED，否则下一阶段 READY，不自动完成 Work |
 | NEEDS_REVIEW | 不变 | REVIEW |
-| FAIL | FAILED | BLOCKED |
-| INCOMPLETE | READY | BLOCKED |
+| FAIL | 不变 | BLOCKED，须提供理由 |
+| INCOMPLETE | 不变 | BLOCKED，须提供理由 |
 
-`continueTicket(mode)`：`pass-only` 只记录通过并暂停；`pass-and-continue` 进入下一阶段。两者都必须有明确动作，不自动推进。
+通过前须核对当前分派的 Eval、独审、审批和本阶段必需证据。退回不重派。工具审批由 owner 按申请原子决定，Git 限单次。写入中断时原请求只补授权和审计，不重复派发或恢复已消费的授权。
 
 ### 4.4 重试
 
@@ -598,9 +598,9 @@ pauseTicket(ticketId, reason?)
 resumeTicket(ticketId)
 cancelTicket(ticketId, reason?)
 failTicket(ticketId, reason)
-decideTicket(ticketId, decision, note?)
+ticketDecisionContext(ticketId); decideTicketV2({ticketId, requestId, expectedRevision, contextHash, decision, note?})
 approvals(ticketId?)
-decideApproval(approvalId, decision, scope)
+decideApprovalV2(ticketId, approvalId, approve, scope, requestId)
 mandates(ticketId?)
 revokeMandate(mandateId)
 agents(); getCapabilityCatalog()
@@ -615,7 +615,7 @@ config()
 ### 10.2 Agent 工具
 
 - 主控：`dsh_superagent_draft`、`dsh_superagent_submit`、`dsh_superagent_read`、`dsh_superagent_agents`、`dsh_superagent_decide`、`dsh_superagent_ticket`。`draft` 只返回需求草稿文本，不渲染卡片、不建单；`submit` 用于用户已确认立即建单。
-- `dsh_superagent_ticket` 是 Agent 改变 Ticket 状态的唯一入口：`op` 取 `start`（READY 启动，会派发 Worker）、`pause`、`resume`（PAUSED 回 READY，需再 start）、`retry`（BLOCKED/REVIEW）、`cancel`（任意未结束状态，落终态）、`fail`；`cancel`/`fail` 必须带 `reason`。验收通过仍由人在页面确认，`decideTicket` 的 PASS 不对 Agent 开放；Worker 会话不可调用；每次操作追加 `ticket.control` 事件记录操作与会话。
+- `dsh_superagent_ticket` 是 Agent 改变 Ticket 状态的唯一入口：`op` 取 `start`（READY 启动，会派发 Worker）、`pause`、`resume`（PAUSED 回 READY，需再 start）、`retry`（BLOCKED/REVIEW）、`cancel`（任意未结束状态，落终态）、`fail`；`cancel`/`fail` 必须带 `reason`。验收通过仍由人在页面确认，`decideTicketV2` 的 PASS 不对 Agent 开放；Worker 会话不可调用；每次操作追加 `ticket.control` 事件记录操作与会话。
 - Worker：`dsh_superagent_read`、`dsh_superagent_report`、`dsh_superagent_review`、`dsh_superagent_deliverable`、`dsh_superagent_git`。`dsh_superagent_git` 只在 `development`/`delivery` 阶段可用，审核会话只允许 status/log/diff/fetch/pr-status，push/merge/pr/pr-merge 自动创建审批。
 - `dsh_superagent_review` 只对 `role='review'` 的 Assignment 开放，落 `Review` 记录：代码审核必须带当前 HEAD commit，需求审核必须带 `artifactId`；PASS 带阻断问题直接拒绝，不写入半成品记录。
 - 工具按会话注册到 `agent.ctx.tools`，不全局污染；guard 内二次校验角色、Ticket、Assignment。
@@ -647,7 +647,7 @@ Workbench 侧栏有四个业务域，Agent 中心是其中的独立入口（默�
 
 ### 11.3 协作可视化与核验
 
-叙事条、阶段轨道、阶段交付卡、待决汇聚与审批事件的纯投影和交互验收契约见[协作可视化工程规格](collab-visualization.md)，本节不重复其逐函数细节。查看执行会话须使用对应 Session；回到主控须使用 orchestratorSessionId，不以主控会话冒充执行会话。看板页面可见时轮询更新、隐藏时暂停，不声明实时订阅。
+项目推进沉浸模式（DSH 0.4.0-rc.1）默认先展示当前成果/验收、下一步，原协作图、团队、阶段交付和完整记录仍可达。依据面板按 Work/Ticket/AC 及当前修订读取持久报告；Worker 记录绑定精确分派和 session，宿主原生 conversation slot 含输入组件故不可用作只读视图。只在显式打开当前非终态工作主控并重新核验绑定后渲染 native conversation；历史主控与执行记录不 retain、不 bind、不派工，缺证据明确未知。执行目录复用隔离看板快照，按当前 Work 的单号、角色、标题或会话查找，切单后重新核对归属；没有可核实的回执不算登记产出。窄内容区通过工作列表/看板/依据逐页切换，关闭记录支持 Escape 与焦点归还。非沉浸原生项目看板入口保留。叙事条、阶段轨道、阶段交付卡、待决汇聚与审批事件的纯投影和交互验收契约见[协作可视化工程规格](collab-visualization.md)，本节不重复其逐函数细节。查看执行会话须使用对应 Session；回到主控须使用 orchestratorSessionId，不以主控会话冒充执行会话。看板页面可见时轮询更新、隐藏时暂停，不声明实时订阅。
 
 - 任务头按「标题 → 状态句及阻塞原因 → 目标摘要 → 辅助信息 → 阶段轨道」排列：先 18px 标题，再一行第三人称状态句 `statusPhrase(status, 当前阶段, 尝试次数)`（`BLOCKED` 时其下给阻塞原因）、两行目标摘要，最后一条辅助信息行把状态徽标/类型/待审批数、任务单编号、重试次数、`flowLabel · 第 x/y 步 · 百分比`、上下文状态（完整/缺失/已过期）、「完整记录」入口低权重并列；等待时追等待对象（排队显示「队列第 N 位 · 等待执行槽位」，否则按 `WAITING_ON_LABEL` 显示「等你启动 / 执行中 / 等审批 / 等你验收 / 等你处理」）。健康摘要只在非零时出现（`执行中 N/M · N 个排队 · N 条投递待重试 · N 条投递失败`），计数必须等于对应列表长度。
 - 阶段轨道 `buildStageRail()` 按 `analysis → delivery` 六段固定横向排列，每段给状态色与状态词（已完成/执行中/待验收/阻塞/未开始），当前阶段高亮；进度语义由轨道内不可见 `role="progressbar"`（`aria-valuenow`/`aria-valuemax`）承载，轨道本体是带 `aria-label` 的按钮组（可聚焦按钮不能塞进 progressbar 子树）。

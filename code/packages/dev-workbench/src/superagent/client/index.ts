@@ -18,12 +18,13 @@ import { value as workbenchValue } from '../../client/api.js'
 import { ImmersiveProgress } from './ImmersiveProgress.js'
 import { SuperagentHome } from './Home.js'
 import { SuperagentStore, type SuperagentApi } from './store.js'
-import { sendToOrchestrator, type SuperagentServices } from './session.js'
+import { sendToOrchestrator, type SessionPromptHooks, type SuperagentServices } from './session.js'
 import { createProjectService, type SuperagentProjectService } from './project.js'
 import { createAgentCenterService, type AgentCenterService } from './agentCenter.ts'
 import { taskHandoffMessage } from './draft.js'
 import { createWorkControlKickoff } from './workControlKickoff.js'
-import { controlBoardScope, workProjectForSession } from './controlBoardScope.js'
+import { controlBoardScope, resolveImmersiveConversationTarget, workProjectForSession } from './controlBoardScope.js'
+import type { WorkerEvidenceSource, WorkSessionDirectorySource } from './readonlyEvidence.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
@@ -150,10 +151,93 @@ export function apply(ctx: Context): void {
             await reference.binding.session.rename(title)
           })
         },
-        prompt: async (sessionId: string, text: string): Promise<void> => {
-          await scoped.sessions.using(sessionId as never, { source: 'testWorkbenchTask' }, async reference => {
-            await reference.binding.session.prompt([{ type: 'text', text }], 'queue')
-          })
+        prompt: async (sessionId: string, text: string, hooks?: SessionPromptHooks): Promise<void> => {
+          let invoked = false
+          let classified = false
+          let accepted = false
+          const markAccepted = (): void => {
+            if (accepted) return
+            accepted = true
+            try {
+              hooks?.onAccept?.()
+            } catch {
+              // Keep acceptance latched even if observer callback throws.
+            }
+          }
+          const makeError = (message: string, outcome: 'refused' | 'unknown', cause?: unknown): Error => {
+            const error = new Error(message) as Error & {
+              kickoffOutcome?: 'refused' | 'unknown'
+              cause?: unknown
+            }
+            error.kickoffOutcome = outcome
+            if (cause !== undefined) error.cause = cause
+            return error
+          }
+          try {
+            await scoped.sessions.using(sessionId as never, { source: 'testWorkbenchTask' }, async reference => {
+              const session = reference.binding.session
+              const submission = session.beginSubmission({
+                mode: 'queue',
+                text,
+                attachments: [],
+                onAccept: markAccepted,
+              })
+              try {
+                await hooks?.beforeSend?.(String(submission.requestId))
+              } catch (error) {
+                submission.abandon()
+                throw error
+              }
+              invoked = true
+              const result: unknown = await session.prompt(
+                [{ type: 'text', text }],
+                'queue',
+                undefined,
+                submission.requestId,
+              )
+              if (accepted) return
+              if (result !== null && typeof result === 'object' && 'ok' in result) {
+                const remote = result as {
+                  ok?: unknown
+                  value?: unknown
+                  error?: unknown
+                }
+                if (remote.ok === true) {
+                  if (
+                    remote.value !== null
+                    && typeof remote.value === 'object'
+                    && (remote.value as { accepted?: unknown }).accepted === true
+                  ) {
+                    markAccepted()
+                    return
+                  }
+                  classified = true
+                  throw makeError(`session prompt returned unconfirmed result for ${sessionId}`, 'unknown')
+                }
+                if (remote.ok === false) {
+                  const err = remote.error !== null && typeof remote.error === 'object'
+                    ? remote.error as { code?: unknown; message?: unknown }
+                    : undefined
+                  const code = typeof err?.code === 'string' ? err.code : ''
+                  const detail = typeof err?.message === 'string' && err.message.trim()
+                    ? err.message.trim()
+                    : 'session prompt failed'
+                  const message = code ? `${code}: ${detail}` : detail
+                  classified = true
+                  throw makeError(message, code === 'gateway/bad-request' ? 'refused' : 'unknown')
+                }
+              }
+              classified = true
+              throw makeError(`session prompt returned malformed result for ${sessionId}`, 'unknown')
+            })
+          } catch (error) {
+            if (accepted) return
+            if (classified) throw error
+            if (invoked) {
+              throw makeError(error instanceof Error ? error.message : String(error), 'unknown', error)
+            }
+            throw error
+          }
         },
       },
       openConversation,
@@ -162,7 +246,15 @@ export function apply(ctx: Context): void {
 
     let preferredProject = ''
     let preferredWork = ''
-    const kickoffWorkControl = createWorkControlKickoff(services.sessions.prompt)
+    const kickoffWorkControl = createWorkControlKickoff(services.sessions.prompt, {
+      async record(input) {
+        const api = scoped.remote.superagent as unknown as SuperagentApi
+        if (!api.recordWorkKickoff) throw new Error('请升级工作台后再启动规划。')
+        const result = await api.recordWorkKickoff(input)
+        if (!result.ok) throw new Error(result.error.message)
+        return result.value
+      },
+    })
     const workControl = {
       async scenarioDraft(workId: string) {
         const api = scoped.remote.superagent as unknown as SuperagentApi
@@ -179,30 +271,54 @@ export function apply(ctx: Context): void {
         return { ticketId: result.value.ticketId }
       },
       async open(workId: string, options?: { kickoff?: boolean }): Promise<{ sessionId: string }> {
+        const mismatchError = (message: string): Error => {
+          const error = new Error(message) as Error & { kickoffOutcome?: 'unknown' }
+          error.kickoffOutcome = 'unknown'
+          return error
+        }
         const api = scoped.remote.superagent as unknown as SuperagentApi
         const contextResult = await api.workControlContext(workId)
         if (!contextResult.ok) throw new Error(contextResult.error.message)
         const context = contextResult.value
-        const workspace = await services.workspaces.create({ path: context.workspaceRoot })
-        if (services.workspaces.sessionState().archived.has(context.sessionId)) {
-          await services.workspaces.unarchiveSession(context.sessionId)
+        if (context.workId !== workId) {
+          throw mismatchError('主控上下文与当前工作任务不匹配，已阻止启动或打开，请检查原工作任务状态。')
         }
-        await services.sessions.create({ workspaceId: workspace.workspaceId, agentPreset: 'workbench-orchestrator', sessionId: context.sessionId }).catch(() => undefined)
+        if (services.workspaces.sessionState().archived.has(context.sessionId)) {
+          throw new Error('主控会话已归档，请先取消归档后再打开或启动。')
+        }
         const bindResult = await api.bindWorkControl(workId, context.sessionId)
         if (!bindResult.ok) throw new Error(bindResult.error.message)
         const bound = bindResult.value
-        if (options?.kickoff) await kickoffWorkControl(workId, bound.sessionId)
-        await services.sessions.refresh().catch(() => undefined)
-        // WorkCenter can arrive here from the immersive mode's explicit handoff
-        // button. Keep that action in the Workbench instead of changing native UI.
-        const openImmersive = scoped.get('workbench.mode.openProgress', false)
-        if (typeof openImmersive === 'function') {
-          preferredProject = context.primaryProjectId ?? ''
-          preferredWork = workId
-          if (openImmersive() === true) return { sessionId: bound.sessionId }
+        if (bound.sessionId !== context.sessionId) {
+          throw mismatchError('主控会话绑定结果与预期不匹配，已阻止启动或打开，请先检查原会话。')
         }
-        // DSH 0.3 reveal the known session directly; no extra blank workspace conversation.
-        openConversation(bound.sessionId)
+        let kickoffAccepted = false
+        if (options?.kickoff) {
+          await kickoffWorkControl(workId, bound.sessionId)
+          kickoffAccepted = true
+        }
+        await services.sessions.refresh().catch(() => undefined)
+        try {
+          // WorkCenter can arrive here from the immersive mode's explicit handoff
+          // button. Keep that action in the Workbench instead of changing native UI.
+          const openImmersive = scoped.get('workbench.mode.openProgress', false)
+          if (typeof openImmersive === 'function') {
+            preferredProject = context.primaryProjectId ?? ''
+            preferredWork = workId
+            if (openImmersive() === true) return { sessionId: bound.sessionId }
+          }
+          // DSH 0.3 reveal the known session directly; no extra blank workspace conversation.
+          openConversation(bound.sessionId)
+        } catch (cause) {
+          if (!kickoffAccepted) throw cause
+          const error = new Error('规划请求已受理，但主控页面未能打开，请查看已创建工作。') as Error & {
+            kickoffOutcome?: 'accepted'
+            cause?: unknown
+          }
+          error.kickoffOutcome = 'accepted'
+          error.cause = cause
+          throw error
+        }
         return { sessionId: bound.sessionId }
       },
     }
@@ -390,6 +506,107 @@ export function apply(ctx: Context): void {
         const bound = await workbenchValue(progress.remote.superagent.bindWorkControl(workId, sessionId))
         return bound.sessionId
       }
+      type ImmersiveWorkBoardProps = {
+        sessionId: string
+        workId: string
+        open: (id: string, source?: WorkerEvidenceSource) => void
+        onSelectTask?: (ticketId: string) => void
+        inspect?: (source: WorkerEvidenceSource, acId: string) => void
+        directory?: (source?: WorkSessionDirectorySource) => void
+      }
+      const ImmersiveWorkBoard = ({ sessionId, workId, open, onSelectTask, inspect, directory }: ImmersiveWorkBoardProps): React.ReactNode => {
+        const [isolatedStore] = React.useState(() => {
+          const created = new SuperagentStore(scoped.remote.superagent, { isolated: true })
+          created.setRealtime('polling')
+          return created
+        })
+        const activeRef = React.useRef(true)
+        const selectedTicketRef = React.useRef<string | undefined>(undefined)
+        const openRef = React.useRef(open)
+        openRef.current = open
+        const directoryRef = React.useRef(directory)
+        directoryRef.current = directory
+        const pendingDirectory = React.useRef<{ ticketId: string; sessionId: string } | undefined>(undefined)
+        const onSelectTaskRef = React.useRef(onSelectTask)
+        onSelectTaskRef.current = onSelectTask
+
+        React.useLayoutEffect(() => {
+          activeRef.current = true
+          return () => {
+            activeRef.current = false
+            selectedTicketRef.current = undefined
+            pendingDirectory.current = undefined
+            isolatedStore.dispose()
+          }
+        }, [isolatedStore])
+
+        const boardServices = React.useMemo<SuperagentServices>(() => ({
+          ...services,
+          openConversation: (target: string): void => {
+            if (!activeRef.current) return
+            pendingDirectory.current = undefined
+            const allowed = resolveImmersiveConversationTarget({
+              controllerSessionId: sessionId,
+              targetSessionId: target,
+              snapshot: isolatedStore.snapshot(),
+              activeTicketId: selectedTicketRef.current,
+            })
+            if (!allowed) return
+            if (allowed === sessionId) { openRef.current(allowed); return }
+            const activeTicketId = selectedTicketRef.current ?? isolatedStore.snapshot().selectedTicketId
+            if (!activeTicketId) return
+            openRef.current(allowed, { activeTicketId, subscribe: isolatedStore.subscribe, snapshot: () => isolatedStore.snapshot() })
+          },
+          openBoardTab: (): void => {
+            if (!activeRef.current) return
+            openRef.current(sessionId)
+          },
+        }), [isolatedStore, sessionId])
+
+        const openDirectoryEntry = React.useCallback((ticketId: string, target: string): void => {
+          if (!activeRef.current || !ticketId || target === sessionId) return
+          const snapshot = isolatedStore.snapshot()
+          if (resolveImmersiveConversationTarget({ controllerSessionId: sessionId, targetSessionId: target, snapshot, activeTicketId: ticketId }) !== target) return
+          if (snapshot.selectedTicketId === ticketId && (selectedTicketRef.current === undefined || selectedTicketRef.current === ticketId)) {
+            openRef.current(target, { activeTicketId: ticketId, subscribe: isolatedStore.subscribe, snapshot: () => isolatedStore.snapshot() })
+            return
+          }
+          const request = { ticketId, sessionId: target }
+          pendingDirectory.current = request
+          void isolatedStore.select(ticketId).then(() => {
+            if (pendingDirectory.current === request && isolatedStore.snapshot().selectedTicketId !== ticketId) pendingDirectory.current = undefined
+          }).catch(() => { if (pendingDirectory.current === request) pendingDirectory.current = undefined })
+        }, [isolatedStore, sessionId])
+        React.useLayoutEffect(() => {
+          directoryRef.current?.({ subscribe: isolatedStore.subscribe, snapshot: () => isolatedStore.snapshot(), open: openDirectoryEntry })
+          return () => directoryRef.current?.(undefined)
+        }, [isolatedStore, openDirectoryEntry])
+
+        const handleSelectTask = React.useCallback((ticketId: string): void => {
+          if (!activeRef.current) return
+          selectedTicketRef.current = ticketId
+          onSelectTaskRef.current?.(ticketId)
+          const pending = pendingDirectory.current
+          pendingDirectory.current = undefined
+          if (pending?.ticketId === ticketId) openDirectoryEntry(ticketId, pending.sessionId)
+        }, [openDirectoryEntry])
+
+        return React.createElement(SuperagentBoard, {
+          store: isolatedStore,
+          services: boardServices,
+          sessionId,
+          workId,
+          readWorkProject,
+          workDraftService: workControl,
+          immersive: true,
+          onSelectTask: handleSelectTask,
+          onInspectAcceptance: (ticketId, acId) => {
+            if (!activeRef.current || isolatedStore.snapshot().selectedTicketId !== ticketId ||
+                (selectedTicketRef.current !== undefined && selectedTicketRef.current !== ticketId)) return
+            inspect?.({ activeTicketId: ticketId, subscribe: isolatedStore.subscribe, snapshot: () => isolatedStore.snapshot() }, acId)
+          },
+        })
+      }
       progress.slots.inject('workbench.mode.progress', () => progress.slots.register({
         name: 'workbench.mode.progress',
         children: { 'workbench.mode.session': { kind: 'single', scope: 'session' } },
@@ -399,19 +616,18 @@ export function apply(ctx: Context): void {
         preferredProject: () => preferredProject, rememberProject: projectId => { preferredProject = projectId },
         preferredWork: () => preferredWork, rememberWork: workId => { preferredWork = workId },
         renderConversation: () => renderSlot('workbench.mode.session', {}),
-        renderBoard: (sessionId, open) => {
+        renderBoard: (sessionId, open, onSelectTask, inspect, directory) => {
           const scope = controlBoardScope(sessionId)
-          return scope?.kind === 'work' ? React.createElement(SuperagentBoard, {
-            key: sessionId, store, services: { ...services, openConversation: target => {
-              if (target === sessionId) { open(target); return }
-              const current = store.snapshot()
-              const owned = current.workflow?.tasks.some(task =>
-                task.ticket.links.some(link => link.kind === 'work' && link.id === scope.workId)
-                && task.nodes.some(node => node.sessionId === target || node.attempts?.some(attempt => attempt.sessionId === target)))
-              if (owned) open(target)
-            }, openBoardTab: () => open(sessionId) },
-            sessionId, workId: scope.workId, readWorkProject, workDraftService: workControl, immersive: true,
-          }) : null
+          if (!scope || scope.kind !== 'work') return null
+          return React.createElement(ImmersiveWorkBoard, {
+            key: sessionId,
+            sessionId,
+            workId: scope.workId,
+            open,
+            onSelectTask,
+            inspect,
+            directory,
+          })
         },
       })))
       progress.slots.inject('workbench.mode.session', () => progress.slots.register({

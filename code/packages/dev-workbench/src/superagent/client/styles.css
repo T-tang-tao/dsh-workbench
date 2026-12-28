@@ -2477,3 +2477,21 @@ div.sa-run-center-overlay[role="dialog"], .sa-run-center-overlay::backdrop { bac
 .sa-work-draft-steps li { border: 1px solid var(--sa-line); border-radius: 8px; padding: 9px 11px; }
 .sa-work-draft-steps li > span, .sa-work-draft-steps li > small { display: block; margin: 5px 0; }
 .sa-work-draft-steps details p { white-space: pre-wrap; margin-bottom: 0; }
+
+/* Immersive project progress: evidence before graphs, neutral cards and resilient text. */
+.sa-result-summary { min-width: 0; padding: 14px; border: 1px solid var(--sa-line); border-radius: 10px; overflow-wrap: anywhere; }
+.sa-result-summary > .sa-section-head { flex-wrap: wrap; margin-block-end: 12px; }
+.sa-result-summary > .sa-section-head h3 { color: var(--sa-text); font-size: 14px; }
+.sa-result-summary > p, .sa-result-summary section > p { margin: 8px 0; color: var(--sa-sub); }
+.sa-result-columns { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+.sa-result-columns > section { min-width: 0; }
+.sa-result-columns h4 { font-size: 13px; margin: 0 0 8px; font-weight: 600; }
+.sa-result-columns h4:not(:first-child) { margin-block-start: 16px; }
+.sa-result-list { list-style: none; margin: 0; padding: 0; }
+.sa-result-list > li { border: 1px solid var(--sa-line); border-radius: 8px; padding: 10px; margin-block-end: 6px; min-width: 0; }
+.sa-result-list > li > div { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
+.sa-result-list p { margin: 6px 0; }
+.sa-result-list small, .sa-result-list > li > div > span { color: var(--sa-sub); }
+.sa-result-list ul, .sa-result-columns section > ul:not(.sa-result-list) { padding-inline-start: 18px; margin: 6px 0; }
+.sa-result-summary .sa-result-exception, .sa-result-summary .sa-result-list .sa-result-exception { color: var(--sa-warn); }
+.sa-result-summary footer { border-block-start: 1px solid var(--sa-line); margin-block-start: 12px; padding-block-start: 10px; display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--sa-sub); }

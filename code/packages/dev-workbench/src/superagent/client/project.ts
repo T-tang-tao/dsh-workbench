@@ -66,6 +66,9 @@ export interface PendingTicketCard {
   projectId: string
   title: string
   status?: TicketView['status']
+  revision?: number
+  workIds?: string[]
+  nextAction?: { kind: string; label: string; detail?: string }
   waitingOn?: string
   pendingApprovals: number
   updatedAt: string
@@ -137,11 +140,15 @@ export function createProjectService(
     async workflow(projectId: string): Promise<PendingTicketCard[]> {
       const result = await api.workflow(projectId, undefined)
       if (!result.ok) throw new Error(result.error.message)
+      if (result.value.project.id !== projectId || result.value.tasks.some(task=>task.ticket.projectId!==projectId)) throw new Error('任务工作流回执与当前项目不匹配')
       return result.value.tasks.map(task => ({
         ticketId: task.ticket.ticketId,
         projectId: task.ticket.projectId,
         title: task.ticket.title,
         status: task.ticket.status,
+        revision: task.ticket.revision,
+        workIds: [...new Set(task.ticket.links.filter(link => link.kind === 'work').map(link => link.id))],
+        nextAction: task.nextAction,
         waitingOn: task.ticket.waitingOn,
         pendingApprovals: task.pendingApprovals,
         updatedAt: task.ticket.updatedAt,
