@@ -49,6 +49,10 @@ export function canComposeProjectInitialization(session: Pick<ProjectInitSession
   if (!session.status) return session.newlyStarted === true
   return session.status.initId === session.initId && session.status.state === 'prepared' && !session.status.cancelRequested
 }
+export function canCancelProjectInitialization(session: Pick<ProjectInitSession,'initId'|'status'|'newlyStarted'|'error'>): boolean {
+  if (canComposeProjectInitialization(session)) return true
+  return !session.error && session.status?.initId === session.initId && session.status.state === 'running' && !session.status.cancelRequested
+}
 
 export interface WorkbenchState {
   workspace?: WorkspaceView; project?: ProjectView; assets?: AssetView; filters: Filters

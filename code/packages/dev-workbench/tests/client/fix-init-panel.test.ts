@@ -208,3 +208,15 @@ describe('项目初始化草稿面板（修复阶段）', () => {
     expect(html).toMatch(/aria-label="确认并初始化"[^>]*disabled/)
   })
 })
+
+it('restored unknown initialization cannot send or cancel before its exact status is verified', async () => {
+ const store=await loadStore(prepared())
+ const snapshot=store.getSnapshot()
+ const restored={...snapshot,projectInit:{...snapshot.projectInit!,status:undefined,newlyStarted:false}}
+ const facade={...store,getSnapshot:()=>restored,subscribe:store.subscribe} as unknown as WorkbenchStore
+ const html=renderStore(facade)
+ for(const label of ['调整方案','仅分析','取消初始化']){
+   const match=html.match(new RegExp('<button(?=[^>]*disabled)[^>]*>(?:(?!</button>).)*'+label+'</button>','s'))
+   expect(match,label).toBeTruthy()
+ }
+})

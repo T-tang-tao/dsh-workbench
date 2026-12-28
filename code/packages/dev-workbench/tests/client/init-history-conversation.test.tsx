@@ -3,16 +3,26 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { ConversationSlotPanel } from '../../src/superagent/client/ChatTab.js'
 
-it('renders the history slot only, without constructing the input factory, when initialization is closed', () => {
+it('renders durable history even when the native transcript slot is empty, excluding hidden content and duplicate replay', () => {
  const renderFactorySlot=vi.fn(()=> <textarea data-native-composer/>)
- const renderSlot=vi.fn(()=> <article>preserved history</article>)
- // Existing slot data is retained; only its presentation changes.
- const props={sessionId:'init-session',useSession:(f:(v:any)=>unknown)=>f({blank:false}),useConversation:(f:(v:any)=>unknown)=>f({activeTargets:new Set()}),useSessions:(f:(v:any)=>unknown)=>f({byId:{}}),renderFactorySlot,renderSlot,readOnly:true}
+ const renderSlot=vi.fn(()=> null)
+ const events=[
+  {type:'event',event:{type:'user/message',surfaceOp:'append',seq:1,data:{id:'u1',source:{kind:'user'},content:[{type:'text',text:'recorded question'}]}}},
+  {type:'event',event:{type:'user/message',surfaceOp:'append',seq:2,data:{id:'ctx',source:{kind:'system'},content:[{type:'text',text:'internal context'}]}}},
+  {type:'event',event:{type:'assistant/message',surfaceOp:'append',seq:3,data:{message:{id:'a1',content:[{type:'text',text:'preserved history'},{type:'reasoning',text:'internal reasoning'},{type:'tool-call',argsRaw:'tool secret'}]}}}},
+  {type:'event',event:{type:'assistant/message',surfaceOp:'append',seq:3,data:{message:{id:'a1',content:[{type:'text',text:'preserved history'}]}}}},
+  {type:'transient',event:{type:'assistant/live-chunk',seq:4,data:{chunk:{text:'unsaved partial'}}}}
+ ]
+ const window={entries:events,hasMore:true,revision:1,change:{kind:'replace',entries:events}}
+ const binding={sessionId:'init-session',eventSource:{subscribe:()=>()=>{},getSnapshot:()=>window},session:{loadOlder:vi.fn()}} as any
+ const props={sessionId:'init-session',useSession:(f:(v:any)=>unknown)=>f({blank:false}),useConversation:(f:(v:any)=>unknown)=>f({activeTargets:new Set()}),useSessions:(f:(v:any)=>unknown)=>f({byId:{}}),renderFactorySlot,renderSlot,readOnly:true,historyBinding:binding}
  const html=renderToStaticMarkup(<ConversationSlotPanel {...props}/>)
- expect(html).toContain('preserved history')
- expect(html).not.toContain('data-native-composer')
- expect(renderSlot).toHaveBeenCalledWith('conversation.session',{view:'chat'})
+ expect(html).toContain('recorded question')
+ expect(html.match(/preserved history/g)).toHaveLength(1)
+ expect(html).not.toMatch(/data-native-composer|internal context|internal reasoning|tool secret|unsaved partial/)
+ expect(html).toContain('加载更早记录')
  expect(renderFactorySlot).not.toHaveBeenCalled()
+ expect(binding.session.loadOlder).not.toHaveBeenCalled()
 })
 
 import { canComposeProjectInitialization } from '../../src/client/store.js'

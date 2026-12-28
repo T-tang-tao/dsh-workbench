@@ -228,8 +228,7 @@ export function apply(ctx: Context): void {
     }, ConversationSlotPanel))
     scoped.slots.inject('workbench.mode.init.history', () => scoped.slots.register({
       name: 'workbench.mode.init.history',
-      children: { 'conversation.session': { kind: 'single', scope: 'session' } },
-      inject: sessionId => ({ sessionId: String(sessionId) }),
+      inject: sessionId => ({ sessionId: String(sessionId), historyBinding: scoped.sessions.binding(sessionId as Parameters<typeof scoped.sessions.binding>[0]) }),
     }, props => React.createElement(ConversationSlotPanel, { ...props, readOnly: true })))
     const mode = createWorkbenchMode(() => scoped.slots.register({
       name: 'root', priority: -15, children: { 'workbench.mode.progress': { kind: 'single', scope: 'root' }, 'workbench.mode.init': { kind: 'single', scope: 'root' } },

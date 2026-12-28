@@ -3288,3 +3288,8 @@ html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; i
 .twb-deferred-attention { padding:10px var(--twb-card-pad-x); }
 
 .twb-mode-init-chat > .twb-init-history-note { flex:0 0 auto; color:var(--twb-muted); font-size:12px; padding:0 12px; margin:8px 0; }
+
+.twb-init-history-transcript { flex:1 1 0; min-height:0; min-width:0; overflow:auto; padding:12px; }
+.twb-init-history-message { margin-block:0 12px; padding:12px; border:1px solid var(--twb-border); border-radius:8px; background:var(--twb-panel); }
+.twb-init-history-message > div { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; margin-top:6px; }
+.twb-init-history-transcript > small { color:var(--twb-muted); }
