@@ -3238,3 +3238,46 @@ html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; i
 .twb-mode-prototype .twb-prototype-overview-pending .twb-empty,.twb-mode-prototype .twb-role-summary .twb-empty{min-height:128px;padding:18px var(--twb-card-pad-x)}.twb-mode-prototype .twb-prototype-overview+section .twb-empty-icon{width:36px;height:36px}.twb-mode-prototype .twb-home-goal textarea{width:100%;flex:1 0 100%;min-height:110px;padding:12px;resize:vertical}.twb-mode-prototype .twb-home-goal-actions{margin-inline-start:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.twb-home-secondary-body{display:grid;gap:12px;padding:12px}.twb-home-secondary[open]>.twb-home-history-summary{border-bottom:1px solid var(--twb-border)}.twb-role-summary>summary{cursor:pointer;padding:14px var(--twb-card-pad-x);font-weight:600}.twb-work-context-note{font-size:12px;padding:6px 2px}.twb-mode-prototype .twb-home .twb-home-intent-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 @container workbench (max-width:720px){.twb-mode-prototype .twb-home .twb-home-intent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.twb-mode-prototype .twb-home-goal-actions{width:100%}.twb-mode-prototype .twb-home-goal-actions button{flex:1 1 130px;min-height:44px}.twb-mode-prototype .twb-home-goal textarea{min-height:100px}}
 @container workbench (max-width:380px){.twb-mode-prototype .twb-home .twb-home-intent-grid{grid-template-columns:1fr}}
+
+/* No native conversation widget is mounted in the read-only evidence region. */
+.twb-progress-chat > section { min-width: 0; overflow-wrap: anywhere; overflow-y: auto; }
+.twb-progress-chat > section > button { min-height: 36px; max-width: 100%; border: 1px solid var(--progress-line); border-radius: 8px; background: var(--progress-bg); color: inherit; font: inherit; padding: 7px 12px; cursor: pointer; }
+.twb-progress-chat button:focus-visible { outline: 2px solid var(--twb-primary); outline-offset: 2px; }
+.twb-progress-evidence h3, .twb-progress-evidence h4 { margin-block: 12px 6px; font-size: 14px; font-weight: 600; }
+.twb-progress-evidence dl { margin: 8px 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; }
+.twb-progress-evidence dt { color: var(--progress-muted); }
+.twb-progress-evidence dd { margin: 0; min-width: 0; }
+.twb-progress-evidence article { border-block-start: 1px solid var(--progress-line); margin-block-start: 12px; padding-block-start: 8px; }
+.twb-progress-evidence ul { padding-inline-start: 18px; }
+.twb-progress-evidence p { margin-block: 6px; }
+
+/* The host can shrink a Work surface without shrinking the browser viewport. */
+@container workbench (max-width:1100px) {
+  .twb-progress, .twb-progress:has(.twb-progress-chat) { grid-template-columns: minmax(155px, 195px) minmax(0, 1fr); }
+  .twb-progress-chat { grid-column:2; border-inline-start:0; border-block-start:0; }
+}
+@container workbench (max-width:760px) {
+  .twb-progress, .twb-progress:has(.twb-progress-chat) { grid-template-columns: minmax(0, 1fr); }
+  .twb-progress-chat { grid-column:1; }
+  .twb-progress-list, .twb-progress-chat { padding:12px; }
+  .twb-progress-context .twb-switcher { width:100%; }
+}
+
+.twb-progress-list-switch { display:none; }
+@container workbench (max-width:1100px) {
+  .twb-progress[data-pane=list] .twb-progress-chat { display:none; }
+}
+@container workbench (max-width:720px) {
+  .twb-progress-list-switch { display:inline-flex; }
+  .twb-progress:has(.twb-progress-context) { grid-template-rows:auto minmax(0,1fr); }
+  .twb-progress-list { max-height:none; }
+  .twb-progress[data-pane=list] .twb-progress-board, .twb-progress[data-pane=list] .twb-progress-chat,
+  .twb-progress[data-pane=board] .twb-progress-list, .twb-progress[data-pane=chat] .twb-progress-list { display:none; }
+}
+
+.twb-execution-directory { border-block-start:1px solid var(--progress-line); margin-block-start:16px; padding-block-start:12px; min-width:0; }
+.twb-execution-directory h3 { margin:0 0 10px; font-size:14px; }
+.twb-execution-directory input,.twb-execution-directory select { box-sizing:border-box; width:100%; min-width:0; min-height:36px; margin-block-end:8px; padding:6px 8px; color:inherit; background:var(--progress-bg); border:1px solid var(--progress-line); border-radius:8px; font:inherit; }
+.twb-execution-directory ul { padding:0; margin:0; list-style:none; }
+.twb-execution-directory li button { width:100%; display:grid; gap:4px; padding:10px 0; text-align:start; border:0; border-block-end:1px solid var(--progress-line); background:none; color:inherit; font:inherit; overflow-wrap:anywhere; cursor:pointer; }
+.twb-execution-directory li button small { color:var(--progress-muted); }

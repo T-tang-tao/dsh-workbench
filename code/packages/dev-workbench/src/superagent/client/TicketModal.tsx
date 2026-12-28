@@ -19,11 +19,12 @@ function useSnapshot(store: SuperagentStore) {
 }
 
 /** 完整记录抽屉：看板只回答「下一步」，五个 tab 的细节都在这里。 */
-export function TicketModal({ store, services, ticketId, onClose }: {
+export function TicketModal({ store, services, ticketId, onClose, readOnlyExecution = false }: {
   store: SuperagentStore
   services: SuperagentServices
   ticketId: string
   onClose: () => void
+  readOnlyExecution?: boolean
 }) {
   const snap = useSnapshot(store)
   const [tab, setTab] = useState<'overview' | 'execution' | 'evidence' | 'permissions' | 'events'>('overview')
@@ -56,6 +57,7 @@ export function TicketModal({ store, services, ticketId, onClose }: {
             store={store}
             services={services}
             error={snap.error}
+            readOnlyExecution={readOnlyExecution}
           />
         )}
       </div>
@@ -63,7 +65,7 @@ export function TicketModal({ store, services, ticketId, onClose }: {
   )
 }
 
-function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, failReason, setFailReason, store, services, error }: {
+function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, failReason, setFailReason, store, services, error, readOnlyExecution }: {
   detail: TicketDetailView
   tab: 'overview' | 'execution' | 'evidence' | 'permissions' | 'events'
   setTab: (tab: 'overview' | 'execution' | 'evidence' | 'permissions' | 'events') => void
@@ -74,6 +76,7 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
   store: SuperagentStore
   services: SuperagentServices
   error?: string
+  readOnlyExecution: boolean
 }) {
   const { ticket } = detail
   const [pending, setPending] = useState<'start' | 'continue' | 'pause' | 'resume' | 'cancel'>()
@@ -173,7 +176,7 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
       </nav>
 
       {tab === 'overview' && <Overview detail={detail} decisionNote={decisionNote} setDecisionNote={setDecisionNote} failReason={failReason} setFailReason={setFailReason} store={store} error={error} />}
-      {tab === 'execution' && <Execution assignments={detail.assignments} sessions={detail.sessions} openSession={openSession} />}
+      {tab === 'execution' && <Execution assignments={detail.assignments} sessions={detail.sessions} openSession={openSession} readOnlyExecution={readOnlyExecution} />}
       {tab === 'evidence' && <Evidence reports={detail.reports} evalView={detail.eval} deliverables={detail.deliverables} reviews={detail.reviews} quality={detail.qualityHistory} />}
       {tab === 'permissions' && <Permissions policy={detail.policy} mandates={detail.mandates} approvals={detail.approvals} />}
       {tab === 'events' && <Events events={detail.events} />}
@@ -395,7 +398,7 @@ export function PlanSteps({ ticket }: { ticket: TicketView }) {
   )
 }
 
-function Execution({ assignments, sessions, openSession }: { assignments: AssignmentView[]; sessions: SessionView[]; openSession: (sessionId?: string) => void }) {
+function Execution({ assignments, sessions, openSession, readOnlyExecution }: { assignments: AssignmentView[]; sessions: SessionView[]; openSession: (sessionId?: string) => void; readOnlyExecution: boolean }) {
   if (assignments.length === 0) return <p className="sa-empty">尚未产生任务分配。</p>
   const bySession = new Map(sessions.map(item => [item.sessionId, item]))
   return (
@@ -426,7 +429,7 @@ function Execution({ assignments, sessions, openSession }: { assignments: Assign
                 {sessionId === assignment.currentSessionId && <em>当前</em>}
                 {/* 工作区修复失败的历史会话不再重试：明确标出，避免被当成还能接管。 */}
                 {record?.workspaceRepair && <em className="sa-session-broken" title={`工作区不可用：${record.workspaceRepair.reason}（${record.workspaceRepair.at}）`}>工作区不可用</em>}
-                <button className="sa-link" onClick={() => openSession(sessionId)}>打开会话</button>
+                <button className="sa-link" onClick={() => openSession(sessionId)}>{readOnlyExecution ? '查看执行记录' : '打开会话'}</button>
                 {record?.promptTrace
                   ? <PromptDispatchTrace trace={record.promptTrace} />
                   : <span className="sa-meta">未记录派发追溯</span>}
