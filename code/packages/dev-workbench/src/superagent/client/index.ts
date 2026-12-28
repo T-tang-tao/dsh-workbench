@@ -24,6 +24,7 @@ import { createAgentCenterService, type AgentCenterService } from './agentCenter
 import { taskHandoffMessage } from './draft.js'
 import { createWorkControlKickoff } from './workControlKickoff.js'
 import { controlBoardScope, resolveImmersiveConversationTarget, workProjectForSession } from './controlBoardScope.js'
+import type { WorkerEvidenceSource, WorkSessionDirectorySource } from './readonlyEvidence.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
@@ -508,10 +509,12 @@ export function apply(ctx: Context): void {
       type ImmersiveWorkBoardProps = {
         sessionId: string
         workId: string
-        open: (id: string) => void
+        open: (id: string, source?: WorkerEvidenceSource) => void
         onSelectTask?: (ticketId: string) => void
+        inspect?: (source: WorkerEvidenceSource, acId: string) => void
+        directory?: (source?: WorkSessionDirectorySource) => void
       }
-      const ImmersiveWorkBoard = ({ sessionId, workId, open, onSelectTask }: ImmersiveWorkBoardProps): React.ReactNode => {
+      const ImmersiveWorkBoard = ({ sessionId, workId, open, onSelectTask, inspect, directory }: ImmersiveWorkBoardProps): React.ReactNode => {
         const [isolatedStore] = React.useState(() => {
           const created = new SuperagentStore(scoped.remote.superagent, { isolated: true })
           created.setRealtime('polling')
@@ -521,6 +524,9 @@ export function apply(ctx: Context): void {
         const selectedTicketRef = React.useRef<string | undefined>(undefined)
         const openRef = React.useRef(open)
         openRef.current = open
+        const directoryRef = React.useRef(directory)
+        directoryRef.current = directory
+        const pendingDirectory = React.useRef<{ ticketId: string; sessionId: string } | undefined>(undefined)
         const onSelectTaskRef = React.useRef(onSelectTask)
         onSelectTaskRef.current = onSelectTask
 
@@ -529,6 +535,7 @@ export function apply(ctx: Context): void {
           return () => {
             activeRef.current = false
             selectedTicketRef.current = undefined
+            pendingDirectory.current = undefined
             isolatedStore.dispose()
           }
         }, [isolatedStore])
@@ -537,13 +544,18 @@ export function apply(ctx: Context): void {
           ...services,
           openConversation: (target: string): void => {
             if (!activeRef.current) return
+            pendingDirectory.current = undefined
             const allowed = resolveImmersiveConversationTarget({
               controllerSessionId: sessionId,
               targetSessionId: target,
               snapshot: isolatedStore.snapshot(),
               activeTicketId: selectedTicketRef.current,
             })
-            if (allowed) openRef.current(allowed)
+            if (!allowed) return
+            if (allowed === sessionId) { openRef.current(allowed); return }
+            const activeTicketId = selectedTicketRef.current ?? isolatedStore.snapshot().selectedTicketId
+            if (!activeTicketId) return
+            openRef.current(allowed, { activeTicketId, subscribe: isolatedStore.subscribe, snapshot: () => isolatedStore.snapshot() })
           },
           openBoardTab: (): void => {
             if (!activeRef.current) return
@@ -551,11 +563,33 @@ export function apply(ctx: Context): void {
           },
         }), [isolatedStore, sessionId])
 
+        const openDirectoryEntry = React.useCallback((ticketId: string, target: string): void => {
+          if (!activeRef.current || !ticketId || target === sessionId) return
+          const snapshot = isolatedStore.snapshot()
+          if (resolveImmersiveConversationTarget({ controllerSessionId: sessionId, targetSessionId: target, snapshot, activeTicketId: ticketId }) !== target) return
+          if (snapshot.selectedTicketId === ticketId && (selectedTicketRef.current === undefined || selectedTicketRef.current === ticketId)) {
+            openRef.current(target, { activeTicketId: ticketId, subscribe: isolatedStore.subscribe, snapshot: () => isolatedStore.snapshot() })
+            return
+          }
+          const request = { ticketId, sessionId: target }
+          pendingDirectory.current = request
+          void isolatedStore.select(ticketId).then(() => {
+            if (pendingDirectory.current === request && isolatedStore.snapshot().selectedTicketId !== ticketId) pendingDirectory.current = undefined
+          }).catch(() => { if (pendingDirectory.current === request) pendingDirectory.current = undefined })
+        }, [isolatedStore, sessionId])
+        React.useLayoutEffect(() => {
+          directoryRef.current?.({ subscribe: isolatedStore.subscribe, snapshot: () => isolatedStore.snapshot(), open: openDirectoryEntry })
+          return () => directoryRef.current?.(undefined)
+        }, [isolatedStore, openDirectoryEntry])
+
         const handleSelectTask = React.useCallback((ticketId: string): void => {
           if (!activeRef.current) return
           selectedTicketRef.current = ticketId
           onSelectTaskRef.current?.(ticketId)
-        }, [])
+          const pending = pendingDirectory.current
+          pendingDirectory.current = undefined
+          if (pending?.ticketId === ticketId) openDirectoryEntry(ticketId, pending.sessionId)
+        }, [openDirectoryEntry])
 
         return React.createElement(SuperagentBoard, {
           store: isolatedStore,
@@ -566,6 +600,11 @@ export function apply(ctx: Context): void {
           workDraftService: workControl,
           immersive: true,
           onSelectTask: handleSelectTask,
+          onInspectAcceptance: (ticketId, acId) => {
+            if (!activeRef.current || isolatedStore.snapshot().selectedTicketId !== ticketId ||
+                (selectedTicketRef.current !== undefined && selectedTicketRef.current !== ticketId)) return
+            inspect?.({ activeTicketId: ticketId, subscribe: isolatedStore.subscribe, snapshot: () => isolatedStore.snapshot() }, acId)
+          },
         })
       }
       progress.slots.inject('workbench.mode.progress', () => progress.slots.register({
@@ -577,7 +616,7 @@ export function apply(ctx: Context): void {
         preferredProject: () => preferredProject, rememberProject: projectId => { preferredProject = projectId },
         preferredWork: () => preferredWork, rememberWork: workId => { preferredWork = workId },
         renderConversation: () => renderSlot('workbench.mode.session', {}),
-        renderBoard: (sessionId, open, onSelectTask) => {
+        renderBoard: (sessionId, open, onSelectTask, inspect, directory) => {
           const scope = controlBoardScope(sessionId)
           if (!scope || scope.kind !== 'work') return null
           return React.createElement(ImmersiveWorkBoard, {
@@ -586,6 +625,8 @@ export function apply(ctx: Context): void {
             workId: scope.workId,
             open,
             onSelectTask,
+            inspect,
+            directory,
           })
         },
       })))

@@ -30,9 +30,10 @@ import { PulseEvents } from './fleet/PulseEvents.tsx'
 import { PulseHeader } from './fleet/PulseHeader.tsx'
 import { PulseTasks } from './fleet/PulseTasks.tsx'
 import { DeliveryCards, NarrativeBar } from './collabView.tsx'
+import { TaskResultSummary } from './TaskResultSummary.js'
 
 /** Right-side SuperAgent workspace: task list, current workflow and live context. */
-export function SuperagentBoard({ store, services, sessionId, workId, readWorkProject, workDraftService, immersive = false, onSelectTask }: {
+export function SuperagentBoard({ store, services, sessionId, workId, readWorkProject, workDraftService, immersive = false, onSelectTask, onInspectAcceptance }: {
   store: SuperagentStore
   services: SuperagentServices
   sessionId: string
@@ -41,6 +42,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
   readWorkProject?: (sessionId: string) => Promise<string | undefined>
   workDraftService?: { scenarioDraft(workId: string): Promise<WorkScenarioDraft | null>; confirmScenarioDraft(workId: string, draftId: string): Promise<{ ticketId: string }> }
   onSelectTask?: (ticketId: string) => void
+  onInspectAcceptance?: (ticketId: string, acId: string) => void
 }) {
   const snap = useSyncExternalStore(store.subscribe, () => store.snapshot())
   const [modal, setModal] = useState<string>()
@@ -486,6 +488,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
       task={task}
       act={act}
       hidePrimary={!immersive && traceOpen && Boolean(nextStageNode(task))}
+      readOnlyExecution={immersive}
       onLocate={() => {
         const card = mainRef.current?.querySelector<HTMLElement>('.sa-node.next')
         // 减少动态效果模式下退回瞬时滚动，不强行播放平滑动画。
@@ -676,6 +679,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
                   onSelect={() => setModal(task.ticket.ticketId)}
                 />
               </section>
+              {immersive && <TaskResultSummary task={task} detail={fleetDetail(store, task.ticket.ticketId)} onInspect={onInspectAcceptance ? acId => { if (liveBoardScopeReady() && lastObservedTaskRef.current?.ticketId === task.ticket.ticketId) onInspectAcceptance(task.ticket.ticketId, acId) } : undefined} />}
               {immersive && task.nextAction.kind !== 'none' && taskActions}
 
               <section className="sa-trace">
@@ -757,7 +761,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
                 )}
                 <div className="sa-recent-actions">
                   <button className="sa-text-btn" onClick={openDrawer}>补充或调整上下文</button>
-                  <button className="sa-text-btn" onClick={() => openExecution(task)}>查看执行会话</button>
+                  <button className="sa-text-btn" onClick={() => openExecution(task)}>{immersive ? '查看执行记录' : '查看执行会话'}</button>
                   <button className="sa-text-btn" onClick={() => setModal(task.ticket.ticketId)}>完整记录</button>
                 </div>
               </section>
@@ -775,7 +779,11 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
         </dialog>
       )}
       {activeDialog === 'context' && task && <ContextDrawer store={store} task={task} onClose={closeDialog} />}
-      {modal && <TicketModal store={store} services={services} ticketId={modal} onClose={() => setModal(undefined)} />}
+      {modal && <TicketModal store={store} services={immersive ? { ...services, openConversation: target => {
+        if (!liveBoardScopeReady() || modal !== activeTicketId || !target) return
+        setModal(undefined)
+        openWorkerConversation(target, modal)
+      } } : services} ticketId={modal} readOnlyExecution={immersive} onClose={() => setModal(undefined)} />}
       {activeDialog === 'policy' && (
         <PolicyDialog
           policy={snap.policy}
@@ -1431,10 +1439,11 @@ export function PolicyDialog({
  * 图收起或图上没有可点的下一步时，这里顶上主按钮兜底，避免入口消失。
  * 其余动作（补充上下文 / 看执行会话 / 完整记录）始终留在这里。
  */
-export function TaskActions({ task, act, hidePrimary, onLocate, onProvide, onOpenConversation, onOpenRecord }: {
+export function TaskActions({ task, act, hidePrimary, readOnlyExecution = false, onLocate, onProvide, onOpenConversation, onOpenRecord }: {
   task: TaskWorkflow
   act: (action: NextAction['kind']) => Promise<string | undefined>
   hidePrimary?: boolean
+  readOnlyExecution?: boolean
   onLocate?: () => void
   onProvide: () => void
   onOpenConversation: () => void
@@ -1469,7 +1478,7 @@ export function TaskActions({ task, act, hidePrimary, onLocate, onProvide, onOpe
         )}
       </div>
       <div className="sa-next-actions">
-        {!hidePrimary && (
+        {!hidePrimary && (!readOnlyExecution || !waiting) && (
           <button
             className={`sa-btn ${waiting ? '' : 'primary'}`}
             disabled={waiting || pending}
@@ -1478,11 +1487,11 @@ export function TaskActions({ task, act, hidePrimary, onLocate, onProvide, onOpe
             {pending ? '处理中…' : ctaLabelForKind(task.nextAction.kind, task.nextAction.label)}
           </button>
         )}
-        {['BLOCKED', 'FAILED'].includes(task.ticket.status) && (
+        {['BLOCKED', 'FAILED'].includes(task.ticket.status) && (!readOnlyExecution || task.nextAction.kind !== 'provide-context') && (
           <button className="sa-btn" onClick={onProvide}>补充上下文</button>
         )}
-        <button className="sa-btn" onClick={onOpenConversation}>看执行会话</button>
-        <button className="sa-text-btn" onClick={onOpenRecord}>完整记录</button>
+        {(!readOnlyExecution || task.nodes.some(node => Boolean(node.sessionId))) && <button className="sa-btn" onClick={onOpenConversation}>{readOnlyExecution ? '查看执行记录' : '看执行会话'}</button>}
+        {!readOnlyExecution && <button className="sa-text-btn" onClick={onOpenRecord}>完整记录</button>}
       </div>
       {failed && (
         <p className="sa-next-error" role="alert">
