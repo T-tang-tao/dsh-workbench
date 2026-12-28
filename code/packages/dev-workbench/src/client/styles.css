@@ -3286,3 +3286,5 @@ html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; i
 .twb-attention-actions { display:grid; gap:4px; flex:none; }
 .twb-attention-actions button[aria-disabled=true] { opacity:.6; cursor:default; }
 .twb-deferred-attention { padding:10px var(--twb-card-pad-x); }
+
+.twb-mode-init-chat > .twb-init-history-note { flex:0 0 auto; color:var(--twb-muted); font-size:12px; padding:0 12px; margin:8px 0; }

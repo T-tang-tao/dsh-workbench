@@ -27,13 +27,23 @@ function FixedChatConversationView(props: SlotProps) {
 }
 
 /** 会话内容工厂：根据会话生命周期选择 hero / settling / active 形态。 */
-export function ConversationSlotPanel(props: {
+type ConversationSlotPanelProps = {
   sessionId: string
   useSession: SessionHook
   useConversation: SessionHook
   useSessions: SessionHook
   renderFactorySlot: RenderFactorySlot
-}) {
+  readOnly?: boolean
+  renderSlot?: RenderSlot
+}
+
+/** Terminal init uses the public transcript slot, never the composer factory. */
+export function ConversationSlotPanel(props: ConversationSlotPanelProps) {
+  if (props.readOnly) return <>{props.renderSlot?.('conversation.session', { view: 'chat' })}</>
+  return <EditableConversationSlotPanel {...props} />
+}
+
+function EditableConversationSlotPanel(props: ConversationSlotPanelProps) {
   const session = props.useSession(value => value)
   const conversation = props.useConversation(value => value)
   const active = conversation.activeTargets.size > 0 || (!session.blank && !session.awaitingFirstTurn) || session.running

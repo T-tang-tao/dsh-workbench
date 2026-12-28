@@ -42,7 +42,14 @@ export interface PendingFileCleanup { workspaceRoot: string; projectId: string; 
 /** 建项弹窗第一屏只选来源；名称、ID 与技术栈由 Agent 在会话里与用户确认。 */
 export interface ProjectDialog { mode: 'init' | 'remove'; source: ProjectInitSource; brief: string; name: string; id: string; path: string; remoteUrl: string; branch: string; assetsDir: string; scan?: ProjectInitSourceScan; error: string; deleteFiles: boolean; projectId?: string; repository?: ProjectInitRepository | null; repositories?: GithubRepository[]; repositoriesError?: string; codeSource?: 'github' | 'paste' | 'local' | 'remote-only'; assetSource?: 'skeleton' | 'clone' | 'local' | 'preserve'; assetRemoteUrl?: string; assetBranch?: string; gitTopology?: ProjectGitTopology }
 /** 建项会话：原生会话与右栏初始化面板共享同一个 initId；工作区用于阻止跨工作区误恢复。 */
-export interface ProjectInitSession { initId: string; sessionId: string; workspaceRoot: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; error: string; executing: boolean; planInvalidated: boolean; planEdits?: ProjectInitDraft; planEditsDirty: boolean; repositoryNameWithOwner?: string; assetRemoteUrl?: string; assetBranch?: string; gitTopology?: ProjectGitTopology }
+export interface ProjectInitSession { initId: string; sessionId: string; workspaceRoot: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; newlyStarted?: boolean; error: string; executing: boolean; planInvalidated: boolean; planEdits?: ProjectInitDraft; planEditsDirty: boolean; repositoryNameWithOwner?: string; assetRemoteUrl?: string; assetBranch?: string; gitTopology?: ProjectGitTopology }
+/** Unknown restored, failed, canceled, interrupted and completed sessions are view-only. */
+export function canComposeProjectInitialization(session: Pick<ProjectInitSession,'initId'|'status'|'newlyStarted'|'error'>): boolean {
+  if (session.error) return false
+  if (!session.status) return session.newlyStarted === true
+  return session.status.initId === session.initId && session.status.state === 'prepared' && !session.status.cancelRequested
+}
+
 export interface WorkbenchState {
   workspace?: WorkspaceView; project?: ProjectView; assets?: AssetView; filters: Filters
   collection?: CollectionSnapshot; selected: string[]; selection: RunRequest['selection']; rerun: string; runPlan?: { id: string; name: string }; preview?: CommandView
@@ -412,7 +419,7 @@ export class WorkbenchStore {
   }
   /** 记录建项会话：原生会话与右栏面板共用同一个 initId，并按 sessionId 保存刷新恢复所需的上下文。 */  startProjectInitSession(input: ProjectInitContext): void {
     persistProjectInitContext(input)
-    this.patch({ projectInit: { ...input, status: undefined, error: "", executing: false, planInvalidated: false, planEditsDirty: false }, projectDialog: undefined })
+    this.patch({ projectInit: { ...input, status: undefined, newlyStarted: true, error: "", executing: false, planInvalidated: false, planEditsDirty: false }, projectDialog: undefined })
     this.projectInitOpener?.(input.sessionId)
   }
   /** 判断右栏所属会话是否有可恢复记录；读取本身不改 store，供首帧选择加载态或空状态。 */
