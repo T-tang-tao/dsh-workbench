@@ -382,6 +382,35 @@ describe('review policy wiring', () => {
     expect(repo.assignments(confirmed.ticketId)).toHaveLength(0)
   })
 
+  it('serializes kickoff reservations across windows and keeps unknown outcomes after restart', async () => {
+    const workId = '00000000-0000-4000-8000-000000000269'
+    const sessionId = Runtime.workSessionId(workId)
+    const repo = store()
+    const identity: SessionIdentity = {
+      sessionId, ticketId: '', assignmentId: '', agentId: 'agent-orchestrator', role: 'orchestrator',
+      preset: 'workbench-orchestrator', workId, projectIds: [], workbenchScope: { workspaceRoot: '/w', projects: [] },
+    }
+    const restart = () => makeService(repo, undefined, new Map([[sessionId, identity]]), {
+      context: async () => ({ workId, title: '设计', goal: '设计', status: 'draft', revision: 1, archived: false,
+        workspaceRoot: '/w', workbenchWorkspaceRoot: '/w', projectIds: [], projects: [], missingProjectIds: [] }),
+      bind: async () => undefined,
+    })
+    const service = restart()
+    const input = { workId, sessionId, requestId: 'a', status: 'unknown' as const }
+    const results = await Promise.all([service.recordWorkKickoff(input), service.recordWorkKickoff(input)])
+    expect(results.filter(result => result.send)).toHaveLength(1)
+    const fresh = restart()
+    await expect(fresh.recordWorkKickoff({ ...input, requestId: 'b' })).resolves.toMatchObject({ send: false, status: 'unknown' })
+    await expect(fresh.recordWorkKickoff({ ...input, sessionId: 'other' })).rejects.toThrow()
+    await expect(fresh.recordWorkKickoff({ ...input, workId: 'other' })).rejects.toThrow()
+    await expect(fresh.recordWorkKickoff({ ...input, status: 'accepted', requestId: 'b' })).rejects.toThrow()
+    await fresh.recordWorkKickoff({ ...input, status: 'accepted' })
+    await expect(restart().recordWorkKickoff(input)).resolves.toMatchObject({ send: false, status: 'accepted' })
+    await expect(fresh.recordWorkKickoff({ ...input, status: 'refused' })).rejects.toThrow()
+    identity.workbenchScope!.workspaceRoot = '/other'
+    await expect(fresh.recordWorkKickoff(input)).rejects.toThrow()
+  })
+
   it('creates a Ticket from the stored Work entry and source, and rejects an Agent override', async () => {
     const repo = store()
     await seedAgents(repo)

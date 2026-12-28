@@ -309,8 +309,8 @@ private async withProjectLock<T>(projectRoot: string, action: () => Promise<T>):
 
 - 启动时扫描每个项目 bucket 的 `leases/*`：
   - 有记录且 `status = 'leased'`：按 §7 的 Recovery 规则处理，不直接删除；
-  - 有记录但已 `released`/`failed`：删除残留目录；
-  - 无记录的目录：视为“创建后未落库”的孤儿，删除并追加 `isolation.orphan-cleaned`。
+  - 有记录但已 `released`/`failed`：核对持久化报告与数据路径，只移除明确归属的空目录；保留失败留存、产出、工作树及未知内容；
+  - 无本 Store 记录的目录：可能属于其他 Host/配置或正在创建，保留待核验，不将未知视为可删除。
 - 删除前校验路径仍在隔离根内，复用 `assertPathWithin()`。
 - 孤儿清理可重复执行，结果一致。
 

@@ -1,3 +1,5 @@
+import { redactEvidenceText } from '../../../../shared/evidence-redaction.ts'
+import { useDecisionEvidence } from '../../../../superagent/client/DecisionEvidence.tsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { Bot, Check, MessageSquare, Package, Pause, Play, RefreshCw, RotateCcw, ShieldCheck, Square, TriangleAlert, Users } from 'lucide-react'
 import type {
@@ -20,7 +22,7 @@ import {
  * 写操作只调用页面 store 的 action/retry/startReview/decide/approve，不本地改状态；
  * 历史记录只读，隐藏全部写操作。
  */
-export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionError, onOpenSession, onAction, onRetry, onConfirmHandoff, onStartReview, onDecide, onApprove, onRefresh, onOpenArtifacts, onClearActionError }: {
+export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionError, onOpenSession, onAction, onRetry, onConfirmHandoff, onStartReview, pendingDecision, onDecide, onApprove, onRefresh, onOpenArtifacts, onClearActionError }: {
   detail: TicketDetailView
   task: TaskWorkflow
   pod: TicketPodView
@@ -32,15 +34,17 @@ export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionEr
   onRetry: (mode: RetryMode) => void
   onConfirmHandoff?: (input: VersionHandoffInput) => void
   onStartReview: (target: ReviewTargetKind) => void
-  onDecide: (decision: Decision, note: string) => void
+  pendingDecision?: import('../../../../superagent/client/human-decision.ts').PendingTicketDecision
+  onDecide: (decision: Decision, note: string, replay?: boolean) => void
   onApprove: (approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket') => void
   onRefresh: () => void
   onOpenArtifacts?: () => void
   onClearActionError?: () => void
 }): React.ReactElement {
   const ticket = detail.ticket
+  const review = useDecisionEvidence(detail, pendingDecision)
   const acceptance = acceptanceSummary(ticket)
-  const approvals = isHistory ? [] : pendingApprovalsOf(detail)
+  const approvals = isHistory ? [] : [...pendingApprovalsOf(detail), ...detail.approvals.filter(item => item.decisionComplete === false)]
   const events = eventFeed(task, detail).slice(0, 5)
   const evidenceCount = detail.reports.reduce((sum, report) => sum + report.evidence.length, 0)
   const acceptanceRef = useRef<HTMLDivElement>(null)
@@ -152,19 +156,22 @@ export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionEr
     {approvals.length > 0 && <Block title={`待审批 ${approvals.length} 项`}>
       <div className="twb-ac-approvals">{approvals.map(approval => {
         const approvalBusy = busy === `${ticket.ticketId}:approval:${approval.approvalId}`
+        const git = approval.operation.startsWith('git:')
         return <div className="twb-ac-approval" key={approval.approvalId}>
           <div>
-            <strong>{approval.tool} · {approval.operation}</strong>
-            <p>{approval.reason || '未填写申请原因'}</p>
+            <strong>{approval.tool} · {redactEvidenceText(approval.operation)}</strong>
+            <p>{redactEvidenceText(approval.reason || '未填写申请原因')}</p>
             <p className="twb-ac-muted">{label(APPROVAL_STATUS_LABEL, approval.status)} · {time(approval.createdAt)}{approval.sessionId ? ` · 会话 ${approval.sessionId}` : ''}</p>
           </div>
-          <p className="twb-ac-muted">一次仅批准当前请求。会话授权可持续到该会话结束，任务授权可跨会话用于此任务，请按最小范围选择。</p>
+          {approval.decisionComplete === false
+            ? <button type="button" disabled={anyBusy} onClick={() => onApprove(approval.approvalId, approval.status === 'approved', approval.requestedScope ?? 'once')}>核对原审批并补记回执</button>
+            : <>
           <div className="twb-ac-approval-actions">
             <button type="button" disabled={anyBusy} aria-busy={approvalBusy || undefined} onClick={() => onApprove(approval.approvalId, true, 'once')}>{approvalBusy ? '处理中…' : '批准一次'}</button>
-            <button type="button" disabled={anyBusy || !approval.sessionId} onClick={() => onApprove(approval.approvalId, true, 'session')}>批准本会话</button>
-            <button type="button" disabled={anyBusy} onClick={() => onApprove(approval.approvalId, true, 'ticket')}>批准本任务</button>
+            {!git && <><button type="button" disabled={anyBusy || !approval.sessionId} onClick={() => onApprove(approval.approvalId, true, 'session')}>批准本会话</button>
+            <button type="button" disabled={anyBusy} onClick={() => onApprove(approval.approvalId, true, 'ticket')}>批准本任务</button></>}
             <button type="button" className="twb-danger" disabled={anyBusy} onClick={() => onApprove(approval.approvalId, false, 'once')}>拒绝</button>
-          </div>
+          </div></>}
         </div>
       })}</div>
     </Block>}
@@ -189,6 +196,10 @@ export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionEr
       </div>
       {writable && ticket.status === 'REVIEW' && <div className="twb-ac-decide" aria-label="验收决定">
         <strong>验收决定</strong>
+        {review.evidence}
+        {pendingDecision?.state === 'unknown-error' && <button type="button" disabled={anyBusy}
+          onClick={() => onDecide(pendingDecision.input.decision, pendingDecision.input.note ?? '', true)}>
+          重试原决定（版本 {pendingDecision.input.expectedRevision}）</button>}
         <label className="twb-ac-note">
           <span>备注（选择「不完整」或「不通过」时必填）</span>
           <textarea value={note} rows={3} placeholder="说明依据、缺口或退回原因" onChange={event => setNote(event.target.value)} />
@@ -203,13 +214,13 @@ export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionEr
             type="button"
             key={item.value}
             className={item.value === 'PASS' ? 'twb-primary' : item.value === 'FAIL' ? 'twb-danger' : undefined}
-            disabled={anyBusy || (!!item.needNote && !note.trim())}
+            disabled={anyBusy || review.locked || (item.value === 'PASS' && review.passBlocked) || (!!item.needNote && !note.trim())}
             title={item.needNote && !note.trim() ? '该决定必须填写备注' : undefined}
             aria-busy={busy === keyOf('decide') || undefined}
             onClick={() => onDecide(item.value, note.trim())}
           >{busy === keyOf('decide') ? '提交中…' : item.text}</button>)}
         </div>
-        <p className="twb-ac-muted">不通过会退回执行；不完整/不通过必须写清缺口，Host 负责状态流转。</p>
+
       </div>}
     </Block>
 

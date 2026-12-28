@@ -130,24 +130,34 @@ describe('Agent Center service', () => {
 
 describe('Agent Center service action forwarding', () => {
   const calls: string[] = []
+  const decisionContext = { ticketId: 't1', projectId: 'p1', projectRoot: 'H:/p1', status: 'REVIEW',
+    stage: 'testing', revision: 7, policyRevision: 1, contextHash: 'c'.repeat(64) } as const
+  const review = { ...detail('t1'), ticket: { ...ticketView('t1'), ...decisionContext }, decisionContext }
   const service = createAgentCenterService(api({
     startTicket: async (ticketId: string) => { calls.push(`start:${ticketId}`); return ok(ticketView(ticketId)) },
     pauseTicket: async (ticketId: string) => { calls.push(`pause:${ticketId}`); return ok(ticketView(ticketId)) },
     retryTicket: async (ticketId: string, mode: string) => { calls.push(`retry:${ticketId}:${mode}`); return ok(ticketView(ticketId)) },
     startReview: async (ticketId: string, targetKind: string) => { calls.push(`review:${ticketId}:${targetKind}`); return ok(detail(ticketId)) },
-    decideTicket: async (ticketId: string, decision: string, note: string) => { calls.push(`decide:${ticketId}:${decision}:${note}`); return ok(ticketView(ticketId)) },
-    decideApproval: async (approvalId: string, approve: boolean, scope: string, decidedBy: string) => {
-      calls.push(`approve:${approvalId}:${approve}:${scope}:${decidedBy}`)
+    decideTicketV2: async input => {
+      calls.push(`decide:${input.ticketId}:${input.decision}:${input.note}`)
+      return ok({
+        ticket: { ...review.ticket, revision: 8 },
+        receipt: { decidedBy: 'owner', ...review.decisionContext, ...input, revisionBefore: 7, resultRevision: 8,
+          stageBefore: 'testing', resultStage: 'testing', resultStatus: 'REVIEW', decidedAt: '2026-12-28T00:00:00Z' },
+      })
+    },
+    decideApprovalV2: async (ticketId, approvalId, approve, scope) => {
+      calls.push(`approve:${approvalId}:${approve}:${scope}:${ticketId}`)
       return ok(detail('t1'))
     },
   }), store, services)
 
-  it('forwards every human action to the existing Remote and keeps the approval identity as ui', async () => {
+  it('forwards every human action to the existing Remote without supplying a decision identity', async () => {
     await service.action('t1', 'pause')
     await service.action('t1', 'start')
     await service.retry('t1', 'reassign')
     await service.startReview('t1', 'code')
-    await service.decide('t1', 'NEEDS_REVIEW', '缺证据')
+    await service.decide(review, 'NEEDS_REVIEW', '缺证据')
     await service.approve('t1', 'AP-1', true, 'session')
     expect(calls).toEqual([
       'pause:t1',
@@ -155,7 +165,7 @@ describe('Agent Center service action forwarding', () => {
       'retry:t1:reassign',
       'review:t1:code',
       'decide:t1:NEEDS_REVIEW:缺证据',
-      'approve:AP-1:true:session:ui',
+      'approve:AP-1:true:session:t1',
     ])
   })
 })

@@ -117,6 +117,24 @@ const pullRequestSchema = z.object({
   mergedRequirementVersions:z.array(requirementVersionBindingSchema).optional(),
 })
 
+const humanDecisionReceiptSchema = z.object({
+  decidedBy: z.literal('owner').optional(),
+  requestId: z.string().min(1).max(128),
+  ticketId: z.string().min(1),
+  projectId: z.string().min(1),
+  projectRoot: z.string().min(1),
+  contextHash: z.string().regex(/^[a-f0-9]{64}$/),
+  decision: decisionSchema,
+  stageBefore: stageNameSchema,
+  revisionBefore: z.number().int().nonnegative(),
+  resultStage: stageNameSchema,
+  resultRevision: z.number().int().nonnegative(),
+  resultStatus: ticketStatusSchema,
+  decidedAt: z.string().min(1),
+  intentHash: z.string().regex(/^[a-f0-9]{64}$/),
+  eventMessage: z.string().min(1),
+})
+
 export const ticketSchema = z.object({
   ticketId: z.string(),
   projectId: z.string(),
@@ -208,9 +226,12 @@ export const ticketSchema = z.object({
   pullRequest: pullRequestSchema.optional(),
   /** 停止未确认时面向 Run Center 的汇总；Ticket 主状态仍按原语义写入。 */
   quarantine: quarantineSummarySchema.optional(),
+  /** Persisted human decision receipts; legacy tickets without it remain readable. */
+  humanDecisionReceipts: z.array(humanDecisionReceiptSchema).optional(),
 })
 
 export type PullRequestRecord = z.infer<typeof pullRequestSchema>
+export type HumanDecisionReceiptRecord = z.infer<typeof humanDecisionReceiptSchema>
 
 const scenarioExecutionSchema = z.object({
   planFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
@@ -542,6 +563,9 @@ export const approvalSchema = z.object({
   createdAt: z.string(),
   decidedAt: z.string().optional(),
   decidedBy: z.string().optional(),
+  decisionRequestId: z.string().min(1).max(128).optional(),
+  requestedScope: z.enum(['once', 'session', 'ticket']).optional(),
+  decisionComplete: z.boolean().optional(),
 })
 
 export const deliverableSchema = z.object({
