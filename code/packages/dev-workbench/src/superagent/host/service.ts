@@ -29,7 +29,7 @@ import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, sameIntegrationTa
 import { autoAction, decideNext, findingsFingerprint, type DecisionKind } from './autonomy.ts'
 import { promotionBlockers } from './promotion.ts'
 import { boardStats, stageProgress } from './board.ts'
-import { attachNeedsRefresh, contextOf, importedStagesFor, mergeImportedStages, nextActionFor, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
+import { attachNeedsRefresh, contextOf, importedStagesFor, mergeImportedStages, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
 import { buildTaskWorkflow } from './workflow.ts'
 import { assertUpgradedWorkflow, FULL_STAGES, resolveWorkflowRoute } from './workflow-route.ts'
 import { adaptDefaultCompositionPlan, COMPOSITION_RESOLVER_VERSION, resolveCompositionPreview, resolveCompositionRoute } from './composition-preview.ts'
@@ -85,6 +85,7 @@ function codedError(code: string, message: string): Error {
 }
 /** Assignment 角色 → 中文，与客户端 PLAN_ROLE_LABEL 同义；host 侧不复用客户端词表。 */
 const PLAN_ROLE_LABEL: Record<PlanRole, string> = { execute: '执行', review: '审核', test: '测试', deliver: '交付' }
+const NO_NEXT_ACTION: NextAction = { kind: 'none', label: '暂不需要人工动作' }
 
 export const DEFAULT_PROJECT_POLICY: Omit<ProjectPolicy, 'autonomy' | 'maxAttempts' | 'revision'> = {
   requirementReviewMode: 'automatic',
@@ -540,13 +541,17 @@ export class SuperagentService {
     return this.projectPolicy(projectId).autonomy
   }
 
+  private ticketInProjectScope(ticket: TicketRecord, project: WorkbenchProject): boolean {
+    return ticket.projectId === project.id && sameWorkbenchPath(ticket.projectRoot, project.projectRoot)
+  }
+
   /**
    * 项目看板。`summary=true` 时省略 `tasks`（总览只需要统计/当前项，不传每个 Ticket 的节点/边/attempts）。
    * 完整模式与摘要模式共用同一份 Ticket 快照，口径不因读取方式不同而改变。
    */
   async board(projectId: string, summary = false): Promise<BoardView> {
     const project = await this.requireProject(projectId)
-    const raw = this.store.tickets().filter(ticket => ticket.projectId === projectId)
+    const raw = this.store.tickets().filter(ticket => this.ticketInProjectScope(ticket, project))
     const queue = raw
       .filter(ticket => (ticket.status === 'READY' || ticket.status === 'REVIEW' || ticket.status === 'BLOCKED' && ticket.queuedRetry) && ticket.queuedAt)
       .sort((left, right) => (left.queuedAt ?? '').localeCompare(right.queuedAt ?? ''))
@@ -575,7 +580,7 @@ export class SuperagentService {
     const updatedAt = raw.reduce((latest, ticket) => ticket.updatedAt > latest ? ticket.updatedAt : latest, '')
     return {
       project: { id: project.id, name: project.name, projectRoot: project.projectRoot },
-      autonomy: this.projectAutonomy(projectId),
+      autonomy: this.projectAutonomy(project.id),
       tickets,
       stats,
       health: {
@@ -678,16 +683,23 @@ export class SuperagentService {
 
   async workflow(projectId: string, ticketId?: string): Promise<ProjectWorkflow> {
     const project = await this.requireProject(projectId)
-    const tickets = ticketId
-      ? [this.mustTicket(ticketId)]
-      : this.store.tickets().filter(ticket => ticket.projectId === projectId)
+    let tickets: TicketRecord[]
+    if (ticketId) {
+      const ticket = this.store.ticket(ticketId)
+      if (!ticket || (ticket.creationReceipt && !ticket.creationReceipt.complete) || !this.ticketInProjectScope(ticket, project)) {
+        throw new Error('任务单不存在或不属于当前项目，拒绝读取')
+      }
+      tickets = [ticket]
+    } else {
+      tickets = this.store.tickets().filter(ticket => this.ticketInProjectScope(ticket, project))
+    }
     const tasks = tickets
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
       .map(ticket => this.taskWorkflow(ticket))
     return {
       project: { id: project.id, name: project.name, projectRoot: project.projectRoot },
       tasks,
-      autonomy: this.projectAutonomy(projectId),
+      autonomy: this.projectAutonomy(project.id),
       orchestratorSessionId: Runtime.orchestratorSessionId(project.id, project.projectRoot),
       revision: tickets.reduce((max, ticket) => Math.max(max, ticket.revision), 0),
       updatedAt: tickets.reduce((latest, ticket) => ticket.updatedAt > latest ? ticket.updatedAt : latest, ''),
@@ -695,14 +707,15 @@ export class SuperagentService {
   }
 
   private taskWorkflow(ticket: TicketRecord): TaskWorkflow {
+    const view = this.view(ticket)
     const projected = projectExecutionState(ticket)
     const context = contextOf(projected)
     const pending = this.store.approvals(projected.ticketId).filter(item => item.status === 'pending').length
     const gate = this.latestGate(projected)
-    const nextAction = nextActionFor(projected, context, { pendingApprovals: pending, gate })
+    const nextAction = view.nextAction ?? NO_NEXT_ACTION
     return buildTaskWorkflow({
       ticket: projected,
-      view: this.view(ticket),
+      view,
       context,
       nextAction,
       pendingApprovals: pending,
@@ -4226,28 +4239,52 @@ export class SuperagentService {
    * 正文带状态版本，便于主控区分这条汇报对应的状态，而不是拿旧汇报描述当前。
    */
   private async relay(ticket: TicketRecord, report: ReportRecord, evalRecord: EvalRecord, assignment: AssignmentRecord): Promise<void> {
-    const sessionId = Runtime.orchestratorSessionId(ticket.projectId, ticket.projectRoot)
-    if (!this.policy.identity(sessionId)) return
-    const waiting = this.store.approvals(ticket.ticketId).filter(item => item.status === 'pending').length
-    const action = nextActionFor(ticket, contextOf(ticket), { pendingApprovals: waiting })
+    const before = this.store.ticket(ticket.ticketId)
+    if (!before || (before.creationReceipt && !before.creationReceipt.complete)) return
+    if (
+      report.ticketId !== before.ticketId
+      || evalRecord.ticketId !== before.ticketId
+      || assignment.ticketId !== before.ticketId
+      || report.assignmentId !== assignment.assignmentId
+      || evalRecord.assignmentId !== assignment.assignmentId
+      || (evalRecord.stage && assignment.stage && evalRecord.stage !== assignment.stage)
+    ) return
+    const project = await this.requireProject(before.projectId).catch(() => undefined)
+    const current = this.store.ticket(ticket.ticketId)
+    if (
+      !project
+      || !current
+      || (current.creationReceipt && !current.creationReceipt.complete)
+      || !this.ticketInProjectScope(current, project)
+      || !this.ticketInProjectScope(ticket, project)
+    ) return
+    const sessionId = Runtime.orchestratorSessionId(project.id, project.projectRoot)
+    const identity = this.policy.identity(sessionId)
+    if (!identity || (identity.projectIds && !identity.projectIds.includes(project.id))) return
+    const reportStage = assignment.stage ?? evalRecord.stage
+    const view = this.view(current)
+    const action = view.nextAction ?? NO_NEXT_ACTION
     const nextStep = action.kind === 'none' || action.kind === 'wait' ? '暂不需要人工动作' : action.label
     const lines = [
-      `[Ticket ${ticket.ticketId}] ${stageLabel(ticket.stage)}阶段执行汇报`,
-      `任务状态：${ticket.status} · revision ${ticket.revision}`,
+      `[Ticket ${view.ticketId}] ${stageLabel(reportStage)}阶段执行汇报`,
+      `汇报阶段：${stageLabel(reportStage)}（${reportStage}）`,
       `Assignment：${assignment.assignmentId}（${PLAN_ROLE_LABEL[assignment.role ?? 'execute']} · 第 ${assignment.attempt} 次）`,
       `Eval：${evalRecord.gate} · ${evalRecord.summary}`,
-      ticket.blockedReason ? `阻塞原因：${ticket.blockedReason}` : undefined,
       `汇报摘要：${report.summary}`,
       report.deliverables.length > 0 ? `产物：${report.deliverables.join('、')}` : undefined,
       report.unresolved.length > 0 ? `未解决：${report.unresolved.join('；')}` : undefined,
+      '--- 当前任务状态（以最新持久化状态为准） ---',
+      `当前阶段：${stageLabel(view.stage)}（${view.stage}）`,
+      `任务状态：${view.status} · revision ${view.revision}`,
+      view.blockedReason ? `阻塞原因：${view.blockedReason}` : undefined,
       `需要你处理：${nextStep}`,
-      `状态版本：revision ${ticket.revision} · ${ticket.updatedAt}`,
+      `状态版本：revision ${view.revision} · ${view.updatedAt}`,
     ].filter((line): line is string => Boolean(line))
-    await this.deliver(ticket.ticketId, sessionId, lines.join('\n'), {
-      ticketId: ticket.ticketId,
+    await this.deliver(view.ticketId, sessionId, lines.join('\n'), {
+      ticketId: view.ticketId,
       assignmentId: assignment.assignmentId,
       form: 'relay',
-      id: `sa:report:${ticket.ticketId}:${Date.now().toString(36)}`,
+      id: `sa:report:${view.ticketId}:${Date.now().toString(36)}`,
     })
   }
 

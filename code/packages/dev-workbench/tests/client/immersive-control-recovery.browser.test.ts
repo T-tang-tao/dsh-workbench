@@ -240,6 +240,7 @@ it.skipIf(!existsSync(browser))('clears and releases old worker on immersive tas
       const ORCH = 'sa-orchestrator-P'
       const W1 = 'exec-worker-1'
       const W2 = 'exec-worker-2'
+      const W3 = 'exec-worker-3'
       const makeTask = (ticketId, title, sessionId) => ({
         ticket: {
           ticketId,
@@ -321,26 +322,50 @@ it.skipIf(!existsSync(browser))('clears and releases old worker on immersive tas
       let selectedTicketId = 'T-1'
       let pendingSelectResolve = null
       let holdSelect = false
+      let scopeReady = true
+      let workspaceRoot = '/repo'
+      let projectRoot = '/repo'
+      let resolvedWorkProject = 'P'
+      let forcedConnects = 0
+      const selectProjectCalls = []
+      const readWorkProject = () => Promise.resolve(resolvedWorkProject)
       const makeSnap = () => ({
         projectId: 'P',
         selectedTicketId,
         realtime: 'polling',
         loading: false,
         creating: false,
-        tickets: taskList.map(task => task.ticket),
+        tickets: scopeReady ? taskList.map(task => task.ticket) : [],
         contextItems: [],
-        workspace: { projects: [{ id: 'P', name: 'Project P' }, { id: 'Q', name: 'Project Q' }], selectedProjectId: 'P', agents: [], workspaceRoot: '/repo' },
-        workflow: { project: { id: 'P', name: 'Project P' }, orchestratorSessionId: ORCH, autonomy: 'confirm', tasks: taskList, revision: 1, updatedAt: '2026-12-28T00:00:00Z' },
-        board: { project: { id: 'P', name: 'Project P' }, autonomy: 'confirm', tasks: taskList },
+        workspace: {
+          projects: [
+            { id: 'P', name: 'Project P', projectRoot },
+            { id: 'Q', name: 'Project Q', projectRoot: '/repo-q' },
+          ],
+          selectedProjectId: 'P',
+          agents: [],
+          workspaceRoot,
+        },
+        workflow: scopeReady ? { project: { id: 'P', name: 'Project P' }, orchestratorSessionId: ORCH, autonomy: 'confirm', tasks: taskList, revision: 1, updatedAt: '2026-12-28T00:00:00Z' } : undefined,
+        board: scopeReady ? { project: { id: 'P', name: 'Project P' }, autonomy: 'confirm', tasks: taskList } : undefined,
       })
       let snap = makeSnap()
       const emit = () => { snap = makeSnap(); listeners.forEach(fn => fn()) }
       const store = {
         subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn) },
         snapshot: () => snap,
-        connect: () => Promise.resolve(),
+        connect: force => {
+          if (force) forcedConnects++
+          return Promise.resolve()
+        },
         refresh: () => Promise.resolve(),
-        selectProject: () => Promise.resolve(),
+        selectProject: id => {
+          selectProjectCalls.push(id)
+          if (id !== 'P') return Promise.reject(new Error('unexpected project ' + id))
+          scopeReady = true
+          emit()
+          return Promise.resolve()
+        },
         select: id => new Promise(resolve => {
           const finish = () => { selectedTicketId = id; emit(); resolve() }
           if (holdSelect) pendingSelectResolve = finish
@@ -409,7 +434,7 @@ it.skipIf(!existsSync(browser))('clears and releases old worker on immersive tas
             services={{ openConversation: openScopedConversation, openBoardTab: () => { if (isCurrentBoard()) open(sessionId) } }}
             sessionId={sessionId}
             workId={scope.workId}
-            readWorkProject={() => Promise.resolve('P')}
+            readWorkProject={readWorkProject}
             immersive={true}
             onSelectTask={ticketId => {
               if (!isCurrentBoard()) return
@@ -486,6 +511,122 @@ it.skipIf(!existsSync(browser))('clears and releases old worker on immersive tas
         emit()
         await until('remote-ticket-change-clears-worker', () => visible() === CTRL && document.querySelector('.sa-main h1')?.textContent === 'Task Two')
         const remoteSwitchClearedWorker = visible() === CTRL && released.filter(id => id === W1).length >= 2
+        execBtn().click()
+        await until('reopen-worker-2-before-attempt-rotation', () => visible() === W2)
+        const staleExecBtn = execBtn()
+        const reactPropsKey = staleExecBtn && Object.keys(staleExecBtn).find(k => k.startsWith('__reactProps$'))
+        const staleExecOnClick = reactPropsKey ? staleExecBtn[reactPropsKey]?.onClick : undefined
+        if (typeof staleExecOnClick !== 'function') throw Error('missing rendered exec button onClick handler')
+        const w2RetainsBeforeRotation = retained.filter(id => id === W2).length
+        const w2ReleasesBeforeRotation = released.filter(id => id === W2).length
+        const rotatedT2 = makeTask('T-2', 'Task Two', W3)
+        rotatedT2.ticket.attempt = 2
+        rotatedT2.nodes[0].attempt = 2
+        rotatedT2.nodes[0].attempts = [
+          {
+            assignmentId: 'asgn-T-2-prev',
+            role: 'execute',
+            roleLabel: '开发',
+            agentId: 'dev-agent',
+            agentName: 'Developer',
+            sessionId: W2,
+            status: 'FAILED',
+            attempt: 1,
+            startedAt: '2026-12-28T00:00:00Z',
+          },
+          {
+            ...rotatedT2.nodes[0].attempts[0],
+            assignmentId: 'asgn-T-2-2',
+            attempt: 2,
+          },
+        ]
+        taskList = [makeTask('T-1', 'Task One', W1), rotatedT2]
+        emit()
+        await until('same-ticket-attempt-rotation-clears-worker', () => visible() === CTRL
+          && released.filter(id => id === W2).length > w2ReleasesBeforeRotation)
+        const sameTicketAttemptRotationReleased = visible() === CTRL
+          && released.filter(id => id === W2).length > w2ReleasesBeforeRotation
+        staleExecOnClick()
+        await pause(60)
+        const staleAttemptHandlerRejected = visible() === CTRL
+          && retained.filter(id => id === W2).length === w2RetainsBeforeRotation
+        execBtn().click()
+        await until('open-rotated-worker-3', () => visible() === W3)
+        const newAttemptOpened = visible() === W3
+        const w3ReleasesBeforeRestore = released.filter(id => id === W3).length
+        taskList = [makeTask('T-1', 'Task One', W1), makeTask('T-2', 'Task Two', W2)]
+        emit()
+        await until('restore-t2-worker-2', () => visible() === CTRL
+          && released.filter(id => id === W3).length > w3ReleasesBeforeRestore)
+        execBtn().click()
+        await until('reopen-worker-2-before-scope-loss', () => visible() === W2)
+        const w2ReleasesBeforeScopeLoss = released.filter(id => id === W2).length
+        const w2RetainsBeforeScopeLoss = retained.filter(id => id === W2).length
+        scopeReady = false
+        emit()
+        await until('scope-loss-clears-worker', () => visible() === CTRL
+          && released.filter(id => id === W2).length > w2ReleasesBeforeScopeLoss
+          && Boolean(document.querySelector('.sa-app-empty')?.textContent?.includes('当前工作台看板暂不可用')))
+        const scopeLossClearedWorker = visible() === CTRL
+          && released.filter(id => id === W2).length > w2ReleasesBeforeScopeLoss
+          && Boolean(document.querySelector('.sa-app-empty')?.textContent?.includes('当前工作台看板暂不可用'))
+          && !execBtn()
+          && document.querySelectorAll('.sa-taskcard').length === 0
+          && !document.querySelector('.sa-side')
+        capturedOpenConversation(W2)
+        await pause(60)
+        const scopeLossRejectedWorkerOpen = visible() === CTRL
+          && retained.filter(id => id === W2).length === w2RetainsBeforeScopeLoss
+        workspaceRoot = '/moved-repo'
+        emit()
+        document.querySelector('.sa-app-empty button').click()
+        await until('retry-moved-workspace-root', () => forcedConnects === 1)
+        await pause(60)
+        const movedRootRetryRejected = selectProjectCalls.length === 0
+          && visible() === CTRL
+          && Boolean(document.querySelector('.sa-app-empty'))
+          && !execBtn()
+          && document.querySelectorAll('.sa-taskcard').length === 0
+          && !document.querySelector('.sa-side')
+        workspaceRoot = '/repo'
+        projectRoot = '/repo-moved'
+        emit()
+        document.querySelector('.sa-app-empty button').click()
+        await until('retry-moved-project-root', () => forcedConnects === 2)
+        await pause(60)
+        const movedProjectRootRetryRejected = selectProjectCalls.length === 0
+          && visible() === CTRL
+          && Boolean(document.querySelector('.sa-app-empty'))
+          && !execBtn()
+          && document.querySelectorAll('.sa-taskcard').length === 0
+          && !document.querySelector('.sa-side')
+        projectRoot = '/repo'
+        resolvedWorkProject = 'Q'
+        emit()
+        document.querySelector('.sa-app-empty button').click()
+        await until('retry-neighbor-work-project', () => forcedConnects === 3)
+        await pause(60)
+        const neighborProjectRetryRejected = selectProjectCalls.length === 0
+          && !selectProjectCalls.includes('Q')
+          && visible() === CTRL
+          && Boolean(document.querySelector('.sa-app-empty'))
+          && !document.querySelector('.sa-app-empty')?.textContent?.includes('Project Q')
+          && !execBtn()
+          && document.querySelectorAll('.sa-taskcard').length === 0
+          && !document.querySelector('.sa-side')
+        resolvedWorkProject = 'P'
+        taskList = []
+        document.querySelector('.sa-app-empty button').click()
+        await until('restore-empty-scope', () => Boolean(document.querySelector('.sa-main .sa-app-empty')?.textContent?.includes('这条工作还没有执行单')))
+        const restoredEmptyScope = visible() === CTRL
+          && Boolean(document.querySelector('.sa-main .sa-app-empty')?.textContent?.includes('这条工作还没有执行单'))
+          && !document.querySelector('.sa-app-empty')?.textContent?.includes('当前工作台看板暂不可用')
+          && !execBtn()
+          && document.querySelectorAll('.sa-taskcard').length === 0
+        const retriedOriginalProjectOnce = forcedConnects === 4
+          && selectProjectCalls.length === 1
+          && selectProjectCalls[0] === 'P'
+          && visible() === CTRL
         root.unmount()
         document.querySelector('#result').textContent = JSON.stringify({
           singleProjectSelector,
@@ -496,6 +637,16 @@ it.skipIf(!existsSync(browser))('clears and releases old worker on immersive tas
           innerReturnWorkController,
           invalidNoSubstitute,
           remoteSwitchClearedWorker,
+          sameTicketAttemptRotationReleased,
+          staleAttemptHandlerRejected,
+          newAttemptOpened,
+          scopeLossClearedWorker,
+          scopeLossRejectedWorkerOpen,
+          movedRootRetryRejected,
+          movedProjectRootRetryRejected,
+          neighborProjectRetryRejected,
+          restoredEmptyScope,
+          retriedOriginalProjectOnce,
           uncaughtCount: uncaught.length,
         })
       }
@@ -515,6 +666,16 @@ it.skipIf(!existsSync(browser))('clears and releases old worker on immersive tas
       innerReturnWorkController: true,
       invalidNoSubstitute: true,
       remoteSwitchClearedWorker: true,
+      sameTicketAttemptRotationReleased: true,
+      staleAttemptHandlerRejected: true,
+      newAttemptOpened: true,
+      scopeLossClearedWorker: true,
+      scopeLossRejectedWorkerOpen: true,
+      movedRootRetryRejected: true,
+      movedProjectRootRetryRejected: true,
+      neighborProjectRetryRejected: true,
+      restoredEmptyScope: true,
+      retriedOriginalProjectOnce: true,
       uncaughtCount: 0,
     })
   } finally { await rm(home, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 }) }

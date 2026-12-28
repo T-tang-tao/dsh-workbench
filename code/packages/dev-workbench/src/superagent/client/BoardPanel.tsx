@@ -70,25 +70,58 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
   const [boundRoute, setBoundRoute] = useState<{ workId: string; sessionId: string; projectId: string }>()
   const boundProject = boundRoute && boundRoute.workId === workId && boundRoute.sessionId === sessionId ? boundRoute.projectId : undefined
   const [workRouteState, setWorkRouteState] = useState<'loading' | 'unavailable' | 'ready'>('loading')
+  const [retryNonce, setRetryNonce] = useState(0)
+  const lastRetryNonce = useRef(0)
+  const routeAnchor = useRef<{ workId: string; sessionId: string; projectId: string; workspaceRoot?: string; projectRoot?: string } | undefined>(undefined)
   useEffect(() => {
     let current = true
+    const retry = retryNonce !== lastRetryNonce.current
+    lastRetryNonce.current = retryNonce
     if (workId) { setBoundRoute(undefined); setWorkRouteState('loading') }
     void (async () => {
       try {
-        await store.connect()
+        await store.connect(retry)
         if (!current) return
         if (!workId) { await store.attachSession(sessionId); return }
         const projectId = await readWorkProject?.(sessionId)
         if (!current) return
         if (!projectId) { setWorkRouteState('unavailable'); return }
-        if (store.snapshot().projectId !== projectId) await store.selectProject(projectId)
-        if (current) { setBoundRoute({ workId, sessionId, projectId }); setWorkRouteState('ready') }
+        const workspace = store.snapshot().workspace
+        const workspaceRoot = workspace?.workspaceRoot || undefined
+        const workspaceProject = workspace?.projects.find(item => item.id === projectId)
+        const projectRoot = workspaceProject?.projectRoot || undefined
+        const prior = routeAnchor.current
+        const sameAnchor = Boolean(prior && prior.workId === workId && prior.sessionId === sessionId)
+        if (
+          sameAnchor
+          && prior
+          && (
+            prior.projectId !== projectId
+            || (Boolean(prior.workspaceRoot) && prior.workspaceRoot !== workspaceRoot)
+            || (Boolean(prior.projectRoot) && prior.projectRoot !== projectRoot)
+          )
+        ) {
+          setWorkRouteState('unavailable')
+          return
+        }
+        if (retry || store.snapshot().projectId !== projectId) await store.selectProject(projectId)
+        if (current) {
+          routeAnchor.current = {
+            workId,
+            sessionId,
+            projectId,
+            workspaceRoot: (sameAnchor ? prior?.workspaceRoot : undefined) || workspaceRoot,
+            projectRoot: (sameAnchor ? prior?.projectRoot : undefined) || projectRoot,
+          }
+          setBoundRoute({ workId, sessionId, projectId })
+          setWorkRouteState('ready')
+        }
       } catch {
         if (current && workId) setWorkRouteState('unavailable')
       }
     })()
     return () => { current = false }
-  }, [store, sessionId, workId, readWorkProject])
+  }, [store, sessionId, workId, readWorkProject, retryNonce])
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -120,10 +153,15 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
   const invalidExplicitTask = Boolean(immersive && explicitTicketId && !task)
   const project = workflow?.project ?? snap.board?.project
     ?? snap.workspace?.projects.find(item => item.id === snap.projectId)
-  const boardReady = Boolean(project && (!workId || (workRouteState === 'ready' && project.id === boundProject)) && snap.projectId === project.id)
+  const hasScopedBoard = Boolean(
+    project
+    && ((workflow?.project?.id === project.id && Array.isArray(workflow.tasks))
+      || (snap.board?.project?.id === project.id && Array.isArray(snap.board.tasks))),
+  )
+  const boardReady = Boolean(project && (!workId || (workRouteState === 'ready' && project.id === boundProject)) && snap.projectId === project.id && (!immersive || hasScopedBoard))
   const onSelectTaskRef = useRef(onSelectTask)
   onSelectTaskRef.current = onSelectTask
-  const lastObservedTaskRef = useRef<{ scopeKey: string; ticketId: string | undefined } | undefined>(undefined)
+  const lastObservedTaskRef = useRef<{ scopeKey: string; ticketId: string | undefined; workerKey?: string } | undefined>(undefined)
   const recent = task ? recentItems(task) : []
   const [traceOpen, setTraceOpen] = useState(true)
   const [recheckingReport, setRecheckingReport] = useState(false)
@@ -131,6 +169,12 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
   const [guideKey, setGuideKey] = useState(0)
   const mainRef = useRef<HTMLElement | null>(null)
   const activeTicketId = task?.ticket.ticketId
+  const activeWorkerKey = JSON.stringify(
+    (task?.nodes ?? [])
+      .filter(node => node.kind !== 'orchestrator' && Boolean(node.sessionId))
+      .map(node => node.sessionId as string)
+      .sort(),
+  )
   const openDialog = (kind: BoardDialog['kind'], projectId: string, ticketId?: string) => {
     if (store.snapshot().projectId !== projectId) return
     const next = { kind, projectId, ticketId, isCurrentProject: store.projectGuard() }
@@ -162,23 +206,41 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
       setExplicitSelection(current => current === scopedExplicit ? { ...current, synced: true } : current)
     }
   }, [scopedExplicit, remoteChangedAfterSync, snap.selectedTicketId])
-  useEffect(() => {
-    if (!immersive || !boardReady) {
+  useLayoutEffect(() => {
+    const previous = lastObservedTaskRef.current
+    if (!immersive) {
       lastObservedTaskRef.current = undefined
       return
     }
-    const previous = lastObservedTaskRef.current
+    if (!boardReady) {
+      if (previous) {
+        lastObservedTaskRef.current = undefined
+        setExplicitSelection(undefined)
+        onSelectTaskRef.current?.('')
+      }
+      return
+    }
     if (!previous || previous.scopeKey !== scopeKey) {
-      lastObservedTaskRef.current = { scopeKey, ticketId: activeTicketId }
+      if (previous) onSelectTaskRef.current?.('')
+      lastObservedTaskRef.current = { scopeKey, ticketId: activeTicketId, workerKey: activeWorkerKey }
       return
     }
     if (previous.ticketId !== activeTicketId) {
-      lastObservedTaskRef.current = { scopeKey, ticketId: activeTicketId }
+      lastObservedTaskRef.current = { scopeKey, ticketId: activeTicketId, workerKey: activeWorkerKey }
       if (previous.ticketId !== undefined) {
         onSelectTaskRef.current?.(activeTicketId ?? '')
       }
+      return
     }
-  }, [immersive, boardReady, scopeKey, activeTicketId])
+    if (previous.workerKey === undefined) {
+      lastObservedTaskRef.current = { scopeKey, ticketId: activeTicketId, workerKey: activeWorkerKey }
+      return
+    }
+    if (previous.workerKey !== activeWorkerKey) {
+      lastObservedTaskRef.current = { scopeKey, ticketId: activeTicketId, workerKey: activeWorkerKey }
+      onSelectTaskRef.current?.(activeTicketId ?? '')
+    }
+  }, [immersive, boardReady, scopeKey, activeTicketId, activeWorkerKey])
   useEffect(() => {
     if (!workId || workRouteState !== 'ready' || project?.id !== boundProject || !activeTicketId || snap.selectedTicketId === activeTicketId) return
     if (scopedExplicit && !scopedExplicit.synced) return
@@ -282,7 +344,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
 
   
 
-  if (!project || (workId && (workRouteState !== 'ready' || project.id !== boundProject))) {
+  if (!project || (workId && (workRouteState !== 'ready' || project.id !== boundProject)) || (immersive && !boardReady)) {
     return (
       <div className="sa-hub">
         <div className="sa-app-head">
@@ -290,21 +352,38 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
           <div><h2>SuperAgent</h2><p>智能任务编排</p></div>
         </div>
         <div className="sa-app-empty">
-          <p>{workId && workRouteState === 'unavailable' ? '这条工作没有可确认的项目，请先在工作详情核对项目绑定。' : workId && (workRouteState !== 'ready' || project?.id !== boundProject) ? '正在进入这条工作所属的 SuperAgent 项目…' : snap.loading ? '正在读取工作台…' : snap.error ?? '没有读取到工作台项目。'}</p>
-          <button className="sa-btn" onClick={() => void store.connect().then(() => store.refresh())}>重试</button>
+          <p>{workId && workRouteState === 'unavailable' ? '这条工作没有可确认的项目，请先在工作详情核对项目绑定。' : workId && (workRouteState !== 'ready' || project?.id !== boundProject) ? '正在进入这条工作所属的 SuperAgent 项目…' : snap.loading ? '正在读取工作台…' : snap.error ?? (immersive && !boardReady ? '当前工作台看板暂不可用。' : '没有读取到工作台项目。')}</p>
+          <button className="sa-btn" onClick={() => { if (immersive && workId) setRetryNonce(n => n + 1); else void store.connect().then(() => store.refresh()) }}>重试</button>
         </div>
       </div>
     )
   }
 
+  const liveBoardScopeReady = (): boolean => {
+    if (!immersive) return true
+    if (!boardReady || store.selectionGeneration() !== projectGeneration) return false
+    if (lastObservedTaskRef.current?.scopeKey !== scopeKey) return false
+    const liveSnapshot = store.snapshot()
+    if (liveSnapshot.projectId !== project.id) return false
+    const source = liveSnapshot.workflow ?? liveSnapshot.board
+    return Boolean(source?.project?.id === project.id && Array.isArray(source.tasks) && source.tasks === projectTasks)
+  }
+
   const selectImmersiveTask = (ticketId: string): void => {
-    if (!immersive || !boardReady || store.snapshot().projectId !== project.id) return
+    if (!immersive || !liveBoardScopeReady()) return
     setExplicitSelection({ scopeKey, ticketId, synced: snap.selectedTicketId === ticketId })
     lastObservedTaskRef.current = { scopeKey, ticketId }
     onSelectTaskRef.current?.(ticketId)
   }
 
   const openTask = (item: TaskWorkflow): void => {
+    if (immersive) {
+      if (!liveBoardScopeReady()) return
+      const liveSnapshot = store.snapshot()
+      const liveTasks = (liveSnapshot.workflow ?? liveSnapshot.board)?.tasks ?? []
+      const liveItem = liveTasks.find(candidate => candidate.ticket.ticketId === item.ticket.ticketId)
+      if (!liveItem || (workId && !liveItem.ticket.links.some(link => link.kind === 'work' && link.id === workId))) return
+    }
     if (visibleDraft) setDraftClosed(visibleDraft.draftId)
     selectImmersiveTask(item.ticket.ticketId)
     void store.select(item.ticket.ticketId)
@@ -321,12 +400,21 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
     }
     if (controllerSession) void reopenOrchestrator(store, services, project.id, controllerSession)
   }
+  const openWorkerConversation = (id: string, ticketId: string): void => {
+    if (!immersive) {
+      services.openConversation(id)
+      return
+    }
+    if (!liveBoardScopeReady() || lastObservedTaskRef.current?.ticketId !== ticketId) return
+    services.openConversation(id)
+  }
   const openExecution = (item?: TaskWorkflow): void => {
     const targetTask = item ?? task ?? (immersive ? undefined : tasks[0])
-    const active = targetTask?.nodes.find(node => node.sessionId && ['RUNNING', 'STARTING'].includes(node.status))
-    const target = active?.sessionId ?? targetTask?.nodes.find(node => node.sessionId)?.sessionId
+    if (!targetTask) return
+    const active = targetTask.nodes.find(node => node.sessionId && ['RUNNING', 'STARTING'].includes(node.status))
+    const target = active?.sessionId ?? targetTask.nodes.find(node => node.sessionId)?.sessionId
     if (!target) return
-    services.openConversation(target)
+    openWorkerConversation(target, targetTask.ticket.ticketId)
   }
   const autonomy = workflow?.autonomy ?? snap.board?.autonomy ?? 'confirm'
   const health = snap.board?.health
@@ -387,9 +475,10 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
   // 聚焦只换算一次，图形 / 协作任务 / 事件流共用同一份显式映射（报告 F1）。
   const focus = task ? buildFleetFocus(task, fleetDetail(store, task.ticket.ticketId), selectedNodeId) : undefined
   const fleetProps = task ? {
-    task, store, services,
+    task, store,
+    services: { ...services, openConversation: (id: string) => openWorkerConversation(id, task.ticket.ticketId) },
     selectedNodeId, focus, onFocus: setSelectedNodeId,
-    onOpenConversation: (id: string) => services.openConversation(id),
+    onOpenConversation: (id: string) => openWorkerConversation(id, task.ticket.ticketId),
     onOpenRecord: () => setModal(task.ticket.ticketId),
     onProvide: openDrawer,
   } : undefined
@@ -582,7 +671,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
                   total={task.progress.total}
                   onOpen={node => {
                     if (!node.sessionId) return
-                    services.openConversation(node.sessionId!)
+                    openWorkerConversation(node.sessionId, task.ticket.ticketId)
                   }}
                   onSelect={() => setModal(task.ticket.ticketId)}
                 />
@@ -609,7 +698,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
                     showNodeActions={!immersive}
                     onOpen={node => {
                       if (!node.sessionId) return
-                      services.openConversation(node.sessionId!)
+                      openWorkerConversation(node.sessionId, task.ticket.ticketId)
                     }}
                     onSelect={() => setModal(task.ticket.ticketId)}
                     onAct={kind => act(kind)}
