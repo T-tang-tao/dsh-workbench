@@ -3310,3 +3310,23 @@ html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; i
 .twb-progress-entry > .twb-progress-list:empty { display:none; }
 .twb-progress-init-history > summary { padding:10px 0; font-size:13px; cursor:pointer; color:var(--progress-muted); }
 @media(max-width:720px){.twb-progress.twb-progress-entry{padding:16px;gap:16px}.twb-progress-entry-main{padding:20px}.twb-progress-entry-actions button{width:100%}}
+
+/* Project overview: one actionable decisions section, compact counts and opt-in detail. */
+.twb-prototype-overview-toolbar{justify-content:flex-end}
+.twb-prototype-overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.twb .twb-prototype-overview-metrics .twb-prototype-stat{min-height:68px;flex-direction:row;align-items:center;padding:10px 14px;gap:10px}
+.twb-prototype-overview-metrics .twb-prototype-stat-icon{flex:0 0 30px;height:30px;width:30px;border-radius:8px;background:var(--twb-soft);color:var(--twb-muted)}
+.twb-prototype-overview-metrics .twb-prototype-stat-body{grid-template-columns:1fr auto;align-items:center;gap:2px 8px}
+.twb-prototype-overview-metrics .twb-prototype-stat-body>strong{font-size:22px;text-align:right}
+.twb-prototype-overview-metrics .twb-prototype-stat-body>small{grid-column:1/-1}
+.twb-overview-count{font-weight:600;color:var(--twb-muted);font-size:13px;margin-inline-start:6px}
+.twb-prototype-overview-pending>.twb-section-head:only-child{border-bottom:0}
+.twb-overview-disclosure{min-width:0;background:var(--twb-panel);border:1px solid var(--twb-border);border-radius:10px;overflow:hidden}
+.twb-overview-disclosure>summary{cursor:pointer;padding:12px var(--twb-card-pad-x);font-weight:600}
+.twb-overview-disclosure[open]>summary{border-bottom:1px solid var(--twb-border)}
+.twb-overview-disclosure>.twb-card,.twb-overview-disclosure>.twb-overview{margin:8px var(--twb-card-pad-x)}
+.twb-overview-compact{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:2px 0}
+.twb-overview-compact>.twb-section-head{border-bottom:0;flex:0 0 auto}
+.twb-overview-compact>.twb-card-body{display:flex;flex-direction:row;align-items:center;flex:1;gap:10px;justify-content:space-between;padding-block:7px;min-width:0}
+.twb-overview-compact>.twb-card-body>p{margin:0}
+@container workbench (max-width:420px){.twb-prototype-overview-metrics{grid-template-columns:1fr}.twb-overview-compact>.twb-card-body{flex:1 1 100%}}

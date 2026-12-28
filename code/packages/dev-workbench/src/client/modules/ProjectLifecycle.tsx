@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { ArrowRight, Compass, FolderKanban, GitBranch, TriangleAlert } from 'lucide-react'
-import { Badge, Card, Empty, Hint, Loading, Metric, type ModuleProps, type Tone } from '../ui.js'
+import { Badge, Card, Empty, Loading, Metric, type ModuleProps, type Tone } from '../ui.js'
 import type { SectionId } from '../navigation.js'
 import { lifecycleOf } from '../projections.js'
 import { splitAssetErrors } from '../asset-diagnostics.js'
@@ -152,7 +152,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     <section className="twb-project-overview" aria-label="产品生命线">
       <div className="twb-section-head">
         <div>
-          <h2><FolderKanban size={18} />{project.name || project.id}<Hint text="产品经历了什么：阶段、资产与最近变化。要改什么去对应的专业页，要做什么工作去「工作任务」。" /></h2>
+          <h2><FolderKanban size={18} />{project.name || project.id}</h2>
         </div>
       </div>
       <details className="twb-identity">
@@ -188,8 +188,8 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
           {signals.map(signal => <React.Fragment key={signal.id}><dt>{signal.label}</dt><dd>{signal.basis.join('；')}</dd></React.Fragment>)}
         </dl>
         <p className="twb-muted">依据只读当前资产快照；快照里没有的数据写「待确认」，不按 0 处理。</p>
+        <p className="twb-muted twb-stage-business">业务背景是项目的既定前提，不单列为阶段门：需要调整时去「需求 · 产品文档」补齐说明。</p>
       </details>
-      <p className="twb-muted twb-stage-business">业务背景是项目的既定前提，不单列为阶段门：需要调整时去「需求 · 产品文档」补齐说明。</p>
     </section>
 
     {collaboration?.available && <Card label="协作基线" title="协作基线" icon={<GitBranch size={18} />} hint="只读 Git 状态：不 fetch、不切分支、不提交。">
@@ -228,25 +228,14 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     {prStatusOpen && <PrStatusDialog store={store} onClose={() => setPrStatusOpen(false)} />}
     {syncOpen && <SyncBaselineDialog store={store} baseline={collaboration?.baselineBranch || 'master'} onClose={() => setSyncOpen(false)} />}
 
-    <ProjectOnboarding state={state} navigate={navigate} />
-
     {!assets && loading ? <Loading label="正在读取项目资产…" /> : <>
       {degraded && <div className="twb-alert" role="alert"><strong>当前项目数据存在读取问题</strong>{readErrors.map((message, index) => <p key={index}>{message}</p>)}<button onClick={() => { void store.loadAssets(true) }}>重试读取</button></div>}
       {!!caseValidation.length && <div className="twb-alert" role="status"><strong>用例编号需要检查</strong><p>{caseValidation.length} 条用例的编号不合规。其他已读取的项目数据仍可查看，测试覆盖需核对。</p><button type="button" onClick={() => drill('cases')}>查看功能用例</button></div>}
-      <section className="twb-overview twb-overview-projects" aria-label="当前项目数据统计">
-        {metrics.map(metric => <Metric key={metric.label} label={metric.label} value={metricValue(metric.value, unknownTitle)} note={noteOf(metric.note)} tone={metricTone(metric.value, metric.tone)} onClick={known(metric.value) ? () => drill(metric.page, 'review' in metric && !!metric.review, 'automationTab' in metric ? metric.automationTab : undefined) : undefined} />)}
-      </section>
       {!assets && <p className="twb-hint" role="status">部分项目数据尚未读取，暂不可用的指标不会按 0 计算。</p>}
       {!!assets?.warnings.length && <details className="twb-asset-warnings"><summary>数据提示 ({assets.warnings.length})</summary>{assets.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
     </>}
 
-    <Card label="从这里开始工作" title="从这里开始工作" icon={<GitBranch size={18} />} hint="产品生命线只读；选一个工作入口，到「工作 › 任务」用一句话说明你要完成什么，再决定是交给你自己、专业 Agent 还是交给主控。">
-      <div className="twb-entry-chips">
-        {ENTRY_CARDS.map(card => <button key={card.id} className="twb-chip" onClick={() => openEntry(card.id)}>{card.title}</button>)}
-      </div>
-    </Card>
-
-    <Card label="风险与待处理" title="风险与待处理" icon={<TriangleAlert size={18} />}>
+    <Card label="风险与待处理" title="风险与待处理" icon={<TriangleAlert size={18} />} className={summary && !degraded && !risks.length ? "twb-overview-compact" : undefined}>
       {degraded
         ? <p className="twb-muted">当前项目数据读取失败，风险暂不可用。</p>
         : !summary
@@ -254,13 +243,6 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
           : !risks.length
             ? <p className="twb-muted">当前没有待处理风险。</p>
             : <ul className="twb-flags twb-risk-list">{risks.map(risk => <li key={risk.label}><button className="twb-link" onClick={() => drill(risk.page, !!risk.review)}>{risk.label}<ArrowRight size={13} /></button></li>)}</ul>}
-    </Card>
-
-    <Card label="最近变更" title="最近变更">
-      {!assets ? <p className="twb-muted">{loading ? '正在读取项目数据…' : '项目数据暂不可用。'}</p>
-        : !recentChanges.length ? <p className="twb-muted">快照里还没有需求变更记录。</p>
-          : <ul className="twb-change-list">{recentChanges.map(change => <li key={`${change.date}:${change.requirementId}:${change.action}`}><span className="twb-muted">{change.date}</span><button className="twb-link" onClick={() => { store.setViewFilter('requirements', { query: change.requirementId }); drill('requirements') }}>{change.requirementId}</button><span>{changeSummary(change)}</span><span className="twb-muted">{change.actor}</span></li>)}</ul>}
-      <button className="twb-link" onClick={() => drill('requirements')}>查看需求台账<ArrowRight size={13} /></button>
     </Card>
 
     <Card label="项目内容" title="项目内容">
@@ -272,5 +254,27 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
         <Metric label="共同资产" value="查看" note="模块矩阵与关联断链" tone="gray" onClick={() => navigate('assets')} />
       </div>
     </Card>
+    <Card label="最近变更" title="最近变更" className={assets && !recentChanges.length ? "twb-overview-compact" : undefined}>
+      {!assets ? <p className="twb-muted">{loading ? '正在读取项目数据…' : '项目数据暂不可用。'}</p>
+        : !recentChanges.length ? <p className="twb-muted">快照里还没有需求变更记录。</p>
+          : <ul className="twb-change-list">{recentChanges.map(change => <li key={`${change.date}:${change.requirementId}:${change.action}`}><span className="twb-muted">{change.date}</span><button className="twb-link" onClick={() => { store.setViewFilter('requirements', { query: change.requirementId }); drill('requirements') }}>{change.requirementId}</button><span>{changeSummary(change)}</span><span className="twb-muted">{change.actor}</span></li>)}</ul>}
+      <button className="twb-link" onClick={() => drill('requirements')}>查看需求台账<ArrowRight size={13} /></button>
+    </Card>
+
+    <details className="twb-overview-disclosure" aria-label="详细资产统计">
+      <summary>详细资产统计</summary>
+      <section className="twb-overview twb-overview-projects" aria-label="当前项目数据统计">
+        {metrics.map(metric => <Metric key={metric.label} label={metric.label} value={metricValue(metric.value, unknownTitle)} note={noteOf(metric.note)} tone={metricTone(metric.value, metric.tone)} onClick={known(metric.value) ? () => drill(metric.page, 'review' in metric && !!metric.review, 'automationTab' in metric ? metric.automationTab : undefined) : undefined} />)}
+      </section>
+    </details>
+    <details className="twb-overview-disclosure" aria-label="接手与工作入口">
+      <summary>接手与工作入口</summary>
+      <ProjectOnboarding state={state} navigate={navigate} />
+      <Card label="从这里开始工作" title="从这里开始工作" icon={<GitBranch size={18} />}>
+        <div className="twb-entry-chips">
+          {ENTRY_CARDS.map(card => <button key={card.id} className="twb-chip" onClick={() => openEntry(card.id)}>{card.title}</button>)}
+        </div>
+      </Card>
+    </details>
   </div>
 }

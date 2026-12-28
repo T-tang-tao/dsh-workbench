@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Activity, Bot, Bug, CheckCircle2, Clock3, FileText, ListChecks, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
+import { Activity, Bot, Bug, CheckCircle2, FileText, ListChecks, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
 import type { AssetSummary, CockpitProjectRow, CockpitSummary, CockpitTodo, TaskView } from '../../shared/api.js'
 import type { SectionId } from '../navigation.js'
-import { Badge, Empty, Hint, Loading, Metric, Priority, Status, formatTime, statusTone, type ModuleProps, type Tone } from '../ui.js'
+import { Badge, Empty, Loading, Metric, Priority, Status, formatTime, statusTone, type ModuleProps, type Tone } from '../ui.js'
 import { beginProjectReads, settleProjectRead, projectAttentionSnapshot, pendingTodos, unifiedAttentionTodos, readWorkAttentionPages, planAttentionState, TICKET_TODO_SOURCE, type ProjectReadState, type AttentionTodo, type WorkAttentionPage } from './collab.js'
 import { value, errorText } from '../api.js'
 import { workBelongsToProject } from '../../superagent/client/immersiveProjectScope.js'
@@ -440,7 +440,6 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
     return () => { clearInterval(interval); runtimeStore.dispose() }
   }, [workspaceRoot, agentService, runtimeStore])
   const cockpit = state.cockpit
-  const summary = cockpit?.summary
   const projects = cockpit?.projects || []
   const loading = state.loading.includes('cockpit')
   const counts = cockpit && runtime.overviewUpdatedAt && !runtime.overviewError && !runtime.overviewStale
@@ -485,30 +484,28 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
   return <div className="twb-module twb-cockpit">
     <section className="twb-prototype-overview" aria-label="项目总览">
       <div className="twb-prototype-overview-toolbar" aria-label="项目总览操作">
-        <span className="twb-muted">全部项目 · {summary?.projects ?? projects.length} 个项目</span>
         <div className="twb-overview-refresh"><span className="twb-muted">数据更新 {formatTime(cockpit.generatedAt)}</span><button disabled={loading} aria-busy={loading || undefined} onClick={reload} aria-label="重新汇总"><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '刷新'}</button>
-          <details className="twb-more"><summary>更多</summary><div className="twb-more-menu"><button onClick={() => navigate('home')}>回工作入口</button><button onClick={() => store.openProjectInit()}>新建项目</button><button onClick={() => store.openProjectAttach()}>接入已有项目</button></div></details>
+          <details className="twb-more"><summary>更多</summary><div className="twb-more-menu"><button onClick={() => navigate('home')}>回工作入口</button>{projects.length > 0 && <><button onClick={() => store.openProjectInit()}>新建项目</button><button onClick={() => store.openProjectAttach()}>接入已有项目</button></>}</div></details>
         </div>
       </div>
       <section className="twb-prototype-overview-metrics" aria-label="全局指标">
-        <button type="button" className="twb-prototype-stat" aria-label="查看待办" onClick={() => navigate('cockpit')}><span className="twb-prototype-stat-icon"><Clock3 size={19} aria-hidden /></span><span className="twb-prototype-stat-body"><span>待我决定</span><strong>{pending.total === null ? <Unknown title="工作或任务待处理状态暂不可用" /> : pending.total}</strong><small>{pending.total === null ? (attention.ticketLoading||attention.workLoading ? '正在汇总工作、计划与任务' : '部分来源状态待核实') : '按工作与事项去重'}</small></span></button>
-        <button type="button" className="twb-prototype-stat" aria-label="查看运行总览" onClick={() => navigate('agent-center')}><span className="twb-prototype-stat-icon"><Activity size={19} aria-hidden /></span><span className="twb-prototype-stat-body"><span>进行中</span><strong>{running === null ? (runtime.overviewLoading ? '读取中…' : <Unknown title="未能读取完整的 Agent 运行总览。" />) : running}</strong><small>{running === null ? (runtime.overviewLoading ? '正在读取运行总览' : '运行状态暂不可用') : transitioning ? `另有 ${transitioning} 项等待执行` : '与 Agent 中心运行总览一致'}</small></span></button>
-        <div className="twb-prototype-stat" role="group" aria-label="已完成任务单"><span className="twb-prototype-stat-icon"><CheckCircle2 size={19} aria-hidden /></span><span className="twb-prototype-stat-body"><span>已完成任务单</span><strong>{completed === null ? <Unknown title="任务单完成状态暂不可用" /> : completed}</strong><small>仅统计已完成，不含取消</small></span></div>
+        <button type="button" className="twb-prototype-stat" aria-label="查看运行总览" onClick={() => navigate('agent-center')}><span className="twb-prototype-stat-icon"><Activity size={19} aria-hidden /></span><span className="twb-prototype-stat-body"><span>进行中</span><strong>{running === null ? (runtime.overviewLoading ? '读取中…' : <Unknown title="未能读取完整的 Agent 运行总览。" />) : running}</strong>{(running === null || transitioning > 0) && <small>{running === null ? (runtime.overviewLoading ? '正在读取运行总览' : '运行状态暂不可用') : `另有 ${transitioning} 项等待执行`}</small>}</span></button>
+        <div className="twb-prototype-stat" role="group" aria-label="已完成任务单"><span className="twb-prototype-stat-icon"><CheckCircle2 size={19} aria-hidden /></span><span className="twb-prototype-stat-body"><span>已完成任务单</span><strong>{completed === null ? <Unknown title="任务单完成状态暂不可用" /> : completed}</strong></span></div>
       </section>
     </section>
 
     <section className="twb-card twb-prototype-overview-pending" aria-label="待我决定预览">
-      <div className="twb-section-head"><h2>待我决定</h2><button type="button" onClick={() => navigate('cockpit')}>查看全部待办</button></div>
+      <div className="twb-section-head"><h2>待我决定 <span className="twb-overview-count">{pending.total === null ? <Unknown title="工作或任务待处理状态暂不可用" /> : pending.total}</span></h2><button type="button" aria-label="查看待办" onClick={() => navigate('cockpit')}>查看全部待办</button></div>
       {pending.total === null && <p className="twb-muted" role="status">只显示已读取的事项，完整待办数量暂不可用。</p>}
-      {!overviewTodos.length ? (pending.total === 0 ? <Empty title="目前没有待处理事项" /> : <p className="twb-muted">暂无可展示的已读取事项</p>) : <ul className="twb-prototype-todo-list">{overviewTodos.slice(0,5).map(todo => <li key={`${todo.projectId}:${todo.source}:${todo.id}`}><span className="twb-prototype-todo-icon">{todo.source === 'defect' ? <Bug size={18} aria-hidden /> : todo.source === 'cases' ? <ListChecks size={18} aria-hidden /> : todo.source === 'work' || String(todo.source) === TICKET_TODO_SOURCE ? <Bot size={18} aria-hidden /> : <FileText size={18} aria-hidden />}</span><div className="twb-prototype-todo-main"><strong>{todo.title || '未命名事项'}</strong><span>{todo.projectName || projects.find(project=>project.id===todo.projectId)?.name || todo.projectId} · {todo.sourceLabel || todo.source}{todo.module ? ` · ${todo.module}` : ''}</span></div><span className="twb-prototype-todo-status">{todo.source==='work'?<Status value={todo.status} namespace="work"/>:todo.source===TICKET_TODO_SOURCE?<Status value={todo.status} namespace="ticket"/>:todoStatus(todo.status)}</span><TicketTodoButton todo={todo} accessible={accessible(todo.projectId)} onOpen={() => openCockpitTodo(todo,{store,navigate,services})}/></li>)}</ul>}
+      {!overviewTodos.length ? null : <ul className="twb-prototype-todo-list">{overviewTodos.slice(0,5).map(todo => <li key={`${todo.projectId}:${todo.source}:${todo.id}`}><span className="twb-prototype-todo-icon">{todo.source === 'defect' ? <Bug size={18} aria-hidden /> : todo.source === 'cases' ? <ListChecks size={18} aria-hidden /> : todo.source === 'work' || String(todo.source) === TICKET_TODO_SOURCE ? <Bot size={18} aria-hidden /> : <FileText size={18} aria-hidden />}</span><div className="twb-prototype-todo-main"><strong>{todo.title || '未命名事项'}</strong><span>{todo.projectName || projects.find(project=>project.id===todo.projectId)?.name || todo.projectId} · {todo.sourceLabel || todo.source}{todo.module ? ` · ${todo.module}` : ''}</span></div><span className="twb-prototype-todo-status">{todo.source==='work'?<Status value={todo.status} namespace="work"/>:todo.source===TICKET_TODO_SOURCE?<Status value={todo.status} namespace="ticket"/>:todoStatus(todo.status)}</span><TicketTodoButton todo={todo} accessible={accessible(todo.projectId)} onOpen={() => openCockpitTodo(todo,{store,navigate,services})}/></li>)}</ul>}
     </section>
 
-    {!!cockpit.errors.length && <div className="twb-alert" role="alert"><strong>部分项目无法读取</strong><span>{cockpit.errors.join('；')}</span><button aria-label="重新汇总" onClick={reload}>重试</button></div>}
+    {!!cockpit.errors.length && <div className="twb-alert" role="alert"><strong>部分项目无法读取</strong><span>{cockpit.errors.join('；')}</span></div>}
     {!!cockpit.warnings.length && <details className="twb-asset-warnings"><summary>概览提示 ({cockpit.warnings.length})</summary>{cockpit.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
 
     <section className="twb-card" aria-label="项目状态">
       <div className="twb-section-head">
-        <div><h2>项目状态 ({filtered.length})<Hint text="点项目名旁的「项目信息」可查看项目路径与编号。" /></h2></div>
+        <div><h2>全部项目 ({query.trim() ? `${filtered.length}/${projects.length}` : projects.length})</h2></div>
         <label className="twb-search twb-cockpit-search"><Search size={15} /><input aria-label="搜索项目" placeholder="搜索项目名称或编号" value={query} onChange={event => setQuery(event.target.value)} /></label>
       </div>
       {!projects.length

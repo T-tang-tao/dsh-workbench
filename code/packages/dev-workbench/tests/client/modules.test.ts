@@ -551,7 +551,7 @@ describe('test engineer module content', () => {
     const { props } = await fixture()
     const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, props))
     // 卡片只有一种形态：除阶段卡（自带 class）外的概览卡都走 Card 组件，正文都带统一留白。
-    expect(html.match(/class="twb-card"/g)?.length).toBe(5)
+    expect(html.match(/class="twb-card(?: twb-overview-compact)?"/g)?.length).toBe(5)
     expect(html.match(/class="twb-card-body"/g)?.length).toBe(5)
     expect(html).toContain('<section class="twb-card" aria-label="风险与待处理">')
     expect(html).toContain('<section class="twb-card" aria-label="项目内容">')
@@ -1041,4 +1041,34 @@ it('matches the prototype overview: decision summary before projects, exact sour
   expect(html).toContain('登录失败缺少业务提示')
   expect(html).toContain('aria-label="查看问题：登录失败缺少业务提示"')
   expect(html).toContain('只显示已读取的事项')
+})
+
+
+it('keeps one decision entry and one project-count heading in the overview', async () => {
+  const { store, props } = await fixture()
+  await store.loadCockpit()
+  const html = renderToStaticMarkup(React.createElement(ProjectOverview, { ...props, state: store.getSnapshot() }))
+  expect(html).not.toContain('按工作与事项去重')
+  expect(html).not.toContain('与 Agent 中心运行总览一致')
+  expect(html.match(/aria-label="查看待办"/g)).toHaveLength(1)
+  expect(html).toMatch(/<h2>待我决定[^<]*<span/)
+  expect(html).not.toContain('全部项目 ·')
+  expect(html).toContain('全部项目 (1)')
+  expect(html).toContain('查看问题：登录失败缺少业务提示')
+  expect(html).toContain('工作或任务待处理状态暂不可用')
+})
+
+it('keeps project stage and risks prominent while secondary work and asset details are collapsed', async () => {
+  const { props } = await fixture()
+  const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, props))
+  expect(html).toMatch(/<details class="twb-overview-disclosure" aria-label="接手与工作入口">/)
+  expect(html).toMatch(/<details class="twb-overview-disclosure" aria-label="详细资产统计">/)
+  const risk = html.indexOf('aria-label="风险与待处理"')
+  expect(risk).toBeGreaterThan(html.indexOf('aria-label="当前阶段与下一步"'))
+  expect(risk).toBeLessThan(html.indexOf('aria-label="详细资产统计"'))
+  expect(html).toContain('1 条高风险需求未覆盖用例')
+  expect(html).toContain('1 个缺陷未关闭')
+  expect(html).toContain('查看关联工作')
+  expect(html).toContain('需求与产品设计')
+  expect(html).toContain('共同资产')
 })
