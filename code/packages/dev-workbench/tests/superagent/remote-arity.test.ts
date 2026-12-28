@@ -51,7 +51,7 @@ describe('SuperAgent Remote calls preserve optional-argument arity', () => {
 
   it('passes the optional ticket slot when reading the project workflow', async () => {
     const workflowCall = vi.fn(async (_projectId: string, _ticketId?: string) =>
-      ok({ tasks: [] }))
+      ok({ project:{id:_projectId},tasks: [] }))
     const api = {
       tickets: async () => ok([]),
       workflow: workflowCall,

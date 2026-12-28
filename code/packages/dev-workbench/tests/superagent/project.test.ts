@@ -37,8 +37,13 @@ describe('project task cards', () => {
   })
 
   it('keeps authoritative ticket status in the cockpit workflow projection', async () => {
-    const service = createProjectService({ workflow: async () => ({ ok: true, value: { tasks: [{ ticket: { ...ticket('paused', 'PAUSED'), waitingOn: 'human' }, pendingApprovals: 0 }] } }) } as never, {} as never, {} as never)
-    expect(await service.workflow('p')).toMatchObject([{ ticketId: 'paused', status: 'PAUSED', waitingOn: 'human' }])
+    const service = createProjectService({ workflow: async () => ({ ok: true, value: { project:{id:'p'},tasks: [{ ticket: { ...ticket('paused', 'PAUSED'), waitingOn: 'human',links:[{kind:'work',id:'W'}],revision:7 }, pendingApprovals: 0,nextAction:{kind:'resume',label:'恢复'} }] } }) } as never, {} as never, {} as never)
+    expect(await service.workflow('p')).toMatchObject([{ ticketId: 'paused', status: 'PAUSED', waitingOn: 'human',revision:7,workIds:['W'],nextAction:{kind:'resume'} }])
+  })
+
+  it('rejects cross-project workflow snapshots before projecting attention',async()=>{
+    const service=createProjectService({workflow:async()=>({ok:true,value:{project:{id:'Q'},tasks:[]}})} as never,{} as never,{} as never)
+    await expect(service.workflow('p')).rejects.toThrow('项目不匹配')
   })
 
   it('loads cards through the read-only API and surfaces failures', async () => {
