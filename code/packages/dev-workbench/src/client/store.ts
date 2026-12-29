@@ -297,16 +297,16 @@ export class WorkbenchStore {
       && sameWorkspaceRoot(active.workspaceRoot, workspace.workspaceRoot)) this.projectInitOpener?.(sessionId)
   }
 
-  savedProjectInitializations(): { sessionId: string; label: string }[] {
+  savedProjectInitializations(): { sessionId: string; label: string; source: ProjectInitSource; brief: string }[] {
     const workspace = this.state.workspace
     if (!workspace?.configured) return []
     const storage = projectInitStorage()
-    const entries: { sessionId: string; label: string }[] = []
+    const entries: ReturnType<WorkbenchStore['savedProjectInitializations']> = []
     const append = (context: ProjectInitContext) => {
       if (!sameWorkspaceRoot(context.workspaceRoot, workspace.workspaceRoot) || entries.some(row => row.sessionId === context.sessionId)) return
       const label = [context.suggestedName, context.suggestedId, context.brief, context.path]
         .find(text => text?.trim())?.trim().replace(/\s+/gu, ' ').slice(0, 88) || '未命名的初始化'
-      entries.push({ sessionId: context.sessionId, label })
+      entries.push({ sessionId: context.sessionId, label, source: context.source, brief: context.brief })
     }
     try {
       if (storage) for (let index = storage.length - 1; index >= 0 && entries.length < 8; index--) {

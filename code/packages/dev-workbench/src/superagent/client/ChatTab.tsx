@@ -1,3 +1,5 @@
+import { Markdown } from '../../client/markdown.js'
+import { redactEvidenceText } from '../../shared/evidence-redaction.js'
 import React, { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { SessionBinding, SessionEventWindow } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
@@ -84,8 +86,17 @@ function ReadonlyInitTranscript({binding}:{binding:SessionBinding}) {
   return <section className="twb-init-history-transcript" aria-label="原会话消息记录" tabIndex={0}>
     {window.hasMore&&<button type="button" disabled={busy} onClick={()=>void loadOlder()}>{busy?'正在读取…':'加载更早记录'}</button>}
     {error&&<p role="alert">更早记录读取失败，可重试。</p>}
-    {!rows.length?<p role="status">本页暂无已保存的消息正文。</p>:rows.map(row=><article key={row.key} className="twb-init-history-message"><strong>{row.role==='user'?'用户':'Agent'}</strong><div>{row.text}</div></article>)}
-    <small>只读显示已保存的消息正文；不包含工具内部输出。</small>
+    {!rows.length ? <p role="status">本页暂无已保存的消息正文。</p> : rows.map(row => {
+      const request = row.role === 'user' && /^开发工作台 · 项目初始化会话\r?\n初始化编号：/u.test(row.text)
+      const text = redactEvidenceText(row.text)
+      if (request) return <details key={row.key} className="twb-init-request">
+        <summary>初始化请求原文</summary><pre>{text}</pre>
+      </details>
+      return <article key={row.key} className="twb-init-history-message" data-role={row.role}>
+        <strong>{row.role === 'user' ? '你' : '项目助手'}</strong>
+        <Markdown content={text} inertLinks />
+      </article>
+    })}
   </section>
 }
 

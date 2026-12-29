@@ -43,7 +43,7 @@ function ProxyCard({ snapshot, onSet, onClear, onCopy, copied }: {
       <button disabled={!snapshot.git.installed} onClick={onClear}>清除代理</button>
     </>}
   >
-    <div className="twb-table-scroll"><table>
+    <div className="twb-table-scroll twb-git-table twb-git-proxy-table"><table>
       <thead><tr><th>来源</th><th>状态</th><th>取值</th><th>说明</th></tr></thead>
       <tbody>
         <tr>
@@ -110,7 +110,7 @@ function LoginCard({ snapshot, login, onLogin, onCancel, onRetry }: {
       <p>{login.message}</p>
       <div className="twb-inline-actions"><button onClick={onRetry}>重试登录</button></div>
     </div>}
-    {snapshot.login.loggedIn && <div className="twb-table-scroll"><table>
+    {snapshot.login.loggedIn && <div className="twb-table-scroll twb-git-table"><table>
       <thead><tr><th>账号</th><th>host</th><th>protocol</th><th>scopes</th><th>token</th></tr></thead>
       <tbody>{snapshot.login.accounts.map(account => <tr key={`${account.host}:${account.account}`}>
         <td><strong>{account.account}</strong>{account.active ? <Badge tone="green">当前账号</Badge> : null}</td>
@@ -148,7 +148,7 @@ export function RepositoriesCard({ snapshot, repositories, loading, onRefresh }:
     </div>}
     {loading && <Loading label="正在读取账号项目…" />}
     {!loading && repositories && !repositories.error && !repositories.repositories.length && <Empty title="该账号没有可访问项目">当前登录账号没有可见的 GitHub 项目。</Empty>}
-    {!loading && repositories && !repositories.error && repositories.repositories.length > 0 && <div className="twb-table-scroll"><table>
+    {!loading && repositories && !repositories.error && repositories.repositories.length > 0 && <div className="twb-table-scroll twb-git-table"><table>
       <thead><tr><th>项目</th><th>owner</th><th>可见性</th><th>默认分支</th><th>更新时间</th></tr></thead>
       <tbody>{repositories.repositories.map(repository => <tr key={repository.nameWithOwner}>
         <td><strong>{repository.nameWithOwner}</strong></td>
@@ -311,7 +311,7 @@ export function GitEnvironment({ store }: ModuleProps) {
       hint="版本与路径来自本机命令，不读取项目配置。"
       actions={<button disabled={loading} onClick={() => { void runCheck(true) }}><RefreshCw size={14} className={loading ? 'twb-spin' : ''} />{loading ? '检测中…' : '重新检测'}</button>}
     >
-      <div className="twb-table-scroll"><table>
+      <div className="twb-table-scroll twb-git-table"><table>
         <thead><tr><th>工具</th><th>状态</th><th>版本</th><th>路径</th></tr></thead>
         <tbody>
           <tr>
