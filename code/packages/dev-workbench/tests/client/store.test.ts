@@ -377,6 +377,16 @@ describe('shared workbench read model', () => {
     await second.refreshProjectInit('init-1')
     expect(second.getSnapshot().projectInit?.status?.plan?.planDigest).toBe('digest-1')
   })
+  it('restores the selected repository acquisition and local code directory after reload', async () => {
+    vi.stubGlobal('localStorage', memoryStorage())
+    const first = fixture().store
+    await first.loadWorkspace()
+    first.startProjectInitSession({initId:'init-source',sessionId:'session-source',workspaceRoot:workspace.workspaceRoot,source:'repository',brief:'',path:'C:/demo',remoteUrl:'',branch:'',assetsDir:'C:/demo/workspace',localCodePath:'C:/demo/code',codeSource:'local',assetSource:'preserve',gitTopology:'preserve'})
+    const reloaded=fixture().store
+    await reloaded.loadWorkspace()
+    expect(reloaded.restoreProjectInitSession('session-source')).toBe(true)
+    expect(reloaded.getSnapshot().projectInit).toMatchObject({localCodePath:'C:/demo/code',codeSource:'local',assetSource:'preserve',gitTopology:'preserve'})
+  })
   it('lists saved initializations only in the selected workspace and reopens exactly the one clicked', async () => {
     vi.stubGlobal('localStorage', memoryStorage())
     const first = fixture().store

@@ -42,7 +42,7 @@ export interface PendingFileCleanup { workspaceRoot: string; projectId: string; 
 /** 建项弹窗第一屏只选来源；名称、ID 与技术栈由 Agent 在会话里与用户确认。 */
 export interface ProjectDialog { mode: 'init' | 'remove'; source: ProjectInitSource; brief: string; name: string; id: string; path: string; remoteUrl: string; branch: string; assetsDir: string; scan?: ProjectInitSourceScan; error: string; deleteFiles: boolean; projectId?: string; repository?: ProjectInitRepository | null; repositorySuggested?: { name?: string; id?: string }; repositories?: GithubRepository[]; repositoriesError?: string; codeSource?: 'github' | 'paste' | 'local' | 'remote-only'; assetSource?: 'skeleton' | 'clone' | 'local' | 'preserve'; assetRemoteUrl?: string; assetBranch?: string; gitTopology?: ProjectGitTopology }
 /** 建项会话：原生会话与右栏初始化面板共享同一个 initId；工作区用于阻止跨工作区误恢复。 */
-export interface ProjectInitSession { initId: string; sessionId: string; workspaceRoot: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; newlyStarted?: boolean; registeredDuringSession?: boolean; error: string; executing: boolean; planInvalidated: boolean; planEdits?: ProjectInitDraft; planEditsDirty: boolean; repositoryNameWithOwner?: string; assetRemoteUrl?: string; assetBranch?: string; gitTopology?: ProjectGitTopology }
+export interface ProjectInitSession { initId: string; sessionId: string; workspaceRoot: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; newlyStarted?: boolean; registeredDuringSession?: boolean; error: string; executing: boolean; planInvalidated: boolean; planEdits?: ProjectInitDraft; planEditsDirty: boolean; repositoryNameWithOwner?: string; localCodePath?: string; codeSource?: ProjectDialog['codeSource']; assetSource?: ProjectDialog['assetSource']; assetRemoteUrl?: string; assetBranch?: string; gitTopology?: ProjectGitTopology }
 /** Unknown restored, failed, canceled, interrupted and completed sessions are view-only. */
 export function canComposeProjectInitialization(session: Pick<ProjectInitSession,'initId'|'status'|'newlyStarted'|'error'>): boolean {
   if (session.error) return false
@@ -85,7 +85,7 @@ export interface WorkbenchState {
 export interface AgentCenterTarget { projectId: string; ticketId?: string }
 
 const PROJECT_INIT_STORAGE_PREFIX = 'dsh-dev-workbench.project-init.v1:'
-type ProjectInitContext = Pick<ProjectInitSession, 'initId' | 'sessionId' | 'workspaceRoot' | 'source' | 'brief' | 'path' | 'remoteUrl' | 'branch' | 'assetsDir' | 'repositoryNameWithOwner' | 'assetRemoteUrl' | 'assetBranch' | 'gitTopology'> & { suggestedName?: string; suggestedId?: string }
+type ProjectInitContext = Pick<ProjectInitSession, 'initId' | 'sessionId' | 'workspaceRoot' | 'source' | 'brief' | 'path' | 'remoteUrl' | 'branch' | 'assetsDir' | 'repositoryNameWithOwner' | 'localCodePath' | 'codeSource' | 'assetSource' | 'assetRemoteUrl' | 'assetBranch' | 'gitTopology'> & { suggestedName?: string; suggestedId?: string }
 const PROJECT_INIT_SOURCES: readonly ProjectInitSource[] = ['unified', 'existing', 'repository', 'remote-code-separate-docs', 'unsure']
 
 /** 浏览器本地存储只保存会话关联与首屏输入；Host 状态和冻结计划始终按 initId 重新读取。 */
@@ -99,7 +99,7 @@ function readProjectInitContext(sessionId: string): ProjectInitContext | undefin
   try {
     const parsed = JSON.parse(storage.getItem(projectInitStorageKey(sessionId)) || '') as Record<string, unknown>
     if (parsed.schemaVersion !== 1 || parsed.sessionId !== sessionId || typeof parsed.initId !== 'string' || typeof parsed.workspaceRoot !== 'string' || !PROJECT_INIT_SOURCES.includes(parsed.source as ProjectInitSource) || typeof parsed.brief !== 'string' || typeof parsed.path !== 'string' || typeof parsed.remoteUrl !== 'string' || typeof parsed.branch !== 'string' || typeof parsed.assetsDir !== 'string') return undefined
-    return { initId: parsed.initId, sessionId, workspaceRoot: parsed.workspaceRoot, suggestedName: typeof parsed.suggestedName === 'string' ? parsed.suggestedName : undefined, suggestedId: typeof parsed.suggestedId === 'string' ? parsed.suggestedId : undefined, source: parsed.source as ProjectInitSource, brief: parsed.brief, path: parsed.path, remoteUrl: parsed.remoteUrl, branch: parsed.branch, assetsDir: parsed.assetsDir, repositoryNameWithOwner: typeof parsed.repositoryNameWithOwner === 'string' ? parsed.repositoryNameWithOwner : undefined, assetRemoteUrl: typeof parsed.assetRemoteUrl === 'string' ? parsed.assetRemoteUrl : undefined, assetBranch: typeof parsed.assetBranch === 'string' ? parsed.assetBranch : undefined, gitTopology: parsed.gitTopology === 'dual' || parsed.gitTopology === 'preserve' || parsed.gitTopology === 'skip' ? parsed.gitTopology : 'single' }
+    return { initId: parsed.initId, sessionId, workspaceRoot: parsed.workspaceRoot, suggestedName: typeof parsed.suggestedName === 'string' ? parsed.suggestedName : undefined, suggestedId: typeof parsed.suggestedId === 'string' ? parsed.suggestedId : undefined, source: parsed.source as ProjectInitSource, brief: parsed.brief, path: parsed.path, remoteUrl: parsed.remoteUrl, branch: parsed.branch, assetsDir: parsed.assetsDir, repositoryNameWithOwner: typeof parsed.repositoryNameWithOwner === 'string' ? parsed.repositoryNameWithOwner : undefined, localCodePath: typeof parsed.localCodePath === 'string' ? parsed.localCodePath : undefined, codeSource: parsed.codeSource === 'github' || parsed.codeSource === 'paste' || parsed.codeSource === 'local' || parsed.codeSource === 'remote-only' ? parsed.codeSource : undefined, assetSource: parsed.assetSource === 'skeleton' || parsed.assetSource === 'clone' || parsed.assetSource === 'local' || parsed.assetSource === 'preserve' ? parsed.assetSource : undefined, assetRemoteUrl: typeof parsed.assetRemoteUrl === 'string' ? parsed.assetRemoteUrl : undefined, assetBranch: typeof parsed.assetBranch === 'string' ? parsed.assetBranch : undefined, gitTopology: parsed.gitTopology === 'dual' || parsed.gitTopology === 'preserve' || parsed.gitTopology === 'skip' ? parsed.gitTopology : 'single' }
   } catch { return undefined }
 }
 function persistProjectInitContext(context: ProjectInitContext): void {
@@ -326,7 +326,8 @@ export class WorkbenchStore {
     const dialog = this.state.projectDialog; if (!dialog || this.state.loading.includes("project-mutation")) return
     const changedAddress = dialog.source === "repository" && "remoteUrl" in patch && patch.remoteUrl?.trim() !== dialog.remoteUrl.trim()
     const leftRepository = dialog.source === "repository" && "source" in patch && patch.source !== "repository"
-    const changedRepository = changedAddress || leftRepository || dialog.source === "repository" && "codeSource" in patch && patch.codeSource !== dialog.codeSource
+    const changedSlot = dialog.source === "repository" && "codeSource" in patch && patch.codeSource !== dialog.codeSource
+    const changedRepository = changedAddress || leftRepository || changedSlot
     if ("path" in patch || "source" in patch || changedRepository) { this.projectPreviewGeneration++; this.loading("project-scan", false) }
     // Repository-derived suggestions belong to that URL, not the project chosen by the user.
     const suggested = { ...dialog.repositorySuggested }
@@ -339,7 +340,7 @@ export class WorkbenchStore {
     // Even editing to the same value makes that field explicit rather than automatic.
     if ("name" in patch) delete suggested.name
     if ("id" in patch) delete suggested.id
-    const next = changedRepository ? { repository: undefined, path: "", ...(changedAddress || leftRepository ? { branch: "" } : {}), ...identity, ...patch } : patch
+    const next = changedRepository ? { repository: undefined, path: "", ...(changedAddress || leftRepository ? { branch: "" } : {}), ...(changedSlot ? { gitTopology: undefined } : {}), ...identity, ...patch } : patch
     this.patch({ projectDialog: { ...dialog, ...next, repositorySuggested: Object.keys(suggested).length ? suggested : undefined,
       error: "", ...("path" in next || "source" in next ? { scan: undefined } : {}) } })
   }

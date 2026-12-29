@@ -25,6 +25,25 @@ export function joinWorkspacePath(root: string, segment: string): string {
   return `${base}${base.includes('\\') && !base.includes('/') ? '\\' : '/'}${segment}`
 }
 
+/** Lexical preview only; Host still validates existence, manifests and resolved boundaries. */
+function directoryParent(path: string): string {
+  const clean = path.trim().replace(/[\\/]+$/, '')
+  const last = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'))
+  return last < 0 ? '' : clean.slice(0, last === 0 || /^[A-Za-z]:$/.test(clean.slice(0,last)) ? last + 1 : last)
+}
+function assetDirectoryWithinProject(path: string, projectRoot: string): boolean {
+  const clean = path.trim().replace(/[\\/]+$/, '')
+  if (!clean || clean.split(/[\\/]/).some(part => part === '.' || part === '..')) return false
+  const absolute = /^(?:[A-Za-z]:[\\/]|[\\/])/.test(clean)
+  if (!absolute) return !/[\\/:]/.test(clean)
+  if (!projectRoot) return true
+  const normalize = (value: string) => {
+    const normalized = value.replace(/\\/g,'/').replace(/\/+$/, '')
+    return /^[A-Za-z]:|^\/\//.test(normalized) ? normalized.toLowerCase() : normalized
+  }
+  return normalize(directoryParent(clean)) === normalize(projectRoot)
+}
+
 /** 项目标识与该目录最后一段名称不一致时返回目录名，一致或缺少任一侧时返回空串。 */
 export function mismatchedDirectoryName(id: string, path: string): string {
   const trimmedId = id.trim()
@@ -48,7 +67,7 @@ export function identityHint(id: string, path: string, discoveredId: string): { 
 const SOURCE_OPTIONS: { id: ProjectInitSource; title: string; description: string; icon: React.ReactNode }[] = [
   { id: 'unified', title: '新建统一仓库项目', description: '统一管理代码、文档与测试资料。', icon: <Plus size={18} /> },
   { id: 'existing', title: '接入已有项目', description: '检查现有代码、文档与项目配置，不改动原文件。', icon: <FolderInput size={18} /> },
-  { id: 'repository', title: '从 GitHub 仓库开始', description: '先拉代码，再按真实目录分析；可另配 workspace。', icon: <Github size={18} /> },
+  { id: 'repository', title: '从代码仓库开始', description: '选择 GitHub 仓库、复用本地代码或仅登记远端。', icon: <Github size={18} /> },
   { id: 'remote-code-separate-docs', title: '远端代码 + 独立文档', description: '代码与文档分开管理。', icon: <FolderOpen size={18} /> },
   { id: 'unsure', title: '我不确定，让 Agent 判断', description: '说明目标后，由 Agent 帮你确认来源。', icon: <Bot size={18} /> },
 ]
@@ -134,9 +153,25 @@ export function ProjectModal({ store, state, services, dialog, busy }: { store: 
   const removingName = removing?.name || removing?.id || dialog.projectId || state.project?.project.name || state.filters.projectId
   const removingPath = removing?.path || removing?.projectRoot || state.project?.project.path || ''
   const suggestedId = dialog.id.trim()
-  const defaultPath = suggestedId ? joinWorkspacePath(workspaceRoot, suggestedId) : ''
+  const configuredProjectsRoot = state.workspace?.projectsRoot?.trim() || ''
+  const projectsRoot = !configuredProjectsRoot || configuredProjectsRoot === '.' ? workspaceRoot
+    : /^(?:[A-Za-z]:[\\/]|[\\/])/.test(configuredProjectsRoot) ? configuredProjectsRoot : joinWorkspacePath(workspaceRoot, configuredProjectsRoot)
+  const defaultPath = suggestedId ? joinWorkspacePath(projectsRoot, suggestedId) : ''
   const defaultAssets = defaultPath ? joinWorkspacePath(defaultPath, 'workspace') : ''
-  const repositoryProjectPath = dialog.codeSource === 'local' ? dialog.path.trim() : defaultPath
+  const codeSource = dialog.codeSource || 'github'
+  const assetSource = dialog.assetSource || 'skeleton'
+  const localCode = codeSource === 'local'
+  const remoteOnly = codeSource === 'remote-only'
+  const repositoryClone = !localCode && !remoteOnly
+  const reuseAssets = assetSource === 'local' || assetSource === 'preserve'
+  const codePath = dialog.path.trim().replace(/[\\/]+$/, '')
+  const codeParent = directoryParent(codePath)
+  const repositoryProjectPath = localCode ? codeParent : defaultPath
+  const repositoryTopology = dialog.gitTopology || (localCode ? 'preserve' : remoteOnly ? 'skip' : 'single')
+  const repositoryBlockedReason = localCode
+    ? (!codePath || !codeParent || !dialog.scan?.exists || !dialog.scan.isDirectory ? '请选择本地代码目录并通过检查。' : '')
+    : (!dialog.remoteUrl.trim() ? '请先填写或选择仓库地址。' : '')
+  const repositoryAssetBlockedReason = assetSource === 'clone' && !dialog.assetRemoteUrl?.trim() ? '请填写资产仓库地址。' : reuseAssets && !dialog.assetsDir.trim() ? '请选择本地资产目录。' : reuseAssets && !assetDirectoryWithinProject(dialog.assetsDir, repositoryProjectPath) ? '资产目录必须是项目根下的直属子目录。' : ''
 
   const scanning = state.loading.includes('project-scan')
   const existing = dialog.source === 'existing'
@@ -146,13 +181,14 @@ export function ProjectModal({ store, state, services, dialog, busy }: { store: 
   // 目录里已有项目配置时比较对象是清单标识，不再要求改成目录名。
   const hint = existing || dialog.source === 'unified' ? identityHint(suggestedId, dialog.path, dialog.scan?.projectId || '') : undefined
   const alreadyRegistered = existing && !!dialog.scan?.projectId && state.workspace?.projects.some(project => project.id === dialog.scan?.projectId)
-  const canContinue = !starting && !idInvalid && !hint && !alreadyRegistered && canContinueProjectSource(dialog.source, dialog.path, scanning || picking, dialog.error, dialog.scan) && (!remote || !!dialog.remoteUrl.trim())
+  const canContinue = !starting && !idInvalid && !hint && !alreadyRegistered && canContinueProjectSource(dialog.source, dialog.path, scanning || picking, dialog.error, dialog.scan) && (dialog.source === 'repository' ? !repositoryBlockedReason && !repositoryAssetBlockedReason : !remote || !!dialog.remoteUrl.trim())
   const blockedReason = dialog.mode === 'init' && !canContinue && !starting
     ? dialog.error ? '请修正目录，重新检查后再继续。'
       : scanning || picking ? '等待目录检查完成。'
       : alreadyRegistered ? '该项目已登记到工作台，请在项目列表中打开。'
       : idInvalid || hint ? '请先修正项目标识。'
       : existing ? '请选择已有项目目录并通过检查。'
+      : dialog.source === 'repository' ? repositoryBlockedReason || repositoryAssetBlockedReason
       : remote ? '请先填写或选择仓库地址。' : ''
     : ''
   const pickDirectory = async () => {
@@ -160,6 +196,14 @@ export function ProjectModal({ store, state, services, dialog, busy }: { store: 
     try {
       const path = await services.uiWorkspace.pickDirectory()
       if (path) { store.updateProjectDialog({ path }); await store.scanProjectSource() }
+    } catch (error) { setLocalError(errorText(error)) }
+    finally { setPicking(false) }
+  }
+  const pickAssetDirectory = async () => {
+    setLocalError(''); setPicking(true)
+    try {
+      const path = await services.uiWorkspace.pickDirectory()
+      if (path) store.updateProjectDialog({ assetsDir: path })
     } catch (error) { setLocalError(errorText(error)) }
     finally { setPicking(false) }
   }
@@ -174,20 +218,21 @@ export function ProjectModal({ store, state, services, dialog, busy }: { store: 
         source: dialog.source,
         brief: dialog.brief.trim(),
         projectPath: (dialog.source === 'repository' ? repositoryProjectPath : dialog.path.trim()) || undefined,
-        remoteUrl: dialog.remoteUrl.trim() || undefined,
-        branch: dialog.branch.trim() || undefined,
-        assetsDir: dialog.assetsDir.trim() || (dialog.source === 'unified' && defaultAssets ? defaultAssets : undefined),
+        localCodePath: dialog.source === 'repository' && localCode ? codePath : undefined,
+        remoteUrl: remote && !(dialog.source === 'repository' && localCode) ? dialog.remoteUrl.trim() || undefined : undefined,
+        branch: remote && !(dialog.source === 'repository' && localCode) ? dialog.branch.trim() || undefined : undefined,
+        assetsDir: dialog.source === 'repository' ? (reuseAssets ? dialog.assetsDir.trim() : undefined) : dialog.assetsDir.trim() || (dialog.source === 'unified' && defaultAssets ? defaultAssets : undefined),
         suggestedName: dialog.name.trim() || undefined,
         suggestedId: dialog.id.trim() || undefined,
         repositoryNameWithOwner: dialog.source === 'repository' && dialog.codeSource === 'github' && dialog.repository?.nameWithOwner === dialog.remoteUrl.trim() ? dialog.repository.nameWithOwner : undefined,
-        codeSource: dialog.source === 'repository' ? (dialog.codeSource || 'github') : undefined,
-        assetSource: dialog.source === 'repository' ? (dialog.assetSource || 'skeleton') : undefined,
-        assetRemoteUrl: dialog.assetSource === 'clone' ? (dialog.assetRemoteUrl || '').trim() || undefined : undefined,
-        assetBranch: dialog.assetBranch?.trim() || undefined,
-        gitTopology: dialog.source === 'repository' ? (dialog.gitTopology || 'single') : dialog.gitTopology,
+        codeSource: dialog.source === 'repository' ? codeSource : undefined,
+        assetSource: dialog.source === 'repository' ? assetSource : undefined,
+        assetRemoteUrl: dialog.source === 'repository' && assetSource === 'clone' ? (dialog.assetRemoteUrl || '').trim() || undefined : undefined,
+        assetBranch: dialog.source === 'repository' && assetSource === 'clone' ? dialog.assetBranch?.trim() || undefined : undefined,
+        gitTopology: dialog.source === 'repository' ? repositoryTopology : undefined,
       }
       const receipt = await dispatchProjectInitSession(services, context, buildProjectInitPrompt(context))
-      store.startProjectInitSession({ ...context, initId, sessionId: receipt.sessionId, source: dialog.source, brief: dialog.brief.trim(), path: context.projectPath || '', remoteUrl: dialog.remoteUrl.trim(), branch: dialog.branch.trim(), assetsDir: context.assetsDir || '' })
+      store.startProjectInitSession({ ...context, initId, sessionId: receipt.sessionId, source: dialog.source, brief: dialog.brief.trim(), path: context.projectPath || '', remoteUrl: context.remoteUrl || '', branch: context.branch || '', assetsDir: context.assetsDir || '' })
     } catch (error) { setLocalError(errorText(error)) }
     finally { setStarting(false) }
   }
@@ -218,14 +263,15 @@ export function ProjectModal({ store, state, services, dialog, busy }: { store: 
       {dialog.source === 'unified' && <><Field title="项目目录"><input aria-label="项目目录" value={dialog.path} disabled={starting} placeholder={defaultPath} onChange={event => store.updateProjectDialog({ path: event.target.value })} /></Field><div className="twb-inline-actions"><button type="button" title="只读检查目录里是否已有项目清单或 workspace" disabled={!dialog.path.trim() || scanning || starting} onClick={() => { void store.scanProjectSource() }}>{scanning ? '正在检查…' : '检查目录'}</button></div>{dialog.scan?.manifestPath ? <div className="twb-alert" role="status"><strong>目录里已有项目配置</strong><p>发现 {dialog.scan.manifestPath}（标识 {dialog.scan.projectId || '待确认'}）。建议改用「接入已有项目」；继续新建会按复用处理，不会重建 workspace。</p><button type="button" onClick={() => store.updateProjectDialog({ source: 'existing' })}>改用接入已有项目</button></div> : dialog.scan?.hasWorkspace ? <div className="twb-alert" role="status"><strong>目录里已有 workspace</strong><p>继续新建会按复用处理，只补缺失文件，不会重建同名 workspace。</p><button type="button" onClick={() => store.updateProjectDialog({ source: 'existing' })}>改用接入已有项目</button></div> : null}<p className="twb-source">目标目录已存在且已有 code/、workspace/ 或清单时按复用处理，只补缺失；目录非空但没有项目结构时仍会中止。留空则使用建议目录 <code>{defaultPath || '（先填项目标识）'}</code>。</p></>}
       {existing && <section className="twb-init-location"><Field title="已有项目目录"><input required aria-label="已有项目目录" value={dialog.path} disabled={starting} placeholder="包含代码、文档或项目配置的目录" onChange={event => store.updateProjectDialog({ path: event.target.value })} /></Field><div className="twb-inline-actions"><button type="button" title="打开系统目录选择器，选中后只读扫描" disabled={picking || scanning || starting} onClick={() => { void pickDirectory() }}><FolderOpen size={14} />{picking ? '正在选择…' : '选择目录'}</button><button type="button" title={dialog.path.trim() ? '只读检查这个目录的代码、文档与 Git 状态' : '先选择或填写目录，再检查'} disabled={!dialog.path.trim() || scanning || starting} onClick={() => { void store.scanProjectSource() }}>{scanning ? '正在检查…' : '检查目录'}</button></div>{dialog.scan && <div className="twb-init-scan"><strong>目录检查</strong><dl><dt>存在</dt><dd>{dialog.scan.exists ? '是' : '否'}</dd><dt>项目配置</dt><dd>{dialog.scan.manifestPath ? '已发现' : '未发现'}</dd><dt>项目标识</dt><dd>{dialog.scan.projectId || '待 Agent 确认'}</dd>{dialog.scan.projectRoot && <><dt>项目根</dt><dd><code>{dialog.scan.projectRoot}</code></dd></>}<dt>代码 / 文档</dt><dd>{dialog.scan.hasCode ? `有代码（${dialog.scan.codeDir || '已解析'}）` : '无代码'} · {dialog.scan.hasWorkspace ? '有项目文档目录' : '无项目文档目录'}</dd><dt>Git</dt><dd>{dialog.scan.git.isRepository ? `${dialog.scan.git.branch || '已初始化'}${dialog.scan.git.dirty ? ' · 有未提交变更' : ''}` : '未初始化'}</dd></dl>{!!dialog.scan.warnings?.length && <ul className="twb-init-scan-warnings">{dialog.scan.warnings.map(message => <li key={message}>{message}</li>)}</ul>}<small>目录检查不会改动任何文件。</small></div>}</section>}
       {dialog.source === 'repository' && <section className="twb-init-remote">
-        <div className="twb-inline-actions"><button type="button" disabled={starting} onClick={() => { void store.loadGithubRepositories() }}>检查 GitHub 登录并列出仓库</button>{dialog.repositoriesError && <span role="alert">{dialog.repositoriesError}</span>}</div>
-        {!!dialog.repositories?.length && <ul className="twb-init-scan-warnings">{dialog.repositories.map(item => <li key={item.nameWithOwner}><button type="button" className="twb-link" onClick={() => store.chooseRepository(item.nameWithOwner)}>{item.nameWithOwner}{item.isPrivate ? '（私有）' : ''}</button></li>)}</ul>}
-        <div className="twb-form-grid"><Field title="仓库地址"><input required aria-label="仓库地址" value={dialog.remoteUrl} disabled={starting} placeholder="https://github.com/owner/repo.git 或 owner/repo" onChange={event => store.updateProjectDialog({ remoteUrl: event.target.value })} /></Field><Field title="分支（可选）"><input aria-label="仓库分支" value={dialog.branch} disabled={starting} placeholder="默认分支" onChange={event => store.updateProjectDialog({ branch: event.target.value })} /></Field></div>
-        <div className="twb-form-grid"><Field title="代码槽位"><select aria-label="代码来源" value={dialog.codeSource || 'github'} disabled={starting} onChange={event => store.updateProjectDialog({ codeSource: event.target.value as NonNullable<ProjectDialog['codeSource']> })}><option value="github">GitHub 账号选择</option><option value="paste">粘贴仓库地址</option><option value="local">本地已有代码目录</option><option value="remote-only">仅登记远端地址</option></select></Field><Field title="资产槽位"><select aria-label="资产来源" value={dialog.assetSource || 'skeleton'} disabled={starting} onChange={event => store.updateProjectDialog({ assetSource: event.target.value as NonNullable<ProjectDialog['assetSource']> })}><option value="skeleton">新建 workspace 骨架</option><option value="clone">另一个仓库</option><option value="local">本地已有目录</option><option value="preserve">已有清单只登记</option></select></Field></div>
+        <div className="twb-form-grid"><Field title="代码来源"><select aria-label="代码来源" value={codeSource} disabled={starting} onChange={event => store.updateProjectDialog({ codeSource: event.target.value as NonNullable<ProjectDialog['codeSource']> })}><option value="github">GitHub 账号选择</option><option value="paste">粘贴仓库地址</option><option value="local">本地已有代码目录</option><option value="remote-only">仅登记远端地址</option></select></Field><Field title="资产来源"><select aria-label="资产来源" value={assetSource} disabled={starting} onChange={event => store.updateProjectDialog({ assetSource: event.target.value as NonNullable<ProjectDialog['assetSource']> })}><option value="skeleton">新建 workspace 骨架</option><option value="clone">另一个仓库</option><option value="local">本地已有目录</option><option value="preserve">已有清单只登记</option></select></Field></div>
+        {codeSource === 'github' && <><div className="twb-inline-actions"><button type="button" disabled={starting} onClick={() => { void store.loadGithubRepositories() }}>检查 GitHub 登录并列出仓库</button>{dialog.repositoriesError && <span role="alert">{dialog.repositoriesError}</span>}</div>
+        {!!dialog.repositories?.length && <ul className="twb-init-scan-warnings">{dialog.repositories.map(item => <li key={item.nameWithOwner}><button type="button" className="twb-link" onClick={() => store.chooseRepository(item.nameWithOwner)}>{item.nameWithOwner}{item.isPrivate ? '（私有）' : ''}</button></li>)}</ul>}</>}
+        {localCode ? <><Field title="本地代码目录"><input aria-label="本地代码目录" value={dialog.path} disabled={starting} onChange={event => store.updateProjectDialog({ path: event.target.value })} /></Field><div className="twb-inline-actions"><button type="button" disabled={picking || starting} onClick={() => { void pickDirectory() }}>选择目录</button><button type="button" disabled={!codePath || scanning || starting} onClick={() => { void store.scanProjectSource() }}>{scanning ? '正在检查…' : '检查目录'}</button>{dialog.scan?.exists && dialog.scan.isDirectory && <span role="status">目录检查通过</span>}</div></> : <div className="twb-form-grid"><Field title="仓库地址"><input required aria-label="仓库地址" value={dialog.remoteUrl} disabled={starting} placeholder="https://github.com/owner/repo.git 或 owner/repo" onChange={event => store.updateProjectDialog({ remoteUrl: event.target.value })} /></Field><Field title="分支（可选）"><input aria-label="仓库分支" value={dialog.branch} disabled={starting} placeholder="默认分支" onChange={event => store.updateProjectDialog({ branch: event.target.value })} /></Field></div>}
         {dialog.assetSource === 'clone' && <div className="twb-form-grid"><Field title="资产仓库地址"><input aria-label="资产仓库地址" value={dialog.assetRemoteUrl || ''} disabled={starting} onChange={event => store.updateProjectDialog({ assetRemoteUrl: event.target.value })} /></Field><Field title="资产分支（可选）"><input aria-label="资产分支" value={dialog.assetBranch || ''} disabled={starting} placeholder="默认分支" onChange={event => store.updateProjectDialog({ assetBranch: event.target.value })} /></Field></div>}
-        <Field title="Git 拓扑"><select aria-label="Git 拓扑" value={dialog.gitTopology || 'single'} disabled={starting} onChange={event => store.updateProjectDialog({ gitTopology: event.target.value as ProjectGitTopology })}><option value="single">单仓（项目根 .git）</option><option value="dual">双仓（code/ 与 workspace/ 各自仓库）</option><option value="skip">暂不初始化</option></select></Field>
-        <div className="twb-init-scan"><strong>预计（克隆前）</strong><dl><dt>目标目录</dt><dd><code>{repositoryProjectPath || '（先填项目标识）'}</code></dd><dt>代码</dt><dd>{dialog.codeSource === 'local' ? `复用 ${dialog.path || '本地目录'}` : `clone ${dialog.remoteUrl || '（未选择仓库）'}（${dialog.branch || '默认分支'}）`}</dd><dt>资产</dt><dd>{dialog.assetSource === 'clone' ? `clone ${dialog.assetRemoteUrl || '（未填地址）'}` : dialog.assetSource === 'local' ? '复用已有 workspace' : dialog.assetSource === 'preserve' ? '已有清单只登记' : '新建 workspace 骨架'}</dd><dt>Git 拓扑</dt><dd>{dialog.gitTopology || 'single'}（克隆后按真实目录判定）</dd></dl><small>真正布局以克隆后的只读分析为准，确认前不会移动或覆盖任何文件。</small></div>
-        <p className="twb-muted">仓库列表来自本机 gh CLI；令牌不会进入草稿、计划或日志。克隆需要认证时请先执行 gh auth login。</p>
+        {reuseAssets && <><Field title="本地资产目录"><input aria-label="本地资产目录" value={dialog.assetsDir} disabled={starting} placeholder={repositoryProjectPath ? joinWorkspacePath(repositoryProjectPath, 'workspace') : 'workspace'} onChange={event => store.updateProjectDialog({ assetsDir: event.target.value })} /></Field><div className="twb-inline-actions"><button type="button" disabled={picking || starting} onClick={() => { void pickAssetDirectory() }}>选择资产目录</button><small>资产目录需位于项目根下的直属子目录。</small></div></>}
+        <Field title="Git 拓扑"><select aria-label="Git 拓扑" value={repositoryTopology} disabled={starting} onChange={event => store.updateProjectDialog({ gitTopology: event.target.value as ProjectGitTopology })}><option value="single">单仓（项目根 .git）</option><option value="dual">双仓（code/ 与 workspace/ 各自仓库）</option><option value="preserve">保留现有 Git</option><option value="skip">暂不初始化</option></select></Field>
+        <div className="twb-init-scan"><strong>预计（确认前）</strong><dl><dt>目标目录</dt><dd><code>{repositoryProjectPath || '（先填项目标识或选择代码目录）'}</code></dd><dt>代码</dt><dd>{localCode ? `复用 ${codePath || '本地目录'}（不克隆）` : remoteOnly ? `仅登记 ${dialog.remoteUrl || '（未填地址）'}（不克隆）` : `clone ${dialog.remoteUrl || '（未选择仓库）'}（${dialog.branch || '默认分支'}）`}</dd><dt>资产</dt><dd>{assetSource === 'clone' ? `clone ${dialog.assetRemoteUrl || '（未填地址）'}` : reuseAssets ? `${assetSource === 'preserve'?'仅登记已有清单':'复用资产'} ${dialog.assetsDir || '（先选目录）'}` : '新建 workspace 骨架'}</dd><dt>Git 拓扑</dt><dd>{repositoryTopology}{repositoryClone ? '（克隆后按真实目录判定）' : '（以只读检查的方案为准）'}</dd></dl><small>确认前不会移动或覆盖任何文件。</small></div>
+        {repositoryClone && <p className="twb-muted">仓库列表来自本机 gh CLI；令牌不会进入草稿、计划或日志。克隆需要认证时请先执行 gh auth login。</p>}
       </section>}
       {dialog.source === 'remote-code-separate-docs' && <section className="twb-init-remote"><div className="twb-form-grid"><Field title="远端仓库地址"><input required aria-label="远端仓库地址" value={dialog.remoteUrl} disabled={starting} placeholder="https://example.com/team/service.git" onChange={event => store.updateProjectDialog({ remoteUrl: event.target.value })} /></Field><Field title="分支（可选）"><input aria-label="远端分支" value={dialog.branch} disabled={starting} placeholder="main" onChange={event => store.updateProjectDialog({ branch: event.target.value })} /></Field></div><Field title="项目数据目录"><input aria-label="项目数据目录" value={dialog.assetsDir} disabled={starting} placeholder={defaultAssets} onChange={event => store.updateProjectDialog({ assetsDir: event.target.value })} /></Field><Field title="本地代码目录（可选）"><input aria-label="本地代码目录" value={dialog.path} disabled={starting} placeholder="留空则由 Agent 询问是否下载代码或只登记远端仓库" onChange={event => store.updateProjectDialog({ path: event.target.value })} /></Field><p className="twb-muted">Git 访问令牌不会保存在这里，也不会交给 Agent。需要认证时请使用系统凭据入口。</p></section>}
       {dialog.source === 'unsure' && <p className="twb-source">Agent 会先确认业务目标和现有资料，再判断项目结构。</p>}

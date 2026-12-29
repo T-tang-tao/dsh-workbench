@@ -443,6 +443,7 @@ export interface ProjectInitAgentContext {
   source: ProjectInitSource
   brief: string
   projectPath?: string
+  localCodePath?: string
   remoteUrl?: string
   branch?: string
   assetsDir?: string
@@ -468,7 +469,10 @@ const SOURCE_LABELS: Record<ProjectInitSource, string> = {
 export function buildProjectInitPrompt(context: ProjectInitAgentContext): string {
   return renderClientPrompt('client.project-init.handoff', {
     ...context,
-    source: String(SOURCE_LABELS[context.source]),
+    source: context.source === 'repository' && context.codeSource === 'local' ? '复用本地代码目录（不克隆）' : context.source === 'repository' && context.codeSource === 'remote-only' ? '仅登记远端代码（不克隆）' : String(SOURCE_LABELS[context.source]),
+    repoAcquisition: context.source === 'repository' && context.codeSource ? ({ github: 'clone', paste: 'clone', local: 'local-existing', 'remote-only': 'remote-only' } as const)[context.codeSource] : '',
+    repoDocsSource: context.source === 'repository' && context.assetSource ? ({ skeleton: 'create', clone: 'clone', local: 'local-existing', preserve: 'preserve' } as const)[context.assetSource] : '',
+    localCodePath: context.source === 'repository' && context.codeSource === 'local' ? context.localCodePath : undefined,
     needsGoal: context.source === 'unsure' && !context.brief.trim() ? 'yes' : '',
     codeSourceLabel: context.codeSource ? ({ github: 'GitHub 账号选择', paste: '粘贴仓库地址', local: '本地已有代码目录（不克隆）', 'remote-only': '仅登记远端地址（不克隆）' } as const)[context.codeSource] : '',
     assetSourceLabel: context.assetSource ? ({ skeleton: '新建 workspace 骨架', clone: '另一个资产仓库', local: '复用本地已有资产目录', preserve: '已有清单只登记' } as const)[context.assetSource] : '',
