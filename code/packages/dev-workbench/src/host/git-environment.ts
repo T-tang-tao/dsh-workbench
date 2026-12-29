@@ -10,6 +10,7 @@
  * - 登录与代理写入追加本地操作记录（凭据不入记录）。
  */
 import { execFile, spawn } from 'node:child_process'
+import { isGithubGraphqlEof } from './github-repos.ts'
 import type { GitEnvAccount, GitEnvLogin, GitEnvLoginState, GitEnvProxy, GitEnvProxyRequest, GitEnvProxyResult, GitEnvProxySource, GitEnvRepository, GitEnvRepositoryList, GitEnvSnapshot, GitEnvSystemProxy, GitEnvToolInfo } from '../shared/api.ts'
 
 export interface CommandResult {
@@ -394,7 +395,10 @@ export class GitEnvironmentService {
       return { loggedIn: false, repositories: [], error: auth.error || '未登录' }
     }
     const bounded = Math.max(1, Math.min(100, Math.trunc(limit) || 100))
-    const listed = await this.run('gh', ['repo', 'list', '--limit', String(bounded), '--json', 'nameWithOwner,isPrivate,defaultBranchRef,updatedAt'], 30_000)
+    const args = ['repo', 'list', '--limit', String(bounded), '--json', 'nameWithOwner,isPrivate,defaultBranchRef,updatedAt']
+    let listed = await this.run('gh', args, 30_000)
+    // Retry only the observed transient EOF, once, using the same configuration.
+    if (listed.code !== 0 && isGithubGraphqlEof(listed.stderr)) listed = await this.run('gh', args, 10_000)
     if (listed.code !== 0) {
       return { loggedIn: true, repositories: [], error: this.commandError('gh', listed) }
     }

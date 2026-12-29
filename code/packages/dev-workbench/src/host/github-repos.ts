@@ -14,6 +14,11 @@ export type GithubRunner = (
 const GITHUB_PREFIX = /^(?:https?:\/\/|ssh:\/\/)?(?:[^@/]+@)?github\.com[:/]/i
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 
+/** Exact observed transient GraphQL transport error, not auth or TLS failures. */
+export function isGithubGraphqlEof(stderr: string): boolean {
+  return /^Post "https:\/\/api\.github\.com\/graphql": EOF$/i.test(stderr.trim())
+}
+
 /** 把 https / ssh / owner/repo 三种写法归一化为 owner/repo；非 GitHub 返回 undefined。 */
 export function normalizeRepositoryInput(raw: string): string | undefined {
   const text = raw.trim()
@@ -94,7 +99,7 @@ export class GithubRepositoryService {
     let listed = await this.runner(args)
     // A read-only GraphQL request can lose its connection transiently. Retry
     // once with the same gh login/network configuration and a shorter timeout.
-    if (listed.code !== 0 && /^Post "https:\/\/api\.github\.com\/graphql": EOF$/i.test(listed.stderr.trim())) {
+    if (listed.code !== 0 && isGithubGraphqlEof(listed.stderr)) {
       listed = await this.runner(args, 10_000)
     }
     if (listed.code !== 0) return { repositories: [], error: this.failure(listed) }
