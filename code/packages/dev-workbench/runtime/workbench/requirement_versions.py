@@ -1053,6 +1053,17 @@ def create_draft(
         requirement_id = str(request.get("requirementId") or "").strip()
         changes = request.get("changes")
         is_update = isinstance(changes, dict)
+        # Native tool serializers can populate every optional update field with
+        # its empty schema default. Only an unambiguously new request (no ID,
+        # no base, revision zero) may ignore these exact placeholders. Never
+        # erase intentional changes, including clearing fields of existing IDs.
+        if is_update and not requirement_id and request.get("baseVersionId") in (None, "") and expected == 0:
+            empty_defaults = {
+                "title": "", "moduleId": "", "description": "", "priority": "", "risk": "", "source": "",
+                "acceptanceCriteria": [], "addAcceptanceCriteria": [], "removeAcceptanceCriteria": [],
+            }
+            if all(field in empty_defaults and value == empty_defaults[field] for field, value in changes.items()):
+                is_update = False
         if requirement_id and (requirement_id in state["requirements"] or requirement_by_id(yaml_rows, requirement_id)):
             if not is_update:
                 if request.get("baseVersionId") is not None or expected > 0:
