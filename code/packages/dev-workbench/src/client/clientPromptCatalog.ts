@@ -1,7 +1,7 @@
 /** Browser-bundled prompt text. Runtime facts never belong in this catalog. */
 export const CLIENT_PROMPT_CATALOG = {
   "client.project-init.handoff": {
-    "version": 4,
+    "version": 5,
     "lines": [
       "开发工作台 · 项目初始化会话",
       "初始化编号：{{initId}}",
@@ -26,6 +26,18 @@ export const CLIENT_PROMPT_CATALOG = {
       {
         "when": "codeSourceLabel",
         "text": "用户选择的代码来源：{{codeSourceLabel}}"
+      },
+      {
+        "when": "localCodePath",
+        "text": "用户选择的本地代码目录，localCodePath: {{localCodePath}}"
+      },
+      {
+        "when": "repoAcquisition",
+        "text": "代码获取方式 acquisition: {{repoAcquisition}}。保留用户明确选择；local-existing 与 remote-only 都不得用 clone 替代。"
+      },
+      {
+        "when": "repoDocsSource",
+        "text": "文档获取方式 docsSource: {{repoDocsSource}}。按选择检查目录或清单，不擅自克隆或覆盖。"
       },
       {
         "when": "assetSourceLabel",

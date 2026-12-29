@@ -34,8 +34,8 @@ const legacyHashes = {
 describe('versioned client handoff prompts', () => {
   for (const [id, run] of Object.entries(vectors)) {
     if (id === 'initBare' || id === 'initRemote') {
-      it(`uses the v4 initialization confirmation rule for ${id}`, () => {
-        expect(CLIENT_PROMPT_CATALOG['client.project-init.handoff'].version).toBe(4)
+      it(`uses the v5 initialization confirmation rule for ${id}`, () => {
+        expect(CLIENT_PROMPT_CATALOG['client.project-init.handoff'].version).toBe(5)
         const result = JSON.stringify(run())
         expect(result).toContain('未确认的可选字段留空交给 Host 标为待定')
         expect(result).toContain('确认并初始化')
@@ -81,4 +81,15 @@ describe('versioned client handoff prompts', () => {
     expect(() => renderClientPrompt(id, {})).toThrow('missing variable scope')
     expect(renderClientPrompt(id, { scope: '{{untrusted}}' })[0]).toContain('{{untrusted}}')
   })
+})
+
+
+it('communicates the selected local code and remote-only acquisition without clone instructions for the code slot', () => {
+  const local=buildProjectInitPrompt({initId:'init-local',workspaceRoot:'C:/assets',source:'repository',brief:'',codeSource:'local',assetSource:'local',projectPath:'C:/assets/demo',localCodePath:'C:/assets/demo/code',assetsDir:'C:/assets/demo/workspace'})
+  expect(local).toContain('localCodePath: C:/assets/demo/code')
+  expect(local).toContain('acquisition: local-existing')
+  expect(local).toContain('docsSource: local-existing')
+  const remote=buildProjectInitPrompt({initId:'init-remote',workspaceRoot:'C:/assets',source:'repository',brief:'',codeSource:'remote-only',remoteUrl:'https://github.com/example/repo.git',assetSource:'preserve',assetsDir:'C:/assets/demo/workspace'})
+  expect(remote).toContain('acquisition: remote-only')
+  expect(remote).toContain('docsSource: preserve')
 })
