@@ -2749,6 +2749,8 @@
 .twb-release-release-blockers { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
 
 /* 版本计划 UI：页头、列表、详情与弹窗共用一套间距和主次层级。 */
+.twb-release-git-summary { display: grid; gap: 8px; padding-bottom: 12px; margin-bottom: 8px; border-bottom: 1px solid var(--twb-border); }
+.twb-release-git-summary .twb-section-head h3 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; }
 .twb-release-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
 .twb-release-ledger { flex: 1 1 260px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--twb-muted); font-size: 12px; }
 .twb-release-note { margin: 0; color: var(--twb-muted); font-size: 12px; }

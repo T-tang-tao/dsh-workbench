@@ -10,12 +10,16 @@ from runner.project import resolve_project
 from security.paths import ensure_within
 
 
-def _run(cwd: Path, *args: str) -> str:
+def _run_checked(cwd: Path, *args: str) -> str | None:
     result = subprocess.run(
         ["git", *args], cwd=str(cwd), capture_output=True, text=True,
         encoding="utf-8", errors="replace", timeout=60,
     )
-    return result.stdout if result.returncode == 0 else ""
+    return result.stdout if result.returncode == 0 else None
+
+
+def _run(cwd: Path, *args: str) -> str:
+    return _run_checked(cwd, *args) or ""
 
 
 _HTTP_SCHEMES = {"http", "https"}
@@ -123,7 +127,8 @@ def _state(path: Path) -> dict:
     if repository:
         branch = _run(path, "rev-parse", "--abbrev-ref", "HEAD").strip()
         remote = redact_remote(_run(path, "remote", "get-url", "origin").strip())
-        dirty = bool(_run(path, "status", "--porcelain").strip())
+        status = _run_checked(path, "status", "--porcelain")
+        dirty = None if status is None else bool(status.strip())
     return {
         "path": str(path), "isRepository": repository, "branch": branch,
         "remote": remote, "dirty": dirty,

@@ -9,6 +9,7 @@ import { Badge, Card, Empty, Loading, dialogKeys, formatTime, useDialogFocus, ty
 import { productCurationHandoff } from './ProductDocs.js'
 import { RequirementIntakeDialog } from './RequirementIntakeDialog.js'
 import { ReleaseEditor } from './ReleaseEditor.js'
+import { ProjectGitSummary } from './ProjectGitSummary.js'
 import { FeedbackForm } from './Feedback.js'
 
 function BlockerList({ blockers }: { blockers: readonly ReleaseBlocker[] }) {
@@ -203,7 +204,7 @@ export function Releases(props: ModuleProps) {
   const [statusTarget, setStatusTarget] = useState<{ release: ReleasePlanView; status: ReleaseStatus; revision: number }>()
   const [feedbackTarget, setFeedbackTarget] = useState<{ projectId: string; source: string }>()
   const [intakeRelease, setIntakeRelease] = useState<{ releaseId: string; releaseName: string }>()
-  useEffect(() => { void store.loadReleases() }, [store, projectId])
+  useEffect(() => { void store.loadReleases(); void store.loadProjectGit() }, [store, projectId, state.contextGeneration])
   useEffect(() => { void store.loadAssets() }, [store, projectId])
   useEffect(() => { void store.loadProductDocsBaseline() }, [store, projectId])
 
@@ -224,7 +225,7 @@ export function Releases(props: ModuleProps) {
   const existingIds = data.releases.map(release => release.releaseId)
   const saving = state.loading.includes('save-release-plan')
   const advancing = state.loading.includes('set-release-status')
-  const refreshing = state.loading.includes('releases')
+  const refreshing = state.loading.includes('releases') || state.loading.includes('project-git')
   const current = data.releases.find(release => release.releaseId === selected)
   const startNew = () => { setEditing({ ...emptyReleaseDraft(), repositoryObserved: data?.repositoryObserved }); setEditingExisting(false); setFormErrors([]) }
   const startEdit = (release: ReleasePlanView) => { setEditing(releaseDraftFromView(release)); setEditingExisting(true); setFormErrors([]) }
@@ -262,11 +263,12 @@ export function Releases(props: ModuleProps) {
       description="按版本维护需求集合、分支归属与合并进度；Git 保持只读。"
       actions={<>
         <button className="twb-primary" onClick={startNew}>新建版本计划</button>
-        <button title="刷新只读状态" aria-label="刷新只读状态" disabled={refreshing} onClick={() => { void store.loadReleases(true) }}>
+        <button title="刷新只读状态" aria-label="刷新只读状态" disabled={refreshing} onClick={() => { void store.loadReleases(true); void store.loadProjectGit() }}>
           <RefreshCw size={14} className={refreshing ? 'twb-spin' : undefined} />{refreshing ? '刷新中…' : '刷新'}
         </button>
       </>}
     >
+      <ProjectGitSummary data={state.projectGit} error={state.projectGitError} loading={state.loading.includes('project-git')} onRefresh={() => { void store.loadProjectGit() }} />
       <div className="twb-release-meta">
         {data.git.available
           ? <Badge tone={data.git.refsFetched ? 'blue' : 'amber'}>{data.git.refsFetched ? `本机引用 · 上次获取 ${formatTime(data.git.lastFetchedAt) || data.git.lastFetchedAt}` : '本机引用 · 未获取远端'}</Badge>

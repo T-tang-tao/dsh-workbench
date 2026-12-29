@@ -58,6 +58,7 @@ const byOwner = {
   "release": [
     "modules/CreatePrDialog.tsx",
     "modules/PrStatusDialog.tsx",
+    "modules/ProjectGitSummary.tsx",
     "modules/PushBranchDialog.tsx",
     "modules/ReleaseEditor.tsx",
     "modules/Releases.tsx",

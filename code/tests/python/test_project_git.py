@@ -238,3 +238,19 @@ def test_git_status_redacts_credentials_left_in_a_legacy_remote(tmp_path: Path):
 
     assert result["root"]["remote"] == "https://***@example.test/repo.git"
     assert "token" not in str(result)
+
+
+def test_git_status_does_not_claim_clean_when_status_fails(tmp_path: Path, monkeypatch):
+    import dev_workbench.project_git as module
+    root = tmp_path / "demo"
+    root.mkdir()
+    git(root, "init")
+    original_run = module.subprocess.run
+    def fake_run(args, **kwargs):
+        if args[1:] == ["status", "--porcelain"]:
+            return subprocess.CompletedProcess(args, 128, stdout="", stderr="status failed")
+        return original_run(args, **kwargs)
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+    result = git_topology(root, {"action": "status"})
+    assert result["root"]["isRepository"] is True
+    assert result["root"]["dirty"] is None
