@@ -2,7 +2,7 @@ import { checkDecisionAccess, decisionController, sendDecision, type PendingTick
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   BoardView, CapabilityView, CreateTicketInput, Decision, ScenarioTicketPreview, ProjectOption, ProjectPolicy, ProjectWorkflow, PromptStateView,
-  RetryMode, ReviewTargetKind, RunCenterView, SavePromptsInput, SuperagentTeamView, TaskWorkflow, TicketDetailView, SessionToolAuditView, VersionHandoffInput,
+  RetryMode, ReviewTargetKind, RunCenterView, RetryStopInput, RetryStopResult, SavePromptsInput, SuperagentTeamView, TaskWorkflow, TicketDetailView, SessionToolAuditView, VersionHandoffInput,
 } from '../shared/api.ts'
 import type { SuperagentApi, SuperagentStore } from './store.ts'
 import { enterProject, sendToOrchestrator, type SuperagentServices } from './session.ts'
@@ -49,6 +49,7 @@ export interface AgentCenterService {
   toolAudit?(ticketId: string, sessionId: string): Promise<SessionToolAuditView>
   /** 项目运行中心（诊断、资源、恢复动作）。 */
   runCenter(projectId: string): Promise<RunCenterView>
+  retryStop?(input: RetryStopInput): Promise<RetryStopResult>
   /**
    * 打开项目主控入口。带 request 时把请求交给主控（用于「新建需求」），
    * 不带时只打开/恢复真实 orchestratorSessionId。两条路径都复用 enterProject。
@@ -154,6 +155,7 @@ export function createAgentCenterService(
     async runCenter(projectId: string): Promise<RunCenterView> {
       return unwrap(api.runCenter(projectId))
     },
+    retryStop: api.retryStop ? input=>unwrap(api.retryStop!(input)) : undefined,
     async openOrchestrator(projectId: string, request?: string): Promise<void> {
       const text = (request ?? '').trim()
       if (text) {

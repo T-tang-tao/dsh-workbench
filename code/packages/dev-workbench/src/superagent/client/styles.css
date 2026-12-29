@@ -2495,3 +2495,11 @@ div.sa-run-center-overlay[role="dialog"], .sa-run-center-overlay::backdrop { bac
 .sa-result-list ul, .sa-result-columns section > ul:not(.sa-result-list) { padding-inline-start: 18px; margin: 6px 0; }
 .sa-result-summary .sa-result-exception, .sa-result-summary .sa-result-list .sa-result-exception { color: var(--sa-warn); }
 .sa-result-summary footer { border-block-start: 1px solid var(--sa-line); margin-block-start: 12px; padding-block-start: 10px; display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--sa-sub); }
+
+.sa-global-slots { border: 1px solid var(--sa-line, #a2a2a255); border-radius: 9px; padding: 10px 12px; margin: 8px 0; }
+.sa-global-slots h3 { font-size: 13px; margin: 0; }
+.sa-global-slots p { font-size: 12px; margin: 5px 0; }
+.sa-global-slots ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.sa-global-slots li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; overflow-wrap: anywhere; padding: 6px 0; border-top: 1px solid var(--sa-line, #a2a2a255); }
+.sa-global-slots li small { font-size: 11px; }
+.sa-global-slots li button { padding: 4px 8px; border: 1px solid var(--sa-line, #a2a2a255); border-radius: 5px; color: inherit; background: transparent; }

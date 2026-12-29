@@ -345,6 +345,46 @@ describe('startup recovery verifies running executions', () => {
     expect(store.events('SA-R20').some(row=>row.type==='execution.workspace-released')).toBe(true)
   })
 
+  it('rechecks pending and quarantined terminal sessions even without a leased isolation', async () => {
+    await seed('SA-R21', 'sess-r21', 'epoch-old')
+    await seed('SA-R22', 'sess-r22', 'epoch-old')
+    const stop={state:'quarantined' as const,requestedAt:NOW,reason:'previous unknown',requestedBy:'recovery' as const}
+    await store.updateSession('sess-r21',row=>({...row,stop}))
+    await store.updateAssignment('asg-SA-R21',row=>({...row,stop}))
+    await store.updateIsolation('iso-SA-R21-sess-r21',row=>({...row,status:'released',releasedAt:NOW}))
+    await store.updateAssignment('asg-SA-R22',row=>({...row,stop:{...stop,state:'stop-pending'}}))
+    await store.updateIsolation('iso-SA-R22-sess-r22',row=>({...row,status:'released',releasedAt:NOW}))
+    service=buildService(fakeRuntime(unknown))
+    await service.initialize()
+    expect(stopCalls.map(call=>call.sessionId).sort()).toEqual(['sess-r21','sess-r22'])
+    expect(store.session('sess-r21')?.stop?.state).toBe('quarantined')
+    expect(store.assignment('asg-SA-R22')?.stop?.state).toBe('quarantined')
+    expect(store.isolation('iso-SA-R21-sess-r21')?.status).toBe('released')
+  })
+
+  it('exposes exact recovery blockers and allows only a scoped stop retry with independent proof', async () => {
+    await seed('SA-R23', 'sess-r23', 'epoch-old')
+    let stoppedNow=false
+    const runtime=Object.assign(fakeRuntime(()=>stoppedNow?stopped():unknown()),{hostEpoch:'epoch-now'})
+    service=buildService(runtime)
+    await service.initialize()
+    const current=(await service.runCenter('demo')).globalSlots
+    expect(current).toMatchObject({occupied:1,active:0,blockers:[{projectId:'demo',ticketId:'SA-R23',assignmentId:'asg-SA-R23',sessionId:'sess-r23',blockingCode:'CROSS_EPOCH_RUNTIME_UNKNOWN',canRetryStop:true}]})
+    const input={projectId:'demo',ticketId:'SA-R23',assignmentId:'asg-SA-R23',sessionId:'sess-r23'}
+    await expect(service.retryStop({...input,ticketId:'SA-other'})).rejects.toThrow()
+    expect(stopCalls).toHaveLength(1)
+    const first=await service.retryStop(input)
+    expect(first).toMatchObject({state:'quarantined',slotReleased:false,blockingCode:'CROSS_EPOCH_RUNTIME_UNKNOWN'})
+    expect(store.isolation('iso-SA-R23-sess-r23')?.status).toBe('leased')
+    stoppedNow=true
+    const [a,c]=await Promise.all([service.retryStop(input),service.retryStop(input)])
+    expect(a).toMatchObject({state:'confirmed',slotReleased:true})
+    expect(c).toMatchObject({state:'confirmed',slotReleased:true})
+    expect(stopCalls).toHaveLength(3)
+    expect(store.isolation('iso-SA-R23-sess-r23')?.status).toBe('released')
+    expect((await service.runCenter('demo')).globalSlots?.occupied).toBe(0)
+  })
+
   it('keeps the lease and quarantines when a terminal Session is still running', async () => {
     await seed('SA-R10', 'sess-r10', 'epoch-old')
     service = buildService(fakeRuntime(unknown))

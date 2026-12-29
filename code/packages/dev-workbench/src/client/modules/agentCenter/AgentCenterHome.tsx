@@ -407,6 +407,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
       onRefresh={() => { void store.loadRunCenter() }}
       onAction={(run, kind) => { void store.action(run.ticketId, kind).then(() => store.loadRunCenter()) }}
       onRetry={run => { void store.retry(run.ticketId, 'new-session').then(() => store.loadRunCenter()) }}
+      onRetryStop={store.supportsStopRetry() ? input=>store.retryStop(input) : undefined}
       onOpenTicket={ticketId => openRunTicket(ticketId)}
       onDismissActionError={() => store.clearActionError()}
     />}

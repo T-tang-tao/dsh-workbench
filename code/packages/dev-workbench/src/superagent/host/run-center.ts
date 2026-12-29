@@ -95,10 +95,19 @@ function diagnostic(code: string, severity: RunDiagnosticSeverity, message: stri
 
 function diagnostics(ticket: TicketRecord, assignment: AssignmentRecord | undefined, session: SessionRecord | undefined, report: ReportRecord | undefined, resource: IsolationRecord | undefined, current: boolean, attempts: number) {
   const result: RunCenterRunView['diagnostics'] = []
+  // 停止状态是执行实体的事实，与 Ticket 的逻辑终态无关。
+  const summary = ticket.quarantine && (
+    ticket.quarantine.assignmentId === assignment?.assignmentId ||
+    ticket.quarantine.sessionId === session?.sessionId
+  ) ? ticket.quarantine : undefined
+  const stops = [session?.stop, assignment?.stop, resource?.stop]
+  const quarantined = stops.find(stop => stop?.state === 'quarantined')
+  const stopPending = stops.some(stop => stop?.state === 'stop-pending') || summary?.state === 'stop-pending'
+  const stopUnconfirmed = Boolean(quarantined || stopPending || summary?.state === 'quarantined')
   if (!current) {
     if (assignment?.status !== 'ENDED' || (session && ACTIVE_SESSION_STATUSES.has(session.status))) result.push(diagnostic('UNCORRELATED_ASSIGNMENT', 'warning', '非当前分派的结束状态待确认'))
     else if (assignment.endReason === 'FAILED' || assignment.endReason === 'TIMEOUT') result.push(diagnostic('FAILED', 'error', '历史分派失败结束'))
-    else result.push(diagnostic('TERMINAL', 'info', '历史分派已结束'))
+    else if (!stopUnconfirmed) result.push(diagnostic('TERMINAL', 'info', '历史分派已结束'))
   } else if (ticket.queuedAt && (ticket.status === 'READY' || ticket.queuedRetry)) result.push(diagnostic('QUEUED', 'info', ticket.queuedRetry ? '原 Assignment 重试正在排队' : '任务正在等待 Worker 槽位或项目写入租约释放'))
   else if (session && ACTIVE_SESSION_STATUSES.has(session.status)) result.push(diagnostic('RUNNING', 'info', '执行会话正在运行'))
   else if (assignment && assignment.status === 'DISPATCHING') result.push(diagnostic('DISPATCHING', 'info', 'Assignment 正在启动'))
@@ -113,12 +122,13 @@ function diagnostics(ticket: TicketRecord, assignment: AssignmentRecord | undefi
   if (report?.unresolved.length) result.push(diagnostic('UNRESOLVED', 'warning', `未解决：${report.unresolved.join('；')}`))
   if (resource?.status === 'failed') result.push(diagnostic('RESOURCE_CLEANUP_FAILED', 'error', resource.releaseReason ?? '执行隔离资源清理失败'))
   if (resource?.status === 'leased' && resource.stop?.state === 'stop-confirmed' && resource.releaseReason) result.push(diagnostic('RESOURCE_CLEANUP_PENDING', 'warning', resource.releaseReason))
-  if (resource?.stop?.state === 'stop-pending') result.push(diagnostic('STOP_PENDING', 'warning', '执行正在停止，隔离与槽位在确认前保持保留'))
-  if (current && ticket.quarantine) {
-    result.push(diagnostic('QUARANTINED', 'error', `停止未确认：${ticket.quarantine.reason}；隔离保留，需人工确认停止后重试停止或强制释放`))
-    const observed = ticket.quarantine.lastObservation?.state
+  if (stopPending) result.push(diagnostic('STOP_PENDING', 'warning', '执行正在停止，确认之前保留槽位与隔离'))
+  if (quarantined || summary?.state === 'quarantined') {
+    const reason = quarantined?.reason ?? summary?.reason ?? '旧执行状态未知'
+    result.push(diagnostic('QUARANTINED', 'error', `停止未确认：${reason}；在宿主确认停止前，保留槽位与隔离`))
+    const observed = quarantined?.observation?.state ?? summary?.lastObservation?.state
     if (!observed || observed === 'unknown') {
-      result.push(diagnostic('RUNTIME_UNKNOWN', 'error', 'Runtime 未提供可判定的停止状态，旧执行可能仍在运行'))
+      result.push(diagnostic('RUNTIME_UNKNOWN', 'error', '宿主未提供可判定的停止状态，旧执行可能仍在运行'))
     }
   }
   return result

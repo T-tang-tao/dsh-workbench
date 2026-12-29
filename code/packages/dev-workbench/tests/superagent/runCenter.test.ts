@@ -132,6 +132,43 @@ describe('P6-004 Run Center projection', () => {
     expect(view.runs[0].resource?.status).toBe('leased')
   })
 })
+it('routes a quarantined cancelled assignment to recovery attention even without a lease', async () => {
+  const base = source({ status: 'CANCELLED' })
+  const stop = { state: 'quarantined' as const, requestedAt: base.now, reason: 'old runtime', requestedBy: 'recovery' as const,
+    observation: { state: 'unknown' as const, source: 'agents' as const, epoch: 'new', at: base.now } }
+  const old = { ...base.assignments[0], assignmentId: 'old', currentSessionId: 'old-session', status: 'ENDED' as const, endReason: 'COMPLETED' as const, endedAt: base.now, isolationId: undefined }
+  const view = buildRunCenter(project, { ...base,
+    assignments: [{ ...base.assignments[0], status: 'ENDED', endReason: 'CANCELLED', endedAt: base.now, stop }, old],
+    sessions: [{ ...base.sessions[0], status: 'INTERRUPTED', endedAt: base.now, stop }], isolations: [],
+  })
+  const target = view.runs.find(run => run.runId === 'A-1')!
+  const other = view.runs.find(run => run.runId === 'old')!
+  const { matchesRunFilter, historicalRunLabel } = await import('../../src/superagent/shared/run-center-filters.ts')
+  expect(target.diagnostics.map(d => d.code)).toEqual(expect.arrayContaining(['QUARANTINED', 'RUNTIME_UNKNOWN']))
+  expect(target.diagnostics.find(d => d.code === 'QUARANTINED')?.message).not.toContain('强制释放')
+  expect(target.actions).toEqual({ canCancel: false, canResume: false, canRetry: false })
+  expect(matchesRunFilter(target, 'attention')).toBe(true)
+  expect(matchesRunFilter(target, 'terminal')).toBe(false)
+  expect(historicalRunLabel(target)).toBe('停止待确认')
+  expect(other.diagnostics.map(d => d.code)).not.toContain('QUARANTINED')
+  expect(matchesRunFilter(other, 'terminal')).toBe(true)
+  expect(view.summary).toMatchObject({ attention: 1, terminal: 1, active: 0 })
+})
+
+it('keeps a historical stop-pending assignment visible when no isolation exists', async () => {
+  const base = source({ status: 'CANCELLED' })
+  const view = buildRunCenter(project, { ...base,
+    assignments: [{ ...base.assignments[0], status: 'ENDED', endReason: 'CANCELLED', endedAt: base.now,
+      stop: { state: 'stop-pending', requestedAt: base.now, reason: 'runtime still stopping', requestedBy: 'recovery' } }],
+    sessions: [], isolations: [],
+  })
+  const target = view.runs[0]
+  const { matchesRunFilter } = await import('../../src/superagent/shared/run-center-filters.ts')
+  expect(target.diagnostics.map(d => d.code)).toContain('STOP_PENDING')
+  expect(matchesRunFilter(target, 'attention')).toBe(true)
+  expect(matchesRunFilter(target, 'terminal')).toBe(false)
+})
+
 it('separates a paused current Ticket from ended assignments and preserves historical stage and outcomes', async () => {
   const base = source({ status: 'PAUSED' })
   const ended = { ...base.assignments[0], status: 'ENDED' as const, endReason: 'INTERRUPTED' as const, endedAt: base.now }

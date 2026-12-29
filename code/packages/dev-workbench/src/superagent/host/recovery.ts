@@ -70,6 +70,8 @@ export async function endStaleAssignments(store: RecoveryStore, now: string, tic
 
 /** 启动恢复只依赖这些读取与事件能力，便于用内存台账测试。 */
 export interface RecoveryVerificationStore {
+  tickets(): TicketRecord[]
+  assignments(ticketId: string): AssignmentRecord[]
   allSessions(): SessionRecord[]
   isolations(): IsolationRecord[]
   session(sessionId: string): SessionRecord | undefined
@@ -105,7 +107,7 @@ export async function verifyStaleExecutions(
   const checked = new Set<string>()
 
   for (const session of store.allSessions()) {
-    if (session.status !== 'STARTING' && session.status !== 'RUNNING') continue
+    if (session.status !== 'STARTING' && session.status !== 'RUNNING' && !needsStop(session.stop)) continue
     checked.add(session.sessionId)
     await verifySession(store, stops, session, result)
   }
@@ -120,6 +122,7 @@ export async function verifyStaleExecutions(
     }
     if (isolation.stop?.state === 'stop-confirmed') continue
 
+    checked.add(isolation.sessionId)
     const repeated = isolation.stop?.state === 'quarantined'
     const stopResult = await stops.quarantineWithoutSession({
       sessionId: isolation.sessionId,
@@ -141,7 +144,34 @@ export async function verifyStaleExecutions(
     }
   }
 
+  // A terminal Assignment may retain a stop record even when its lease
+  // is already absent/released. Its exact current Session still needs proof.
+  for (const ticket of store.tickets()) {
+    for (const assignment of store.assignments(ticket.ticketId)) {
+      if (!needsStop(assignment.stop)) continue
+      const sessionId = assignment.currentSessionId
+      if (!sessionId || checked.has(sessionId)) continue
+      const session = store.session(sessionId)
+      if (session && (session.assignmentId !== assignment.assignmentId || session.ticketId !== ticket.ticketId)) continue
+      checked.add(sessionId)
+      if (session) {
+        await verifySession(store, stops, session, result)
+      } else {
+        const stopResult = await stops.quarantineWithoutSession({
+          sessionId, assignmentId: assignment.assignmentId, ticketId: ticket.ticketId,
+          reason: RECOVERY_REASON, requestedBy: 'recovery', requireConfirmation: true,
+        }, '执行记录缺少对应 Session，无法确认停止')
+        result.checked.push(sessionId)
+        if (stopResult.state === 'confirmed') result.confirmed.push(sessionId)
+        else result.quarantined.push(sessionId)
+      }
+    }
+  }
   return result
+}
+
+function needsStop(stop: {state: string} | undefined): boolean {
+  return stop?.state === 'stop-pending' || stop?.state === 'quarantined'
 }
 
 async function verifySession(

@@ -10,7 +10,7 @@ import { buildAgentExtensions } from './extensions.ts'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { sameSourceRevision, sourceRevision, type RunSourceLocation } from '../../shared/source-revision.ts'
 import type {
-  AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView, MigrationCheckView,
+  AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView, MigrationCheckView, GlobalWorkerSlots, RetryStopInput, RetryStopResult,
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
   ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewCoverageItem, ReviewInput, ReviewView, SessionView, SessionToolAuditView,
   PromptStateView, ReviewTargetKind, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, SavePromptsInput, StageName, StageState, SuperagentTeamView, SuperagentWorkspaceView,
@@ -64,7 +64,7 @@ import { buildRunCenter } from './run-center.ts'
 import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject } from './migration.ts'
 import { ExecutionIsolationManager, findProjectWriteLease, versionWriteScope } from './isolation.ts'
 import { assertTicketDependenciesCompleted, normalizeTicketDependencies } from './ticket-dependencies.ts'
-import { countOccupiedWorkers, WorkerSlotManager, type WorkerEntrypoint } from './slots.ts'
+import { collectSlotBlockers, WorkerSlotManager, type WorkerEntrypoint } from './slots.ts'
 import { DecisionRejection, buildTicketDecisionContext, decisionIntentHash, publicDecisionReceipt, validateTicketDecisionInput } from './human-decision.ts'
 import type {
   ApprovalRecord, AssignmentRecord, DeliverableRecord, EvalRecord, HumanDecisionReceiptRecord, IsolationRecord, MandateRecord, ReportRecord, ReviewRecord,
@@ -4477,7 +4477,7 @@ export class SuperagentService {
   async runCenter(projectId: string) {
     const project = await this.requireProject(projectId)
     const tickets = this.store.tickets().filter(ticket => ticket.projectId === projectId)
-    return buildRunCenter(project, {
+    return { ...buildRunCenter(project, {
       tickets,
       evals: tickets.flatMap(ticket => this.store.evals(ticket.ticketId)),
       reviews: tickets.flatMap(ticket => this.store.reviews(ticket.ticketId)),
@@ -4486,7 +4486,7 @@ export class SuperagentService {
       isolations: tickets.flatMap(ticket => this.store.isolations(ticket.ticketId)),
       reports: tickets.flatMap(ticket => this.store.settledReports(ticket.ticketId)),
       events: tickets.flatMap(ticket => this.store.events(ticket.ticketId)),
-    })
+    }), globalSlots: this.globalWorkerSlots() }
   }
 
   /** Read-only migration rehearsal; no target-domain write or persistent migration cursor is created. */
@@ -4717,22 +4717,47 @@ export class SuperagentService {
     return countActiveWorkers(tickets, tickets.flatMap(ticket => this.store.assignments(ticket.ticketId)))
   }
 
-  private occupiedWorkers(): number {
+  private globalWorkerSlots(): GlobalWorkerSlots {
     const tickets = this.store.tickets()
     const assignments = tickets.flatMap(ticket => this.store.assignments(ticket.ticketId))
-    let count = countOccupiedWorkers(tickets, assignments)
-    // stop-pending 落库前，StopCoordinator 已在内存登记 pending；这里按 Session 去重补上，
-    // 避免取消/暂停返回后到落库前这段时间被并发 drain 当成空槽。
-    const represented = new Set<string>()
-    for (const assignment of assignments) {
-      if (assignment.stop?.state !== 'stop-pending' && assignment.stop?.state !== 'quarantined') continue
-      for (const sessionId of assignment.sessionIds) represented.add(sessionId)
-      if (assignment.currentSessionId) represented.add(assignment.currentSessionId)
+    const blockers = collectSlotBlockers(tickets, assignments, {
+      sessions: this.store.allSessions(), isolations: this.store.isolations(),
+      pendingSessions: this.stops.pendingSessions(), hostEpoch: this.runtime.hostEpoch,
+    })
+    return { occupied: blockers.length, active: countActiveWorkers(tickets, assignments), limit: this.config.maxConcurrentWorkers, blockers }
+  }
+
+  private occupiedWorkers(): number { return this.globalWorkerSlots().occupied }
+
+  /** Owner-only recovery: recheck the exact historical execution, never release by assertion. */
+  async retryStop(input: RetryStopInput): Promise<RetryStopResult> {
+    this.verifyDecisionOwner()
+    const ticket = this.store.ticket(input.ticketId)
+    const assignment = this.store.assignment(input.assignmentId)
+    const session = this.store.session(input.sessionId)
+    if (!ticket || ticket.projectId !== input.projectId || assignment?.ticketId !== ticket.ticketId
+      || session?.ticketId !== ticket.ticketId || session.assignmentId !== assignment.assignmentId) {
+      throw new Error('停止核验目标与项目、执行单或会话不匹配')
     }
-    for (const sessionId of this.stops.pendingSessions()) {
-      if (!represented.has(sessionId)) count += 1
+    const blocker = this.globalWorkerSlots().blockers.find(row => row.sessionId === session.sessionId && row.assignmentId === assignment.assignmentId)
+    const cleanup = session.stop?.state === 'stop-confirmed' && session.stop.observation?.state === 'stopped'
+      && !!session.hostEpoch && session.stop.observation.epoch === session.hostEpoch
+      && this.store.isolations().some(lease => lease.sessionId === session.sessionId && lease.status === 'leased'
+        && lease.stop?.state === 'stop-confirmed' && lease.stop.confirmedAt === session.stop?.confirmedAt
+        && lease.stop.observation?.epoch === session.hostEpoch)
+    if ((!blocker?.canRetryStop && !cleanup) || ['STARTING','RUNNING'].includes(session.status)
+      || (assignment.currentSessionId === session.sessionId && ['RUNNING','DISPATCHING'].includes(assignment.status))) {
+      throw new Error('当前执行没有可安全重试的历史停止记录')
     }
-    return count
+    // No asynchronous gap before rechecking principal and revoking old write authority.
+    this.verifyDecisionOwner()
+    this.deps.policy.unregister(session.sessionId)
+    const result = await this.stops.stop({ ...input, reason: '人工重试停止核验', requestedBy: 'manual', retry: true, requireConfirmation: true })
+    const remaining=this.globalWorkerSlots().blockers.find(row => row.sessionId === session.sessionId)
+    return { state: result.state, slotReleased: result.state === 'confirmed' && !remaining,
+      ...(remaining ? { blockingCode: remaining.blockingCode } : {}),
+      cleanupPending: this.store.isolations().some(lease => lease.sessionId === session.sessionId && lease.status === 'leased' && lease.stop?.state === 'stop-confirmed'),
+    }
   }
 
   private async confirmRegisteredRequirements(projectId: string, deliverables: DeliverableRecord[]): Promise<ReadonlyMap<string, string>> {

@@ -97,6 +97,7 @@ function memoryStore() {
     order,
     events,
     failSessionWrite(value: boolean) { failSessionWrite = value },
+    seedIsolation(value: IsolationRecord) { isolations.set(value.isolationId, value) },
     session: (id: string) => sessions.get(id),
     assignment: (id: string) => assignments.get(id),
     isolations: () => [...isolations.values()],
@@ -232,6 +233,96 @@ describe('StopCoordinator', () => {
     expect(store.isolation('I1')?.releasedAt).toBeUndefined()
     expect(store.events.map(item => item.type)).toContain('isolation.cleanup-pending')
     expect(store.events.map(item => item.type)).not.toContain('isolation.released')
+  })
+
+  it('retains first quarantine provenance when a later recovery still cannot confirm stop', async () => {
+    const store=memoryStore()
+    const first=coordinator(store,{result:outcome('timeout')})
+    await first.value.stop({sessionId:'S1',assignmentId:'A1',ticketId:'T1',reason:'original timeout',requestedBy:'timeout'})
+    const original=store.session('S1')!.stop!
+    const ticket=store.ticket('T1')!
+    const later='2026-12-07T00:00:00.000Z'
+    const retry=new StopCoordinator({
+      store:store as unknown as Store,
+      runtime:{stop:async()=>({kind:'timeout',observation:{state:'unknown',source:'session-controller',epoch:'h1',at:later}})},
+      policy:{unregister:()=>undefined}, isolation:{release:async()=>{throw Error('must not release')}},
+      now:()=>later,
+    })
+    const pending=retry.stop({sessionId:'S1',assignmentId:'A1',ticketId:'T1',reason:'recovery check',requestedBy:'recovery',retry:true,requireConfirmation:true})
+    expect(store.session('S1')!.stop?.state).toBe('quarantined')
+    await pending
+    expect(store.session('S1')!.stop).toMatchObject({state:'quarantined',requestedAt:original.requestedAt,reason:original.reason,requestedBy:original.requestedBy,observation:{at:later}})
+    expect(store.ticket('T1')!.quarantine).toMatchObject({reason:ticket.quarantine!.reason,since:ticket.quarantine!.since})
+    expect(store.ticket('T1')!.revision).toBe(ticket.revision)
+    expect(store.events.filter(e=>e.type==='execution.quarantined')).toHaveLength(1)
+  })
+
+  it('never releases another session isolation or overwrites the new current assignment on historical stop', async () => {
+    const store=memoryStore()
+    store.seedIsolation({...isolationRecord(),isolationId:'I2',sessionId:'S2'})
+    await store.updateAssignment('A1',row=>({...row,status:'RUNNING',currentSessionId:'S2',sessionIds:['S1','S2']}))
+    const current=store.assignment('A1')
+    const {value,released}=coordinator(store)
+    await value.stop({sessionId:'S1',assignmentId:'A1',ticketId:'T1',reason:'old recovery',requestedBy:'recovery',retry:true,requireConfirmation:true})
+    expect(released).toEqual(['I1'])
+    expect(store.assignment('A1')).toEqual(current)
+    expect(store.isolation('I2')).toMatchObject({status:'leased'})
+    expect(store.isolation('I2')?.stop).toBeUndefined()
+  })
+
+  it('does not block the newer ticket execution when an old session retry remains unknown', async () => {
+    const store=memoryStore()
+    store.seedIsolation({...isolationRecord(),isolationId:'I2',sessionId:'S2'})
+    await store.updateAssignment('A1',row=>({...row,status:'RUNNING',currentSessionId:'S2',sessionIds:['S1','S2']}))
+    await store.updateTicket('T1',row=>({...row,activeAssignmentId:'A1'}))
+    const assignment=store.assignment('A1'), ticket=store.ticket('T1')
+    const {value,released}=coordinator(store,{result:outcome('timeout')})
+    await value.stop({sessionId:'S1',assignmentId:'A1',ticketId:'T1',reason:'old recovery',requestedBy:'recovery',retry:true,requireConfirmation:true})
+    expect(released).toEqual([])
+    expect(store.session('S1')?.stop?.state).toBe('quarantined')
+    expect(store.isolation('I1')?.stop?.state).toBe('quarantined')
+    expect(store.assignment('A1')).toEqual(assignment)
+    expect(store.ticket('T1')).toEqual(ticket)
+    expect(store.isolation('I2')?.stop).toBeUndefined()
+  })
+
+  it('retries only exact confirmed cleanup after a transient release failure without re-stopping or duplicating evidence', async () => {
+    const store=memoryStore(), released:string[]=[], workspace:string[]=[]
+    let attempts=0, stops=0
+    const value=new StopCoordinator({store:store as unknown as Store,
+      runtime:{stop:async()=>{stops++;return outcome('confirmed')}},
+      policy:{unregister:()=>undefined},
+      isolation:{release:async id=>{attempts++;if(attempts===1)throw Error('locked worktree');released.push(id);return store.updateIsolation(id,row=>({...row,status:'released',releasedAt:NOW}))}},
+      onReleasedIsolation:async record=>{workspace.push(record.isolationId)},
+      now:()=>NOW,
+    })
+    const input={sessionId:'S1',assignmentId:'A1',ticketId:'T1',reason:'done',requestedBy:'cancel' as const}
+    await value.stop(input)
+    expect(store.isolation('I1')).toMatchObject({status:'leased',stop:{state:'stop-confirmed'}})
+    const first=value.stop({...input,requestedBy:'recovery',retry:true,requireConfirmation:true})
+    const concurrent=value.stop({...input,requestedBy:'recovery',retry:true,requireConfirmation:true})
+    expect(concurrent).toBe(first)
+    await Promise.all([first,concurrent])
+    expect(stops).toBe(1)
+    expect(attempts).toBe(2)
+    expect(released).toEqual(['I1'])
+    expect(workspace).toEqual(['I1'])
+    expect(store.events.filter(e=>e.type==='execution.stop-confirmed')).toHaveLength(1)
+    expect(store.events.filter(e=>e.type==='isolation.released')).toHaveLength(1)
+    await value.stop({...input,retry:true})
+    expect(attempts).toBe(2)
+  })
+
+  it('does not retry cleanup using a legacy cross-epoch stop receipt without matching dispatch evidence', async () => {
+    const store=memoryStore(), released:string[]=[]
+    const receipt={state:'stop-confirmed' as const,requestedAt:NOW,confirmedAt:NOW,reason:'old',requestedBy:'recovery' as const,
+      observation:{state:'stopped' as const,source:'agents' as const,epoch:'different-epoch',at:NOW}}
+    await store.updateSession('S1',row=>({...row,stop:receipt}))
+    await store.updateIsolation('I1',row=>({...row,stop:receipt}))
+    const {value}=coordinator(store,{released})
+    await value.stop({sessionId:'S1',assignmentId:'A1',ticketId:'T1',reason:'retry',requestedBy:'recovery',retry:true,requireConfirmation:true})
+    expect(released).toEqual([])
+    expect(store.isolation('I1')).toMatchObject({status:'leased'})
   })
 
   it('重复停止复用同一结果并只释放一次', async () => {

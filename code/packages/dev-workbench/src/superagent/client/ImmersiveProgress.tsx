@@ -269,7 +269,7 @@ export function ImmersiveProgress(props: Props) {
   const stateOf = (work: Work) => progressWorkState(work.workId, tickets, work.status)
   const labelOf = (work: Work) => {
     const states = tickets?.filter(ticket => ticket.links.some(link => link.kind === 'work' && link.id === work.workId)).map(ticket => STATUS_LABEL[ticket.status] || '未知')
-    return WORK_STATUS_LABELS[work.status] + (states?.length ? ' · 执行单：' + [...new Set(states)].join('、') : '')
+    return states?.length ? '执行单：' + [...new Set(states)].join('、') : WORK_STATUS_LABELS[work.status]
   }
   const selectedState = current?.work && stateOf(current.work)
   const isDraft = selectedState === 'draft'

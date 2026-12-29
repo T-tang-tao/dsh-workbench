@@ -2,6 +2,7 @@ import { redactEvidenceText } from '../../shared/evidence-redaction.js'
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { EventView, RunCenterRunView, RunCenterWorkflowKind, WorkflowDurationSample } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
+import { WorkerSlotStatus } from './WorkerSlotStatus.tsx'
 import { historicalRunLabel, matchesRunFilter } from '../shared/run-center-filters.ts'
 import { duration, STAGE_LABEL, statusClass, STATUS_LABEL, time } from './labels.ts'
 
@@ -93,6 +94,7 @@ export function RunCenter({ store, onOpenRecord, onClose }: { store: SuperagentS
         <button className={filter === 'terminal' ? 'active' : ''} onClick={() => setFilter('terminal')}><strong>{view.summary.terminal}</strong><span>已结束</span></button>
         <span className="sa-run-summary-resource">隔离租约 {view.summary.leasedResources}</span>
       </div>
+      {view.globalSlots && <WorkerSlotStatus slots={view.globalSlots} onRetry={store.supportsStopRetry() ? input=>store.retryStop(input) : undefined} />}
       {metrics.length > 0 && <details className="sa-run-events">
         <summary>研发指标（按任务类型）</summary>
         <button className="sa-btn" onClick={() => void copyBenchmarkSnapshot()}>复制基准快照</button>

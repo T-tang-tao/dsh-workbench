@@ -32,6 +32,7 @@ export interface StopRuntime {
     pollMs?: number
     reason?: string
     sessionEpoch?: string
+    requireKnownEpoch?: boolean
   }): Promise<StopOutcome>
   cancel?(sessionId: string, keepInbox?: boolean): Promise<void>
 }
@@ -78,7 +79,7 @@ export class StopCoordinator {
 
     const current = this.currentStop(input.sessionId)
     if (current?.state === 'stop-confirmed') {
-      return Promise.resolve({
+      const result: StopResult = {
         state: 'confirmed',
         outcome: {
           kind: 'confirmed',
@@ -89,7 +90,22 @@ export class StopCoordinator {
             at: current.confirmedAt ?? this.now(),
           },
         },
-      })
+      }
+      const session = this.store.session(input.sessionId)
+      // Only retry filesystem cleanup using matching durable stop evidence.
+      if ((input.retry || input.requestedBy === 'recovery') && session?.hostEpoch
+        && current.confirmedAt && current.observation?.state === 'stopped'
+        && current.observation.epoch === session.hostEpoch) {
+        const leases = this.isolationsOf(input, session).filter(lease =>
+          lease.status === 'leased' && lease.stop?.state === 'stop-confirmed'
+          && lease.stop.confirmedAt === current.confirmedAt
+          && lease.stop.observation?.state === current.observation?.state
+          && lease.stop.observation?.epoch === current.observation?.epoch
+          && lease.stop.observation?.source === current.observation?.source
+          && lease.stop.observation?.at === current.observation?.at)
+        if (leases.length) return this.track(input.sessionId, this.retryConfirmedCleanup(input, session, leases, result))
+      }
+      return Promise.resolve(result)
     }
     if (current?.state === 'quarantined' && !input.retry) {
       return Promise.resolve({
@@ -103,30 +119,53 @@ export class StopCoordinator {
 
     // 授权必须先撤销，且是同步操作：后续 report/deliverable/git 立即失效。
     this.deps.policy.unregister?.(input.sessionId)
-    const record: StopRecord = {
+    // 已隔离的执行重试期间仍处于隔离状态，保留首次停止请求和审计来源。
+    const repeated = current?.state === 'quarantined' && Boolean(input.retry)
+    const record: StopRecord = current?.state === 'quarantined' ? current : {
       state: 'stop-pending',
       requestedAt: this.now(),
       reason: input.reason,
       requestedBy: input.requestedBy,
     }
-    // 重试已 quarantine 的停止时，若结果仍是未确认，不重复追加同一条告警事件。
-    const repeated = current?.state === 'quarantined' && Boolean(input.retry)
     // begin() 在首个 await 前同步调用 Runtime.stop()，因此 cancel 不会拖住调用方。
-    const task = this.begin(input, record, repeated)
-    this.inFlight.set(input.sessionId, task)
-    this.pending.add(input.sessionId)
+    return this.track(input.sessionId, this.begin(input, record, repeated))
+  }
+
+  private track(sessionId: string, task: Promise<StopResult>): Promise<StopResult> {
+    this.inFlight.set(sessionId, task)
+    this.pending.add(sessionId)
     void task.then(
       result => {
-        this.pending.delete(input.sessionId)
-        if (this.inFlight.get(input.sessionId) === task) this.inFlight.delete(input.sessionId)
+        this.pending.delete(sessionId)
+        if (this.inFlight.get(sessionId) === task) this.inFlight.delete(sessionId)
         this.deps.onSettled?.(result)
       },
       () => {
-        this.pending.delete(input.sessionId)
-        if (this.inFlight.get(input.sessionId) === task) this.inFlight.delete(input.sessionId)
+        this.pending.delete(sessionId)
+        if (this.inFlight.get(sessionId) === task) this.inFlight.delete(sessionId)
       },
     )
     return task
+  }
+
+  private async retryConfirmedCleanup(
+    input: StopInput, session: SessionRecord, leases: IsolationRecord[], result: StopResult,
+  ): Promise<StopResult> {
+    const ticketId = session.ticketId
+    for (const lease of leases) {
+      try {
+        const released = await this.deps.isolation.release(lease.isolationId, input.reason, false)
+        if (released?.status !== 'released') continue
+        if (this.deps.onReleasedIsolation) {
+          try { await this.deps.onReleasedIsolation(released) }
+          catch (error) { await this.event(ticketId, 'execution.workspace-cleanup-pending', `Workspace for ${lease.isolationId}: ${reasonOf(error)}`).catch(() => undefined) }
+        }
+        await this.event(ticketId, 'isolation.released', `Isolation ${lease.isolationId} released`)
+      } catch (error) {
+        await this.event(ticketId, 'isolation.cleanup-pending', `Isolation ${lease.isolationId}: ${reasonOf(error)}`).catch(() => undefined)
+      }
+    }
+    return result
   }
 
   /** 正在停止但尚未落定的 Session；槽位计算在 stop-pending 落库前也要暂时保留。 */
@@ -154,7 +193,7 @@ export class StopCoordinator {
         },
       })
     }
-    const record: StopRecord = {
+    const record: StopRecord = current?.state === 'quarantined' ? current : {
       state: 'quarantined',
       requestedAt: this.now(),
       reason: input.reason,
@@ -166,7 +205,7 @@ export class StopCoordinator {
   private async begin(input: StopInput, record: StopRecord, repeated: boolean): Promise<StopResult> {
     const stopPromise = this.requestStop(input)
     try {
-      await this.markPending(input, record)
+      if (!repeated) await this.markPending(input, record)
     } catch (error) {
       return this.failClosed(input, { kind: 'failed', error: reasonOf(error) })
     }
@@ -195,6 +234,7 @@ export class StopCoordinator {
         timeoutMs: this.deps.timeoutMs,
         pollMs: this.deps.pollMs,
         reason: input.reason,
+        requireKnownEpoch: true,
         ...(session?.hostEpoch ? { sessionEpoch: session.hostEpoch } : {}),
       }).catch(error => ({ kind: 'failed', error: reasonOf(error) }))
     }
@@ -228,7 +268,7 @@ export class StopCoordinator {
     if (assignment) {
       await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, stop: pending }))
     }
-    for (const isolation of this.isolationsOf(input, session, assignment)) {
+    for (const isolation of this.isolationsOf(input, session)) {
       if (isolation.status !== 'leased') continue
       await this.store.updateIsolation(isolation.isolationId, current => ({ ...current, stop: pending }))
     }
@@ -252,7 +292,7 @@ export class StopCoordinator {
       await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, stop: confirmed }))
     }
 
-    const isolations = this.isolationsOf(input, session, assignment)
+    const isolations = this.isolationsOf(input, session)
     const released: string[] = []
     for (const isolation of isolations) {
       if (isolation.status !== 'leased') continue
@@ -309,7 +349,7 @@ export class StopCoordinator {
     }
     const session = this.store.session(input.sessionId)
     const assignment = this.assignmentOf(input, session)
-    const isolations = this.isolationsOf(input, session, assignment)
+    const isolations = this.isolationsOf(input, session)
     try {
       if (session) {
         await this.store.updateSession(input.sessionId, current => ({ ...current, stop: quarantined }))
@@ -325,23 +365,33 @@ export class StopCoordinator {
       const ticketId = this.ticketIdOf(input, session, assignment)
       const summary: QuarantineSummary = {
         state: 'quarantined',
-        assignmentId: input.assignmentId ?? assignment?.assignmentId ?? session?.assignmentId ?? '',
+        assignmentId: session?.assignmentId ?? assignment?.assignmentId ?? input.assignmentId ?? '',
         sessionId: input.sessionId,
         ...(isolations[0] ? { isolationId: isolations[0].isolationId } : {}),
-        reason: input.reason,
+        reason: record.reason,
         since: record.requestedAt,
-        ...(observation ? { lastObservation: observation } : {}),
+        ...(quarantined.observation ? { lastObservation: quarantined.observation } : {}),
       }
       if (ticketId) {
         await this.store.updateTicket(ticketId, current => {
+          // 历史 Session 的重试不能阻塞同一 Assignment 已经切换到的后续执行。
+          const linked = session?.assignmentId ? this.store.assignment(session.assignmentId) : undefined
+          if (linked?.currentSessionId && linked.currentSessionId !== input.sessionId) return current
+          if (current.activeAssignmentId && current.activeAssignmentId !== summary.assignmentId) return current
+          const previous = current.quarantine?.lastObservation
+          const latest = summary.lastObservation
+          const sameObservation = previous?.state === latest?.state && previous?.source === latest?.source
+            && previous?.epoch === latest?.epoch && previous?.status === latest?.status
           const same = current.quarantine?.state === 'quarantined'
             && current.quarantine.sessionId === input.sessionId
-            && current.quarantine.reason === input.reason
+            && current.quarantine.reason === record.reason
+            && current.quarantine.since === record.requestedAt
+            && sameObservation
           const blocked = current.status === 'ASSIGNED' || current.status === 'IN_PROGRESS'
-          if (same && (!blocked || current.status === 'BLOCKED')) return current
+          if (same && !blocked) return current
           return {
             ...current,
-            ...(blocked ? { status: 'BLOCKED' as const, blockedReason: `执行停止未确认：${input.reason}` } : {}),
+            ...(blocked ? { status: 'BLOCKED' as const, blockedReason: `执行停止未确认：${record.reason}` } : {}),
             quarantine: summary,
             revision: current.revision + 1,
             updatedAt: at,
@@ -374,8 +424,9 @@ export class StopCoordinator {
   }
 
   private assignmentOf(input: StopInput, session: SessionRecord | undefined): AssignmentRecord | undefined {
-    const assignmentId = input.assignmentId ?? session?.assignmentId
-    return assignmentId ? this.store.assignment(assignmentId) : undefined
+    const assignmentId = session?.assignmentId ?? input.assignmentId
+    const assignment = assignmentId ? this.store.assignment(assignmentId) : undefined
+    return assignment?.currentSessionId && assignment.currentSessionId !== input.sessionId ? undefined : assignment
   }
 
   private ticketIdOf(
@@ -383,18 +434,16 @@ export class StopCoordinator {
     session: SessionRecord | undefined,
     assignment: AssignmentRecord | undefined,
   ): string | undefined {
-    return input.ticketId ?? session?.ticketId ?? assignment?.ticketId
+    return session?.ticketId ?? assignment?.ticketId ?? input.ticketId
   }
 
   private isolationsOf(
     input: StopInput,
     session: SessionRecord | undefined,
-    assignment: AssignmentRecord | undefined,
   ): IsolationRecord[] {
     const sessionId = session?.sessionId ?? input.sessionId
-    const assignmentId = assignment?.assignmentId ?? input.assignmentId
-    return this.store.isolations().filter(item =>
-      item.sessionId === sessionId || (assignmentId ? item.assignmentId === assignmentId : false))
+    // 同一 Assignment 可依次绑定多个 Session；宽匹配可能释放正在运行的新隔离。
+    return this.store.isolations().filter(item => item.sessionId === sessionId)
   }
 
   private async event(ticketId: string | undefined, type: string, message: string): Promise<void> {

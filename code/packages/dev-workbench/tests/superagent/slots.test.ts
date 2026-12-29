@@ -7,9 +7,9 @@ import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
 import type { IsolationRecord } from '../../src/superagent/host/schema.ts'
 import { PolicyEngine } from '../../src/superagent/host/policy.ts'
 import type { Runtime } from '../../src/superagent/host/runtime.ts'
-import type { AssignmentRecord, StageName, StageRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
+import type { AssignmentRecord, SessionRecord, StageName, StageRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 import { SuperagentService } from '../../src/superagent/host/service.ts'
-import { countOccupiedWorkers, WorkerSlotManager } from '../../src/superagent/host/slots.ts'
+import { collectSlotBlockers, countOccupiedWorkers, WorkerSlotManager } from '../../src/superagent/host/slots.ts'
 import { Store } from '../../src/superagent/host/store.ts'
 import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
 
@@ -94,6 +94,21 @@ describe('worker slot reservation', () => {
     expect(countOccupiedWorkers([ticket], [{ ...ended, stop: { state: 'stop-pending', requestedAt: NOW, reason: '取消', requestedBy: 'cancel' } }] as unknown as AssignmentRecord[])).toBe(1)
     expect(countOccupiedWorkers([ticket], [{ ...ended, stop: { state: 'quarantined', requestedAt: NOW, reason: '取消', requestedBy: 'cancel' } }] as unknown as AssignmentRecord[])).toBe(1)
     expect(countOccupiedWorkers([ticket], [{ ...ended, stop: { state: 'stop-confirmed', requestedAt: NOW, confirmedAt: NOW, reason: '取消', requestedBy: 'cancel' } }] as unknown as AssignmentRecord[])).toBe(0)
+  })
+
+  it('deduplicates exact session blockers but counts historical or orphan stops independently across projects', () => {
+    const tickets=[{...ticketOf('T1','root'),projectId:'A',status:'CANCELLED' as const},{...ticketOf('T2','root'),projectId:'B',status:'IN_PROGRESS' as const}]
+    const stop={state:'quarantined' as const,requestedAt:NOW,reason:'unknown stop',requestedBy:'recovery' as const}
+    const assignments=[{assignmentId:'A1',ticketId:'T1',status:'ENDED',currentSessionId:'S1',stop},{assignmentId:'A2',ticketId:'T2',status:'RUNNING',currentSessionId:'S2'}] as AssignmentRecord[]
+    const sessions=[{sessionId:'S1',assignmentId:'A1',ticketId:'T1',status:'INTERRUPTED',hostEpoch:'old',stop},{sessionId:'S0',assignmentId:'A1',ticketId:'T1',status:'INTERRUPTED',hostEpoch:'old',stop}] as SessionRecord[]
+    const leases=[{...isolationOf('T1','A1','S1','root'),stop},{...isolationOf('T1','missing','S3','root'),isolationId:'orphan',stop}]
+    const inputs={sessions,isolations:leases,pendingSessions:['S1'],hostEpoch:'new'}
+    const blockers=collectSlotBlockers(tickets,assignments,inputs)
+    expect(blockers.map(x=>x.sessionId).sort()).toEqual(['S0','S1','S2','S3'])
+    expect(blockers.find(x=>x.sessionId==='S1')).toMatchObject({projectId:'A',ticketId:'T1',blockingCode:'CROSS_EPOCH_RUNTIME_UNKNOWN'})
+    expect(blockers.find(x=>x.sessionId==='S3')).toMatchObject({projectId:'A',blockingCode:'MISSING_SESSION'})
+    expect(blockers.find(x=>x.sessionId==='S2')).toMatchObject({projectId:'B',blockingCode:'ACTIVE'})
+    expect(countOccupiedWorkers(tickets,assignments,inputs)).toBe(blockers.length)
   })
 
   it('serializes reservations and rejects once the limit is reached', async () => {
