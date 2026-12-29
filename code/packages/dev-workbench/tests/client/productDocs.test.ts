@@ -260,6 +260,14 @@ describe('product document handoff payload', () => {
     expect(handoff.objective).toContain('梳理模块「登录」')
   })
 
+  it('does not treat the independent document branch as the code baseline', () => {
+    const handoff = productCurationHandoff(docModule('login', '登录', 'missing'), [], { baselineBranch: 'docs-stable', baselineRef: 'origin/docs-stable', baselineAvailable: true })
+    const expected = (handoff.expected || []).join(' ')
+    expect(expected).toContain('文档基线 origin/docs-stable')
+    expect(expected).toContain('代码基线单独确认')
+    expect(expected).not.toContain('docs-stable 的模块产品文档与代码')
+  })
+
   it('marks an active document as read-only curation', () => {
     const baseline = { moduleId: 'login', name: '登录', docPath: 'docs/功能模块/login/产品文档.md', exists: true, state: 'active' as const, status: 'active', version: 'v1.0', updated: '', requirements: [], error: '' }
     const handoff = productCurationHandoff(docModule('login', '登录', 'ok'), [], { baselineBranch: 'master', baseline: baseline, baselineAvailable: true })

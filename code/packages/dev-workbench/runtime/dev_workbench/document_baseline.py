@@ -7,12 +7,11 @@ from typing import Any
 
 from security.paths import ensure_within
 
-from dev_workbench.collaboration import _baseline_ref, _clean, _repo_root, _run
+from dev_workbench.collaboration import _baseline_ref, _clean, _document_baseline_branch, _repo_root, _run
 from dev_workbench.product_docs import _frontmatter
 
 MAX_PATCH = 160_000
 MAX_VERSION_BYTES = 512 * 1024
-DEFAULT_BASELINE = "master"
 COMMIT = re.compile(r"^[0-9a-fA-F]{4,64}$")
 
 
@@ -28,16 +27,15 @@ def document_baseline(context: Any, relative_path: str) -> dict[str, Any]:
     if not target.is_file():
         return {"available": False, "path": relative, "baseline": "", "exists": False, "version": "", "status": "", "changed": False, "patch": "", "errors": ["文档不存在"]}
     manifest = getattr(context, "manifest", None) or {}
-    config = manifest.get("collaboration") if isinstance(manifest, dict) else {}
-    baseline = str((config or {}).get("baseline_branch") or DEFAULT_BASELINE).strip() or DEFAULT_BASELINE
     root, error = _repo_root(project)
+    baseline = _document_baseline_branch(root, manifest)
     if root is None:
         return {"available": False, "path": relative, "baseline": baseline, "exists": False, "version": "", "status": "", "changed": False, "patch": "", "errors": [error]}
     try:
         git_relative = target.relative_to(root).as_posix()
     except ValueError:
         return {"available": False, "path": relative, "baseline": baseline, "exists": False, "version": "", "status": "", "changed": False, "patch": "", "errors": ["文档不在 Git 仓库内"]}
-    base_ref, base_error = _baseline_ref(root, baseline)
+    base_ref, base_error = _baseline_ref(root, baseline) if baseline else ("", "未确认文档基线分支，请配置 collaboration.baseline_branch")
     if not base_ref:
         return {"available": False, "path": relative, "baseline": baseline, "exists": False, "version": "", "status": "", "changed": False, "patch": "", "errors": [base_error]}
     base_text, show_error = _run(root, ["show", f"{base_ref}:{git_relative}"])

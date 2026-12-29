@@ -216,7 +216,7 @@ export function Releases(props: ModuleProps) {
   const productModules = productDocsView(state)?.modules || []
   const baseline = state.productDocsBaseline
   const curateFor = (module: ProductDocsModule, release: ReleasePlanView) => onAgent(productCurationHandoff(module, requirements, {
-    baselineBranch: state.project?.collaboration?.baselineBranch || baseline?.baseline || 'master',
+    baselineBranch: baseline?.baseline || '待确认',
     baselineRef: baseline?.baselineRef,
     baseline: baseline?.modules.find(row => row.moduleId === module.moduleId),
     baselineAvailable: baseline?.available,

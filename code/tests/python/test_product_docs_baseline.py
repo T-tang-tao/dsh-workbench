@@ -168,3 +168,67 @@ def test_cli_product_docs_baseline_projects_git_document(tmp_path: Path) -> None
     row = next(item for item in view["modules"] if item["moduleId"] == "网关")
     assert row["state"] == "active"
     assert row["version"] == "v0.1"
+
+
+def test_unspecified_document_baseline_uses_main_in_independent_repo(tmp_path):
+    context = make_context(tmp_path, baseline="master")
+    context.manifest["collaboration"].pop("baseline_branch")
+    assets = context.project_dir
+    git(assets, "init", "-b", "main")
+    path = write_doc(assets, document())
+    git(assets, "add", ".")
+    git(assets, *AUTHOR, "commit", "-m", "docs baseline")
+    git(assets, "checkout", "-b", "work/edit-doc")
+    path.write_text(document(version="v0.2"), encoding="utf-8")
+    before = git(assets, "status", "--porcelain=v2", "--branch")
+    from dev_workbench.document_baseline import document_baseline
+    coverage = product_docs_baseline(context)
+    comparison = document_baseline(context, path.relative_to(assets).as_posix())
+    assert (coverage["available"], coverage["baseline"], module(coverage)["version"]) == (True, "main", "v0.1")
+    assert (comparison["available"], comparison["baseline"], comparison["version"], comparison["changed"]) == (True, "main", "v0.1", True)
+    assert git(assets, "status", "--porcelain=v2", "--branch") == before
+    assert git(context.project_root, "branch", "--show-current") == "master"
+
+
+def test_explicit_missing_document_baseline_is_not_replaced_by_main(tmp_path):
+    context = make_context(tmp_path, baseline="release")
+    git(context.project_root, "branch", "-m", "main")
+    path = write_doc(context.project_dir, document())
+    git(context.project_root, "add", ".")
+    git(context.project_root, *AUTHOR, "commit", "-m", "docs")
+    from dev_workbench.document_baseline import document_baseline
+    coverage = product_docs_baseline(context)
+    comparison = document_baseline(context, path.relative_to(context.project_dir).as_posix())
+    assert (coverage["available"], coverage["baseline"]) == (False, "release")
+    assert (comparison["available"], comparison["baseline"]) == (False, "release")
+
+
+def test_unspecified_baseline_prefers_verified_remote_default_over_legacy_master(tmp_path):
+    context = make_context(tmp_path)
+    context.manifest["collaboration"].pop("baseline_branch")
+    root = context.project_root
+    write_doc(context.project_dir, document(version="v0.3"))
+    git(root, "checkout", "-b", "docs-stable")
+    git(root, "add", ".")
+    git(root, *AUTHOR, "commit", "-m", "stable docs")
+    git(root, "update-ref", "refs/remotes/origin/docs-stable", "HEAD")
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/docs-stable")
+    git(root, "checkout", "master")
+    coverage = product_docs_baseline(context)
+    assert (coverage["baseline"], module(coverage)["version"]) == ("docs-stable", "v0.3")
+
+
+def test_unspecified_document_baseline_never_uses_current_work_branch(tmp_path):
+    context = make_context(tmp_path)
+    context.manifest["collaboration"].pop("baseline_branch")
+    root = context.project_root
+    git(root, "branch", "-m", "work/only")
+    path = write_doc(context.project_dir, document())
+    git(root, "add", ".")
+    git(root, *AUTHOR, "commit", "-m", "work-in-progress")
+    from dev_workbench.document_baseline import document_baseline
+    coverage = product_docs_baseline(context)
+    comparison = document_baseline(context, path.relative_to(context.project_dir).as_posix())
+    assert (coverage["available"], coverage["baseline"], module(coverage)["state"]) == (False, "", "unavailable")
+    assert (comparison["available"], comparison["baseline"]) == (False, "")
+    assert "未确认" in comparison["errors"][0]

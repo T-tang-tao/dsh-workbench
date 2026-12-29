@@ -106,7 +106,9 @@ export function productCurationHandoff(module: ProductDocsModule, requirements: 
     objective: `梳理模块「${module.name || module.moduleId}」的产品文档 ${module.docPath}（基线 ${options.baselineBranch}：${baselineText}）。先读基线文档、当前文档、模块 README、相关需求与代码，给差异/缺口与 12 章草稿；确认后才写文件。`,
     expected: [
       ...base.expected,
-      `先读基线分支 ${options.baselineBranch} 的模块产品文档与代码（存在时用 git show，不 checkout；代码目录以 TEST_PROJECT.yaml 的 source.repo 为准），再读当前文档、README 与需求台账。`,
+      options.baselineAvailable === true
+        ? `先读文档基线 ${options.baselineRef || options.baselineBranch} 的模块产品文档（用 git show，不 checkout），再读当前文档、README 与需求台账；代码基线单独确认，代码目录以 TEST_PROJECT.yaml 的 source.repo 为准。`
+        : '文档基线待确认，先只读核对文档仓库的配置和实际引用，不把当前工作分支当作基线；代码基线单独确认，代码目录以 TEST_PROJECT.yaml 的 source.repo 为准。',
       '产出差异/缺口表与 12 章草稿；每条功能、规则、权限写代码依据（文件 + 符号，不写行号）；无法从代码或需求确认的写成 Q-xx。',
       readOnly
         ? '该模块文档已 active：本轮只读核对，禁止改写正文；如需变更由人退回 draft 或走文档变更流程。'
@@ -248,7 +250,7 @@ export function ProductDocs({ store, state, onAgent, navigate }: ModuleProps) {
   const baselineMissing = baseline?.modules.filter(module => module.state === 'missing').length ?? 0
   const baselineUnavailable = baseline?.modules.filter(module => module.state === 'unavailable' || module.state === 'invalid').length ?? 0
   const curationFor = (module: ProductDocsModule) => productCurationHandoff(module, requirements, {
-    baselineBranch: state.project?.collaboration?.baselineBranch || baseline?.baseline || 'master',
+    baselineBranch: baseline?.baseline || '待确认',
     baselineRef: baseline?.baselineRef,
     baseline: baselineOf(module.moduleId),
     baselineAvailable: baseline?.available,
