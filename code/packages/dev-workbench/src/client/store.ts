@@ -69,7 +69,7 @@ export interface WorkbenchState {
   /** 正式执行前被门禁拦下的健康结论；存在时页面显示阻断弹窗。 */
   environmentBlock?: EnvironmentHealth
   sections: Record<DomainId, SectionId>; automationTab: 'api' | 'scenario'
-  documents?: DocumentList; documentsError?: string; document?: DocumentContent; tasks?: TaskView[]; projectGit?: ProjectGitTopologyView
+  documents?: DocumentList; documentsError?: string; document?: DocumentContent; tasks?: TaskView[]; projectGit?: ProjectGitTopologyView; projectGitError?: string
   cockpit?: CockpitView
   pendingFileCleanups: PendingFileCleanup[]
   migration?: ProjectMigrateResult
@@ -159,7 +159,8 @@ export class WorkbenchStore {
   private documentGeneration = 0
   private documentsGeneration = 0
   private tasksGeneration = 0
-  private projectGitProjectId = ''
+  private projectGitGeneration = 0
+  private projectGitAbort?: AbortController
   private readonly archiveInspections = new Map<string, RunView>()
   private generation = 0
   private requestGeneration = 0
@@ -420,29 +421,54 @@ export class WorkbenchStore {
   async loadProjectGit(): Promise<void> {
     const projectId = this.state.filters.projectId
     if (!projectId) return
-    if (this.projectGitProjectId !== projectId) { this.projectGitProjectId = projectId; this.patch({ projectGit: undefined }) }
-    try { this.patch({ projectGit: await value(this.api.projectGitStatus(projectId)) }) }
-    catch (error) { this.patch({ projectGit: undefined }); this.fail(error) }
+    const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot
+    this.projectGitAbort?.abort()
+    const controller = new AbortController(); this.projectGitAbort = controller
+    const token = ++this.projectGitGeneration
+    const current = () => token === this.projectGitGeneration && this.contextCurrent(projectId, generation, workspace)
+    this.patch({ projectGitError: undefined }); this.loading('project-git', true)
+    try {
+      const projectGit = await value(this.api.projectGitStatus(projectId, controller.signal))
+      if (current()) this.patch({ projectGit })
+    } catch (error) {
+      if (current()) this.patch({ projectGit: undefined, projectGitError: errorText(error) })
+    } finally {
+      if (current()) { this.projectGitAbort = undefined; this.loading('project-git', false) }
+    }
   }
   /** 初始化缺失仓库；不做首次提交。 */
   async initProjectGit(target: 'root' | 'code' | 'workspace'): Promise<boolean> {
     const projectId = this.state.filters.projectId
     if (!projectId) return false
+    const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot
+    this.projectGitAbort?.abort(); this.projectGitAbort = undefined
+    const token = ++this.projectGitGeneration
+    const current = () => token === this.projectGitGeneration && this.contextCurrent(projectId, generation, workspace)
+    this.loading('project-git', true)
     try {
-      this.patch({ projectGit: await value(this.api.projectGitInit({ projectId, target })) })
+      const projectGit = await value(this.api.projectGitInit({ projectId, target }))
+      if (!current()) return true
+      this.patch({ projectGit, projectGitError: undefined })
       this.notify('Git 仓库已初始化（未提交）。')
       return true
-    } catch (error) { this.patch({ error: errorText(error) }); return false }
+    } catch (error) { if (current()) this.patch({ projectGit: undefined, projectGitError: errorText(error) }); return false } finally { if (current()) this.loading('project-git', false) }
   }
   /** 设置或修改 origin；不推送。 */
   async setProjectGitRemote(target: 'root' | 'code' | 'workspace', remoteUrl: string): Promise<boolean> {
     const projectId = this.state.filters.projectId
     if (!projectId) return false
+    const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot
+    this.projectGitAbort?.abort(); this.projectGitAbort = undefined
+    const token = ++this.projectGitGeneration
+    const current = () => token === this.projectGitGeneration && this.contextCurrent(projectId, generation, workspace)
+    this.loading('project-git', true)
     try {
-      this.patch({ projectGit: await value(this.api.projectGitSetRemote({ projectId, target, remoteUrl })) })
+      const projectGit = await value(this.api.projectGitSetRemote({ projectId, target, remoteUrl }))
+      if (!current()) return true
+      this.patch({ projectGit, projectGitError: undefined })
       this.notify('远端地址已保存（未推送）。')
       return true
-    } catch (error) { this.patch({ error: errorText(error) }); return false }
+    } catch (error) { if (current()) this.patch({ projectGit: undefined, projectGitError: errorText(error) }); return false } finally { if (current()) this.loading('project-git', false) }
   }
   /** 记录建项会话：原生会话与右栏面板共用同一个 initId，并按 sessionId 保存刷新恢复所需的上下文。 */  startProjectInitSession(input: ProjectInitContext): void {
     persistProjectInitContext(input)
@@ -877,6 +903,7 @@ export class WorkbenchStore {
     // its loaded modules instead of clearing them just to reload the identical context.
     if (!force && projectId === this.state.filters.projectId && this.state.project?.project.id === projectId) return
     const token = ++this.generation
+    this.projectGitAbort?.abort(); this.projectGitAbort = undefined; this.projectGitGeneration++
     this.requestGeneration++; this.historyGeneration++; this.artifactGeneration++; this.projectPreviewGeneration++; this.filesGeneration++; this.environmentsGeneration++; this.environmentHealthGeneration++; this.environmentDocumentGeneration++; this.environmentMutationGeneration++
     const previous = this.state.filters
     // 需求 4.1：切换失败要退回原项目上下文，所以切换前把旧快照留一份。
@@ -891,7 +918,7 @@ export class WorkbenchStore {
     const task = this.taskSnapshots.get(this.taskKey(this.state.workspace?.workspaceRoot || '', projectId))
     // 文档面向单项目：切换项目立即清空，避免把上一个项目的正文留在页面上。
     this.documentGeneration++
-    this.patch({ filters: { ...(this.drafts.get(projectId) || initialFilters), projectId }, project: undefined, assets: undefined, automation: undefined, impact: undefined, releases: undefined, productDocsBaseline: undefined, openApiPreview: undefined, files: undefined, environments: undefined, collection: undefined, selected: [], preview: undefined, history: undefined, historyError: undefined, check: undefined, probe: undefined, artifact: undefined, projectDialog: undefined, contextGeneration: this.state.contextGeneration + 1, rerun: '', selection: 'selected', runPlan: undefined, task, logs: emptyLogs(task?.taskId), error: '', documents: undefined, documentsError: undefined, document: undefined, loading: this.state.loading.filter(item => ['workspace', 'refresh', 'start', 'stop', 'project-mutation'].includes(item)), ...(changing ? { viewFilters: this.projectViewFilters.get(projectId) || {}, ...tabs } : {}) })
+    this.patch({ filters: { ...(this.drafts.get(projectId) || initialFilters), projectId }, project: undefined, assets: undefined, automation: undefined, impact: undefined, releases: undefined, projectGit: undefined, projectGitError: undefined, productDocsBaseline: undefined, openApiPreview: undefined, files: undefined, environments: undefined, collection: undefined, selected: [], preview: undefined, history: undefined, historyError: undefined, check: undefined, probe: undefined, artifact: undefined, projectDialog: undefined, contextGeneration: this.state.contextGeneration + 1, rerun: '', selection: 'selected', runPlan: undefined, task, logs: emptyLogs(task?.taskId), error: '', documents: undefined, documentsError: undefined, document: undefined, loading: this.state.loading.filter(item => ['workspace', 'refresh', 'start', 'stop', 'project-mutation'].includes(item)), ...(changing ? { viewFilters: this.projectViewFilters.get(projectId) || {}, ...tabs } : {}) })
     if (!projectId) return
     if (changing) this.rememberTabs()
     this.loading('project', true)

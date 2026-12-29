@@ -1309,3 +1309,43 @@ describe('workspace manifest bootstrap on settings save', () => {
     expect((request?.environmentOverride as { reason?: string } | undefined)?.reason).toBe('人工排查后放行')
   })
 })
+
+
+describe('project Git read model', () => {
+  const gitView = (branch: string) => ({ topology: 'single' as const, root: initGit({ isRepository: true, dirty: false, branch }), code: initGit(), workspace: initGit() })
+  it('clears the old topology on project switch and ignores an older project response', async () => {
+    const stale = deferred<{ ok: true; value: ReturnType<typeof gitView> }>()
+    const next = deferred<{ ok: true; value: ReturnType<typeof gitView> }>()
+    const { store } = fixture({ projectGitStatus: (id) => id === 'a' ? stale.promise : next.promise })
+    await store.loadWorkspace(); await store.selectProject('a')
+    const old = store.loadProjectGit()
+    await store.selectProject('b')
+    expect(store.getSnapshot().projectGit).toBeUndefined()
+    const fresh = store.loadProjectGit()
+    next.resolve({ ok: true, value: gitView('b-main') }); await fresh
+    stale.resolve({ ok: true, value: gitView('a-dev') }); await old
+    expect(store.getSnapshot().projectGit?.root.branch).toBe('b-main')
+  })
+  it('keeps the newest same-project refresh and exposes a retryable local error', async () => {
+    const older = deferred<{ ok: true; value: ReturnType<typeof gitView> }>()
+    const newer = deferred<{ ok: true; value: ReturnType<typeof gitView> }>()
+    const projectGitStatus = vi.fn().mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise).mockRejectedValueOnce(new Error('git status unavailable'))
+    const { store } = fixture({ projectGitStatus })
+    await store.loadWorkspace(); await store.selectProject('a')
+    const old = store.loadProjectGit(); const fresh = store.loadProjectGit()
+    newer.resolve({ ok: true, value: gitView('new-main') }); await fresh
+    older.resolve({ ok: true, value: gitView('old-dev') }); await old
+    expect(store.getSnapshot().projectGit?.root.branch).toBe('new-main')
+    await store.loadProjectGit()
+    expect(store.getSnapshot().projectGit).toBeUndefined()
+    expect(store.getSnapshot().projectGitError).toContain('git status unavailable')
+    expect(store.getSnapshot().loading).not.toContain('project-git')
+  })
+  it('does not retain the last repository when switching without refreshing', async () => {
+    const { store } = fixture({ projectGitStatus: () => ok(gitView('a-main')) })
+    await store.loadWorkspace(); await store.selectProject('a'); await store.loadProjectGit()
+    expect(store.getSnapshot().projectGit?.root.branch).toBe('a-main')
+    await store.selectProject('b')
+    expect(store.getSnapshot().projectGit).toBeUndefined()
+  })
+})
