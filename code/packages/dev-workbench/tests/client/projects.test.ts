@@ -215,6 +215,28 @@ describe('desktop demo project source regression', () => {
 
   })
 
+  it('clears only automatically suggested identity when changing to a different repository', async () => {
+    const store = await fixture(true, { inspectGithubRepository: () => ok({
+      nameWithOwner: 'example/old', description: '', updatedAt: '', isPrivate: false,
+      url: 'https://github.com/example/old', defaultBranch: 'main',
+    }) })
+    store.openProjectInit()
+    store.updateProjectDialog({source:'repository',remoteUrl:'example/old',codeSource:'github'})
+    await store.inspectRepository('example/old')
+    expect(store.getSnapshot().projectDialog).toMatchObject({name:'old',id:'old',branch:'main'})
+    store.updateProjectDialog({codeSource:'paste'})
+    store.updateProjectDialog({remoteUrl:'https://github.com/example/new.git'})
+    expect(store.getSnapshot().projectDialog).toMatchObject({name:'',id:'',branch:'',path:'',remoteUrl:'https://github.com/example/new.git'})
+    expect(render(store)).not.toContain('C:/assets/old')
+
+    store.closeProjectDialog();store.openProjectInit()
+    store.updateProjectDialog({source:'repository',remoteUrl:'example/old',codeSource:'github',name:'Explicit project',id:'my-custom'})
+    await store.inspectRepository('example/old')
+    expect(store.getSnapshot().projectDialog).toMatchObject({name:'Explicit project',id:'my-custom'})
+    store.updateProjectDialog({remoteUrl:'https://github.com/example/new.git',codeSource:'paste'})
+    expect(store.getSnapshot().projectDialog).toMatchObject({name:'Explicit project',id:'my-custom'})
+  })
+
   it('does not let a late GitHub inspection overwrite another source selection', async () => {
     let resolve!: (result: Awaited<ReturnType<WorkbenchRemote['inspectGithubRepository']>>) => void
     const store = await fixture(true, { inspectGithubRepository: () => new Promise(r => { resolve = r }) })

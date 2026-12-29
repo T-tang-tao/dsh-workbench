@@ -40,7 +40,7 @@ export interface CheckSnapshot { title: string; result: CheckView; env: string; 
 export interface ArtifactSnapshot { runId: string; name: string; data?: ArtifactView; error?: string; inspection?: RunView }
 export interface PendingFileCleanup { workspaceRoot: string; projectId: string; uploadId: string; name: string; error: string; cleaning: boolean }
 /** 建项弹窗第一屏只选来源；名称、ID 与技术栈由 Agent 在会话里与用户确认。 */
-export interface ProjectDialog { mode: 'init' | 'remove'; source: ProjectInitSource; brief: string; name: string; id: string; path: string; remoteUrl: string; branch: string; assetsDir: string; scan?: ProjectInitSourceScan; error: string; deleteFiles: boolean; projectId?: string; repository?: ProjectInitRepository | null; repositories?: GithubRepository[]; repositoriesError?: string; codeSource?: 'github' | 'paste' | 'local' | 'remote-only'; assetSource?: 'skeleton' | 'clone' | 'local' | 'preserve'; assetRemoteUrl?: string; assetBranch?: string; gitTopology?: ProjectGitTopology }
+export interface ProjectDialog { mode: 'init' | 'remove'; source: ProjectInitSource; brief: string; name: string; id: string; path: string; remoteUrl: string; branch: string; assetsDir: string; scan?: ProjectInitSourceScan; error: string; deleteFiles: boolean; projectId?: string; repository?: ProjectInitRepository | null; repositorySuggested?: { name?: string; id?: string }; repositories?: GithubRepository[]; repositoriesError?: string; codeSource?: 'github' | 'paste' | 'local' | 'remote-only'; assetSource?: 'skeleton' | 'clone' | 'local' | 'preserve'; assetRemoteUrl?: string; assetBranch?: string; gitTopology?: ProjectGitTopology }
 /** 建项会话：原生会话与右栏初始化面板共享同一个 initId；工作区用于阻止跨工作区误恢复。 */
 export interface ProjectInitSession { initId: string; sessionId: string; workspaceRoot: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; newlyStarted?: boolean; registeredDuringSession?: boolean; error: string; executing: boolean; planInvalidated: boolean; planEdits?: ProjectInitDraft; planEditsDirty: boolean; repositoryNameWithOwner?: string; assetRemoteUrl?: string; assetBranch?: string; gitTopology?: ProjectGitTopology }
 /** Unknown restored, failed, canceled, interrupted and completed sessions are view-only. */
@@ -323,16 +323,24 @@ export class WorkbenchStore {
   closeProjectDialog(): void { this.projectPreviewGeneration++; this.patch({ projectDialog: undefined }); this.loading("project-scan", false) }
   updateProjectDialog(patch: Partial<Pick<ProjectDialog, "source" | "brief" | "name" | "id" | "path" | "remoteUrl" | "branch" | "assetsDir" | "deleteFiles" | "repository" | "repositories" | "repositoriesError" | "codeSource" | "assetSource" | "assetRemoteUrl" | "assetBranch" | "gitTopology">>): void {
     const dialog = this.state.projectDialog; if (!dialog || this.state.loading.includes("project-mutation")) return
-    if ("path" in patch || "source" in patch) { this.projectPreviewGeneration++; this.loading("project-scan", false) }
-    const changedRepository = dialog.source === "repository" && (
-      ("remoteUrl" in patch && patch.remoteUrl?.trim() !== dialog.remoteUrl.trim()) ||
-      ("codeSource" in patch && patch.codeSource !== dialog.codeSource) ||
-      ("source" in patch && patch.source !== "repository")
-    )
-    // The selection's metadata is valid only for its own repository and acquisition choice.
-    // A previously suggested repository root must not silently become a target for another repo.
-    const next = changedRepository ? { repository: undefined, path: "", ...("remoteUrl" in patch ? { branch: "" } : {}), ...patch } : patch
-    this.patch({ projectDialog: { ...dialog, ...next, error: "", ...("path" in next || "source" in next ? { scan: undefined } : {}) } })
+    const changedAddress = dialog.source === "repository" && "remoteUrl" in patch && patch.remoteUrl?.trim() !== dialog.remoteUrl.trim()
+    const leftRepository = dialog.source === "repository" && "source" in patch && patch.source !== "repository"
+    const changedRepository = changedAddress || leftRepository || dialog.source === "repository" && "codeSource" in patch && patch.codeSource !== dialog.codeSource
+    if ("path" in patch || "source" in patch || changedRepository) { this.projectPreviewGeneration++; this.loading("project-scan", false) }
+    // Repository-derived suggestions belong to that URL, not the project chosen by the user.
+    const suggested = { ...dialog.repositorySuggested }
+    const identity: {name?: string; id?: string} = {}
+    if (changedAddress || leftRepository) {
+      if (suggested.name !== undefined && dialog.name === suggested.name) identity.name = ""
+      if (suggested.id !== undefined && dialog.id === suggested.id) identity.id = ""
+      delete suggested.name; delete suggested.id
+    }
+    // Even editing to the same value makes that field explicit rather than automatic.
+    if ("name" in patch) delete suggested.name
+    if ("id" in patch) delete suggested.id
+    const next = changedRepository ? { repository: undefined, path: "", ...(changedAddress || leftRepository ? { branch: "" } : {}), ...identity, ...patch } : patch
+    this.patch({ projectDialog: { ...dialog, ...next, repositorySuggested: Object.keys(suggested).length ? suggested : undefined,
+      error: "", ...("path" in next || "source" in next ? { scan: undefined } : {}) } })
   }
   /** 只读扫描已有项目目录：清单、代码目录、文档目录与 Git 状态；不写任何文件。 */
   async scanProjectSource(): Promise<void> {
@@ -369,24 +377,29 @@ export class WorkbenchStore {
   }
   async inspectRepository(nameWithOwner: string): Promise<void> {
     const requested = this.state.projectDialog
+    const generation=this.projectPreviewGeneration
     try {
       const repository = await value(this.api.inspectGithubRepository({ repository: nameWithOwner }))
       const current = this.state.projectDialog
-      if (current?.mode !== "init" || current.source !== "repository" || current.codeSource !== "github" || current.remoteUrl.trim() !== nameWithOwner) return
+      if (generation!==this.projectPreviewGeneration || current?.mode !== "init" || current.source !== "repository" || current.codeSource !== "github" || current.remoteUrl.trim() !== nameWithOwner) return
       const name = repository.nameWithOwner.split("/").pop() || ""
       const id = name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "project"
+      const suggestName = current.name === requested?.name && !current.name.trim()
+      const suggestId = current.id === requested?.id && !current.id.trim()
+      const suggested = { ...current.repositorySuggested, ...(suggestName ? { name } : {}), ...(suggestId ? { id } : {}) }
       this.patch({ projectDialog: {
         ...current,
         repository: { provider: "github", nameWithOwner: repository.nameWithOwner, url: repository.url || "", defaultBranch: repository.defaultBranch || "", isPrivate: repository.isPrivate },
-        name: current.name !== requested?.name ? current.name : name,
-        id: current.id !== requested?.id ? current.id : id,
-        branch: current.branch !== requested?.branch ? current.branch : repository.defaultBranch || "",
+        name: suggestName ? name : current.name,
+        id: suggestId ? id : current.id,
+        repositorySuggested: Object.keys(suggested).length ? suggested : undefined,
+        branch: current.branch !== requested?.branch || current.branch.trim() ? current.branch : repository.defaultBranch || "",
         path: "",
         repositoriesError: "",
       } })
     } catch (error) {
       const current = this.state.projectDialog
-      if (current?.mode === "init" && current.source === "repository" && current.codeSource === "github" && current.remoteUrl.trim() === nameWithOwner) this.patch({ projectDialog: { ...current, repositoriesError: errorText(error) } })
+      if (generation===this.projectPreviewGeneration && current?.mode === "init" && current.source === "repository" && current.codeSource === "github" && current.remoteUrl.trim() === nameWithOwner) this.patch({ projectDialog: { ...current, repositoriesError: errorText(error) } })
     }
   }
   /** 对账：adopt 只补登记，cleanup 只删本次产物，preserve 拒绝并提示手工处理。 */
