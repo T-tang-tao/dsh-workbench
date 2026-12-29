@@ -59,7 +59,7 @@ export const CLIENT_HANDOFF_RULES = {
     }
   },
   "client.requirement.tasks": {
-    "version": 1,
+    "version": 2,
     "clauses": {
       "continueRead": "先读该需求的正文、验收标准与当前流程状态，判断下一步属于方案设计、开发、用例设计还是评审推进",
       "continueClarify": "先查重并读现状，然后一次只问 1 个问题，并给 2–4 个可点选项（推荐项排第一），不要提需要用户打字作答的开放问题；用户答完再问下一题，把范围、验收口径与边界问清楚；答完把需求草稿全文写在对话正文里，等用户明确回复「通过」后仅通过需求版本工具保存完整 Draft 快照并运行机检",
@@ -76,7 +76,7 @@ export const CLIENT_HANDOFF_RULES = {
       "createGoal": "把用户意图起草成一条新需求，供用户审阅后登记",
       "createSources": "先读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID，再确认模块归属与是否重复",
       "createModuleAbsent": "目标模块由页面留空：按模块索引与现有需求判断归属，不得要求用户先补模块；草稿写明归属依据，多个模块都成立时把候选交给用户确认",
-      "createClarify": "先查重并一次只问 1 个问题（给 2–4 个可点选项，推荐项排第一），不要提需要打字作答的开放问题，用户答完再问下一题，把范围、验收口径与边界问清楚；答完把草稿全文写在对话正文里；用户明确回复「通过」后才调用 dsh_dev_create_requirement_draft 提交完整快照；新建使用 expectedRevision=0 与唯一 idempotencyKey；保存后保持 Draft，等待人工审批；不要生成任务卡",
+      "createClarify": "先查重并一次只问 1 个问题（给 2–4 个可点选项，推荐项排第一），不要提需要打字作答的开放问题，用户答完再问下一题，把范围、验收口径与边界问清楚；答完把草稿全文写在对话正文里；用户明确回复「通过」后才调用 dsh_dev_create_requirement_draft 提交完整快照；新建使用 expectedRevision=0 与唯一 idempotencyKey，只传顶层新建字段，不传 requirementId/baseVersionId/changes；priority 使用 P0/P1/P2，risk 使用 low/medium/high；保存后保持 Draft，等待人工审批；不要生成任务卡",
       "createOpenQuestions": "信息不足时一次只问 1 个关键问题，并给可点选项；不确定的内容写入待确认并标明责任方",
       "feedbackTaskGoal": "基于已登记反馈查重并形成独立需求草稿建议，等待确认后交执行 Agent",
       "feedbackTaskRead": "主控只读：用 dsh_dev_get_feedback 的 flat projectId 读取来源反馈原文，再用当前项目的资产、需求版本、文档及审计工具查重。不要覆盖工作区或访问其他项目；任务交接不绑定专用反馈看板，不调用其会话工具。",

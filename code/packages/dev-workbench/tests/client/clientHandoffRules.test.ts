@@ -47,7 +47,8 @@ const legacyHashes = {
   "continueRequest": "ee809497879d6d787af36d33d521acd2acc53c5be2ba33521c5baf9117165cfc",
   "reviewRequest": "14a9bdca4c708f64d40cd825ec1d16a5ecf9bbe78e1921ee61d2173bdff0f2d8",
   "refineRequest": "86bbccc29e32c74fa9f2af36eb276a1cfeedbf04b7cd4cef7e592500a482e96f",
-  "createRequest": "527cd443a2a525737d4eec76070d77581cf40d5b41f07d9c279aa04e25e17279",
+  // v2 explicitly distinguishes new draft fields and priority/risk enums.
+  "createRequest": "1ed5d6917035653aaea466c29b8d4d07605cb830c2fdabd2dd9a00a548beaf21",
   "moduleAdd": "6b9565b206be0050a7114bb981a0ef888a5f12f23f1a625efdf07f3dfb3da7d8",
   "moduleReorder": "c9a5fcccdb0424aff6b5c25c866d5b72908432c9d4c0aa48eb11eeabf6424039",
   "moduleRename": "066f876a13ed978cb69360bfd35a7f196d2cca1d11231ce9908be8b5268c6f36",
@@ -63,8 +64,16 @@ describe('versioned handoff clauses', () => {
     })
   }
 
+  it('explicitly separates create fields from edit defaults and priority from risk', () => {
+    const prompt = JSON.stringify(vectors.createRequest())
+    expect(prompt).toContain('不传 requirementId/baseVersionId/changes')
+    expect(prompt).toContain('priority 使用 P0/P1/P2')
+    expect(prompt).toContain('risk 使用 low/medium/high')
+  })
+
   it('registers both browser clause groups with stable IDs and versions', () => {
     expect(Object.keys(CLIENT_HANDOFF_RULES)).toEqual(['client.agent.dispatch', 'client.requirement.tasks'])
-    for (const group of Object.values(CLIENT_HANDOFF_RULES)) expect(group.version).toBe(1)
+    expect(CLIENT_HANDOFF_RULES['client.agent.dispatch'].version).toBe(1)
+    expect(CLIENT_HANDOFF_RULES['client.requirement.tasks'].version).toBe(2)
   })
 })

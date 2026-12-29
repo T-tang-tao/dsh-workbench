@@ -928,6 +928,72 @@ def test_cli_create_draft_action(project):
     assert state(project)["requirements"][result["requirementId"]]["revision"] == 1
 
 
+def _native_default_fields():
+    return {
+        "requirementId": "", "baseVersionId": "", "releaseId": "",
+        "changes": {
+            "title": "", "moduleId": "", "description": "", "priority": "", "risk": "", "source": "",
+            "acceptanceCriteria": [], "addAcceptanceCriteria": [], "removeAcceptanceCriteria": [],
+        },
+    }
+
+
+def test_native_schema_defaults_create_one_immutable_draft_and_replay(project):
+    payload = create_payload(idempotencyKey="native-new", **_native_default_fields())
+    first = cli_call(project, {"action": "create-draft", "request": payload})
+    assert first["ok"] is True
+    assert first["revision"] == 1
+    second = cli_call(project, {"action": "create-draft", "request": payload})
+    assert second["replayed"] is True
+    assert second["requirementId"] == first["requirementId"]
+    versioned = state(project)["requirements"][first["requirementId"]]
+    assert len(versioned["versions"]) == 1
+    assert versioned["activeVersionId"] is None
+    assert first["row"]["status"] == "draft"
+    assert first["version"]["content"]["title"] == payload["title"]
+
+
+@pytest.mark.parametrize("overrides", [
+    {"changes": {"title": "actual edit"}},
+    {"changes": {"removeAcceptanceCriteria": ["AC-1"]}},
+    {"changes": {"status": "active"}},
+    {"changes": {"unknownField": ""}},
+    {"baseVersionId": "RV-missing"},
+    {"requirementId": "DEMO-MISSING-999"},
+    {"expectedRevision": 1},
+])
+def test_native_schema_defaults_do_not_convert_ambiguous_update_to_new(project, overrides):
+    before = (project / "docs/requirements.yaml").read_bytes()
+    payload = create_payload(**_native_default_fields())
+    payload.update(overrides)
+    with pytest.raises(WriteError):
+        versions.create_draft(project, payload)
+    assert (project / "docs/requirements.yaml").read_bytes() == before
+    assert not state_path(project).exists()
+
+
+def test_existing_requirement_can_intentionally_clear_source(project):
+    first = versions.create_draft(project, create_payload())
+    second = versions.create_draft(project, {
+        "requirementId": first["requirementId"],
+        "baseVersionId": first["requirementVersionId"],
+        "expectedRevision": 1,
+        "idempotencyKey": "clear-source",
+        "changes": {"source": ""},
+    })
+    assert second["requirementId"] == first["requirementId"]
+    assert second["revision"] == 2
+    assert second["version"]["content"]["source"] == ""
+
+
+def test_native_schema_defaults_keep_invalid_priority_visible(project):
+    payload = create_payload(priority="medium", **_native_default_fields())
+    with pytest.raises(WriteError) as caught:
+        versions.create_draft(project, payload)
+    assert caught.value.code == "VALIDATION"
+    assert not state_path(project).exists()
+
+
 def test_cli_compare_action(project):
     first = versions.create_draft(project, create_payload(), actor="alice")
     second = versions.create_draft(project, {
