@@ -466,7 +466,7 @@ export class WorkbenchStore {
       const planInvalidated = current.planInvalidated && (!nextDigest || nextDigest === previousDigest)
       // 本地结构化编辑只对同一份冻结摘要有效；Agent 冻结新计划后以新计划为准。
       const keepPlanEdits = current.planEditsDirty && !!nextDigest && nextDigest === previousDigest
-      const registeredDuringSession = current.registeredDuringSession || (status.state === "completed" && status.result?.registered === true && (current.newlyStarted || current.status?.state === "prepared" || current.status?.state === "running"))
+      const registeredDuringSession = current.registeredDuringSession || (status.state === "completed" && status.result?.registered === true && current.status?.state !== "completed" && (current.newlyStarted || current.status?.state === "prepared" || current.status?.state === "running"))
       this.patchProjectInit({ status, error: "", planInvalidated, registeredDuringSession, planEdits: keepPlanEdits ? current.planEdits : undefined, planEditsDirty: keepPlanEdits })
       if (status.state === "completed" && status.result?.registered) await this.refreshWorkspaceAfterInit(status.result.projectId)
       return status
@@ -475,6 +475,13 @@ export class WorkbenchStore {
       const message = errorText(error)
       if (this.state.projectInit?.initId === initId && !/尚未准备|not prepared/i.test(message)) this.patchProjectInit({ error: message })
       return undefined
+    }
+  }
+  /** Only the exact newly registered project can consume the one-time navigation target. */
+  consumeRegisteredProjectNavigation(initId: string, projectId: string): void {
+    const current = this.state.projectInit
+    if (current?.initId === initId && current.registeredDuringSession && current.status?.state === "completed" && current.status.result?.registered && current.status.result.projectId === projectId) {
+      this.patchProjectInit({ registeredDuringSession: false })
     }
   }
   /** 结构化编辑仅保存在客户端；不会发送给 Agent，也不会改变已冻结的 planDigest。 */

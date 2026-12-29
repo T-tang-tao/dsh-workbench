@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Bot, Bug, CheckCircle2, FlaskConical, GitBranch, Lightbulb, Plus, RefreshCw } from 'lucide-react'
 import { errorText, value } from '../api.js'
 import { Hint, type ModuleProps } from '../ui.js'
+import { WORK_LIST_TARGET } from '../workCenterPrefs.js'
+import { compactGoalTitle } from '../workTitle.js'
 
 import type { Work } from '../../work/model.js'
 const intents = [
@@ -43,7 +45,7 @@ export function openAllWorks(
   store: Pick<ModuleProps['store'], 'setViewFilter'>,
   navigate: ModuleProps['navigate'],
 ): void {
-  store.setViewFilter('work-center', { query: '' })
+  store.setViewFilter('work-center', { query: WORK_LIST_TARGET, module: '' })
   navigate('work-center')
 }
 
@@ -137,7 +139,7 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
   const create = async (text: string, handoff: boolean): Promise<void> => {
     const title = text.trim()
     if (!title || busy || handoffBusy || pendingHandoffWorkId) return
-    const normalizedTitle = title.slice(0, 200)
+    const normalizedTitle = compactGoalTitle(title)
     const signature = JSON.stringify({ title: normalizedTitle, goal: title, projectId })
     if (!createRequest.current || createRequest.current.signature !== signature) {
       createRequest.current = { signature, idempotencyKey: key() }

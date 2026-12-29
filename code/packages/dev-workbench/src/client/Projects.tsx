@@ -180,9 +180,11 @@ export function ProjectModal({ store, state, services, dialog, busy }: { store: 
         suggestedName: dialog.name.trim() || undefined,
         suggestedId: dialog.id.trim() || undefined,
         repositoryNameWithOwner: dialog.source === 'repository' && dialog.codeSource === 'github' && dialog.repository?.nameWithOwner === dialog.remoteUrl.trim() ? dialog.repository.nameWithOwner : undefined,
+        codeSource: dialog.source === 'repository' ? (dialog.codeSource || 'github') : undefined,
+        assetSource: dialog.source === 'repository' ? (dialog.assetSource || 'skeleton') : undefined,
         assetRemoteUrl: dialog.assetSource === 'clone' ? (dialog.assetRemoteUrl || '').trim() || undefined : undefined,
         assetBranch: dialog.assetBranch?.trim() || undefined,
-        gitTopology: dialog.gitTopology,
+        gitTopology: dialog.source === 'repository' ? (dialog.gitTopology || 'single') : dialog.gitTopology,
       }
       const receipt = await dispatchProjectInitSession(services, context, buildProjectInitPrompt(context))
       store.startProjectInitSession({ ...context, initId, sessionId: receipt.sessionId, source: dialog.source, brief: dialog.brief.trim(), path: context.projectPath || '', remoteUrl: dialog.remoteUrl.trim(), branch: dialog.branch.trim(), assetsDir: context.assetsDir || '' })

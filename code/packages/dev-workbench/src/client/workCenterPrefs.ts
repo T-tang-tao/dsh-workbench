@@ -1,5 +1,11 @@
 import type { WorkStatus, WorkPriority } from '../shared/api.js'
 
+// UI-only route target, never forwarded to getWork. An explicit list action differs from passive restore.
+export const WORK_LIST_TARGET = '@work-list'
+export function resolveWorkCenterOpenTarget(initial: string | undefined, remembered: string): string {
+  return initial === WORK_LIST_TARGET ? '' : initial || remembered
+}
+
 export interface WorkCenterViewPrefs {
   selectedId: string
   query: string

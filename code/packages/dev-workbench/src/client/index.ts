@@ -17,6 +17,7 @@ import { apply as applySuperagent } from '../superagent/client/index.js'
 import { createWorkbenchMode } from './workbenchMode.js'
 import { WorkbenchModeShell, workbenchModePanel } from './WorkbenchModeShell.js'
 import { Workbench } from './Workbench.js'
+import { openAllWorks, openWorkDetail } from './modules/Home.js'
 import { WorkbenchStore, canComposeProjectInitialization } from './store.js'
 import { domains, domainDefinition, domainOf, firstSection, legacyTarget, registeredLegacyPanels, resolveSectionId, type DomainId, type SectionId } from './navigation.js'
 import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
@@ -199,7 +200,6 @@ export function apply(ctx: Context): void {
         React.createElement('summary', null, '项目初始化历史（' + entries.length + '）'),
         entries.map(item => React.createElement('button', { key: item.sessionId, type: 'button', className: 'twb-progress-work', title: item.label, onClick: () => store.openProjectInitSession(item.sessionId) }, React.createElement('span', null, item.label))))
     }
-    let progressInitTarget: string | undefined
     function ProjectInitPage({ SessionProvider, renderConversation, renderHistory }: {
       SessionProvider: SessionProviderComponent
       renderConversation: () => React.ReactNode
@@ -209,11 +209,7 @@ export function apply(ctx: Context): void {
       const canCompose = !!projectInit && canComposeProjectInitialization(projectInit)
       return React.createElement('section', { className: 'twb-mode-init', 'aria-label': '项目初始化' },
         React.createElement('header', null,
-          React.createElement('button', { type: 'button', onClick: () => {
-            const status = projectInit?.status
-            if (projectInit?.registeredDuringSession && status?.state === 'completed' && status.result?.registered) progressInitTarget = status.result.projectId
-            mode.enter('progress')
-          } }, '返回项目推进')),
+          React.createElement('button', { type: 'button', onClick: () => mode.enter('progress') }, '返回项目推进')),
         projectInit && React.createElement('div', { className: 'twb-mode-init-columns', key: projectInit.sessionId },
           React.createElement('div', { className: 'twb-mode-init-chat sa-chat-tab' },
             !canCompose && React.createElement('p', { className: 'twb-init-history-note', role: 'status' }, '仅查看原会话记录；当前状态不可发送消息。'),
@@ -241,12 +237,28 @@ export function apply(ctx: Context): void {
       mode,
       exit: () => { scoped.layout.selectPanel(null); mode.exit() },
       renderDomain: (domain, rail) => React.createElement(Workbench, { key: domain, store, domain, navigate, form, agentServices, immersive: true, rail }),
-      renderProgress: () => renderSlot('workbench.mode.progress', { initialProjectId: progressInitTarget, consumeInitialProject: (id: string) => { if (progressInitTarget === id) progressInitTarget = undefined }, manageWork: () => navigate('work-center'), openProjects: () => navigate('projects'), openWorkEntry: (projectId: string) => { void (async () => {
+      renderProgress: () => {
+        // The project transition belongs to the registered result, not a particular return button:
+        // the sidebar and the header both open the same pending destination.
+        const init = store.getSnapshot().projectInit
+        const status = init?.status
+        const target = init?.registeredDuringSession && status?.state === 'completed' && status.result?.registered ? status.result.projectId : undefined
+        return renderSlot('workbench.mode.progress', { initialProjectId: target, consumeInitialProject: (id: string) => store.consumeRegisteredProjectNavigation(init?.initId || '', id), manageWork: (workId?: string, projectId?: string) => { void (async () => {
+        if (projectId) {
+          if (!store.getSnapshot().workspace) await store.loadWorkspace()
+          if (mode.route() !== 'progress' || !store.getSnapshot().workspace?.projects.some(project => project.id === projectId)) return
+          if (store.getSnapshot().filters.projectId !== projectId) await store.selectProject(projectId)
+          if (mode.route() !== 'progress' || store.getSnapshot().filters.projectId !== projectId) return
+        }
+        if (workId) openWorkDetail(store, navigate, workId)
+        else openAllWorks(store, navigate)
+      })() }, openProjects: () => navigate('projects'), openWorkEntry: (projectId: string) => { void (async () => {
         if (!store.getSnapshot().workspace) await store.loadWorkspace()
         if (mode.route() !== 'progress' || !store.getSnapshot().workspace?.projects.some(project => project.id === projectId)) return
         await store.selectProject(projectId)
         if (mode.route() === 'progress' && store.getSnapshot().filters.projectId === projectId) navigate('home')
-      })() }, initializations: React.createElement(ProgressInitializations) }),
+      })() }, initializations: React.createElement(ProgressInitializations) })
+      },
       renderProjectInit: () => renderSlot('workbench.mode.init', {}),
     })))
     // Keep programmatic initialization inside the Workbench; only legacy panels use the native shell.

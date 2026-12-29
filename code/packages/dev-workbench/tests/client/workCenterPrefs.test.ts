@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { readWorkCenterPrefs, writeWorkCenterPrefs } from '../../src/client/workCenterPrefs.js'
+import { readWorkCenterPrefs, writeWorkCenterPrefs, resolveWorkCenterOpenTarget, WORK_LIST_TARGET } from '../../src/client/workCenterPrefs.js'
+import { openAllWorks } from '../../src/client/modules/Home.js'
 const memory = new Map<string,string>()
 vi.stubGlobal('localStorage', { getItem:key=>memory.get(key)??null, setItem:(key,val)=>memory.set(key,val) } as Storage)
 afterAll(()=>vi.unstubAllGlobals())
@@ -12,6 +13,15 @@ describe('workspace Work Center restore', () => {
     expect(readWorkCenterPrefs('W3')).toMatchObject({selectedId:'',query:''})
     writeWorkCenterPrefs('W1',{...readWorkCenterPrefs('W1'),selectedId:''})
     expect(readWorkCenterPrefs('W1').selectedId).toBe('')
+  })
+  it('an explicit view-all action clears remembered detail instead of reopening it', () => {
+    const setViewFilter = vi.fn(), navigate = vi.fn()
+    openAllWorks({setViewFilter}, navigate)
+    expect(setViewFilter).toHaveBeenCalledWith('work-center', {query: WORK_LIST_TARGET, module: ''})
+    expect(navigate).toHaveBeenCalledWith('work-center')
+    expect(resolveWorkCenterOpenTarget(WORK_LIST_TARGET, 'old-work')).toBe('')
+    expect(resolveWorkCenterOpenTarget('new-work', 'old-work')).toBe('new-work')
+    expect(resolveWorkCenterOpenTarget(undefined, 'old-work')).toBe('old-work')
   })
   it('never restores malformed, unavailable or unscoped preference values', () => {
     writeWorkCenterPrefs('',{selectedId:'secret',query:'',statusFilter:'',priorityFilter:'',showArchived:false})
