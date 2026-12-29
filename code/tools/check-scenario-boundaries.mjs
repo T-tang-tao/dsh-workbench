@@ -99,6 +99,7 @@ const sharedRemoteInventory = {
   "decideApprovalV2": "审批与授权",
   "recordWorkKickoff": "工作主控",
   "runCenter": "Ticket 与执行",
+  "retryStop": "Ticket 与执行",
   "events": "Ticket 与执行",
   "promptVersions": "Prompt 与迁移",
   "savePrompts": "Prompt 与迁移",
@@ -125,7 +126,7 @@ function inspectShared(host,tools,technicalAudit,known,expectedTools){
  const sharedRun=host.match(/private async run<T>[\s\S]*?(?=@Remote\()/)?.[0]??'';
  const runGuard=sharedRun.includes('this.assertHumanRemote(operation)')&&sharedRun.indexOf('this.assertHumanRemote(operation)')<sharedRun.indexOf('return await action()')&&sharedRun.indexOf('await this.ready()')<sharedRun.indexOf('this.assertHumanRemote(operation)');
  if(!runGuard)errors.push('SuperAgent Remote shared wrapper lacks readiness/human guard before action');
- const ownerOnly=new Set(['ticketDecisionContext','decideTicketV2','decideApprovalV2','recordWorkKickoff','grantMandate','revokeMandate']);
+ const ownerOnly=new Set(['ticketDecisionContext','decideTicketV2','decideApprovalV2','recordWorkKickoff','grantMandate','revokeMandate','retryStop']);
  const ownerWrapper=host.match(/private async runOwner<T>[^]*?(?=@Remote\()/)?.[0]??'';
  if(!/await this\.ready\(\)\s+this\.assertOwnerRemote\(operation\)\s+return await action\(\)/.test(ownerWrapper)
    || !/private assertOwnerRemote[^]*?this\.assertHumanRemote\(operation\)[^]*?principal\?\.kind !== 'owner'[^]*?throw new DecisionRejection/.test(host))

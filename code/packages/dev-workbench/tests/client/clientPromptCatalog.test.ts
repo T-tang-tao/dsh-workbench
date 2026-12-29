@@ -34,8 +34,8 @@ const legacyHashes = {
 describe('versioned client handoff prompts', () => {
   for (const [id, run] of Object.entries(vectors)) {
     if (id === 'initBare' || id === 'initRemote') {
-      it(`uses the v3 initialization confirmation rule for ${id}`, () => {
-        expect(CLIENT_PROMPT_CATALOG['client.project-init.handoff'].version).toBe(3)
+      it(`uses the v4 initialization confirmation rule for ${id}`, () => {
+        expect(CLIENT_PROMPT_CATALOG['client.project-init.handoff'].version).toBe(4)
         const result = JSON.stringify(run())
         expect(result).toContain('未确认的可选字段留空交给 Host 标为待定')
         expect(result).toContain('确认并初始化')
@@ -62,6 +62,17 @@ describe('versioned client handoff prompts', () => {
     expect(result).toContain('右侧「确认并初始化」是唯一执行确认')
     expect(result).not.toContain('用户只答了一题就不得输出完整方案')
     expect(result).not.toContain('上述边界都定下且用户确认方案后')
+  })
+
+  it('asks about the project goal first when the user leaves both the goal and source uncertain', () => {
+    const blank=buildProjectInitPrompt({initId:'I',workspaceRoot:'C:/work',source:'unsure',brief:'  '})
+    expect(blank).toContain('第一问必须是项目目标')
+    expect(blank).toContain('在用户说明目标前，不询问代码来源或初始化模式')
+    expect(blank).toContain('允许用一句话自由回答')
+    const known=buildProjectInitPrompt({initId:'I',workspaceRoot:'C:/work',source:'unsure',brief:'做本地待办清单'})
+    expect(known).not.toContain('第一问必须是项目目标')
+    const explicit=buildProjectInitPrompt({initId:'I',workspaceRoot:'C:/work',source:'unified',brief:''})
+    expect(explicit).not.toContain('第一问必须是项目目标')
   })
 
   it('keeps required input validation and never treats substituted text as another template', () => {

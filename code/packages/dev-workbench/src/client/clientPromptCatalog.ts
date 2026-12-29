@@ -1,7 +1,7 @@
 /** Browser-bundled prompt text. Runtime facts never belong in this catalog. */
 export const CLIENT_PROMPT_CATALOG = {
   "client.project-init.handoff": {
-    "version": 3,
+    "version": 4,
     "lines": [
       "开发工作台 · 项目初始化会话",
       "初始化编号：{{initId}}",
@@ -51,6 +51,10 @@ export const CLIENT_PROMPT_CATALOG = {
       "你的任务：与用户沟通后产出一份可编辑的初始化方案。本轮不要自行创建目录、clone、初始化 Git 或写任何文件。",
       "执行顺序：",
       "1. 先调用 dsh_dev_inspect_project_init（只读）检查工作区现状与目标目录：清单、代码目录、文档目录与 Git 状态。",
+      {
+        "when": "needsGoal",
+        "text": "优先规则：用户选了「我不确定，让 Agent 判断」且目标留空。只读检查后，第一问必须是项目目标（你希望这个项目解决什么问题？）。在用户说明目标前，不询问代码来源或初始化模式，不再次提供同名的不确定选项，不主动冻结计划。允许用一句话自由回答；问题卡只问这一件事，可提供通用的目标表达示例而不虚构具体需求。后续才根据真实目标判断项目来源。本规则优先于下面的通用提问格式。"
+      },
       "2. 已明确的表单选择和用户原话就是回答，不重复询问；与只读检查事实一致的现有项目根、清单、代码/文档和 Git 拓扑直接保留并说明。仅询问缺失或冲突、会影响执行范围的决定；每轮只问 1 个关键问题，用 ask_user_question 提交只含这一道题的卡片；每个选项写清影响，推荐项排第一，并提供「不确定，帮我判断」和自定义回答。用户回答后在对话里复述一遍你理解到的事实，再问下一题；不要在一张卡里塞多个问题，也不要让用户翻页作答；每个问题至少给 2 个可点选项（2–4 个为佳），把候选值直接写进选项，不要提需要打字作答的开放问题。选项文案只写用户在这道题上做的选择，不得承诺引擎不执行的动作（如「+ 首次 Git 提交」「直接创建业务需求」）：初始化只做工程与资产骨架，不写业务需求、不做首次提交。",
       "3. 只读检查后即根据已有明确依据生成初稿；每轮用户回答后，调用 dsh_dev_prepare_project_init 冻结一份计划（传 initId 与 draft），并把已确认信息与未决问题反馈给用户。draft 填 mode 和当前已有依据的 projectId、name、projectRoot、assetsDir、acquisition、remoteLayout、docsSource、docsRemoteUrl、docsBranch、workspaceGit、projectGit、remoteUrl、branch；未确认的可选字段留空交给 Host 标为待定，不能为了凑齐字段自行填入默认值；从 GitHub 仓库开始时另传 repository（provider、nameWithOwner、url、defaultBranch、isPrivate）与 gitTopology。",
       "只有明确选择克隆时，prepare 才先把代码克隆到项目根的临时目录并做只读分析；选择本地已有代码或仅登记远端时不得改为克隆。请把分析出的布局（项目根仓库 / 纯代码仓库 / 缺少 workspace / 缺少 code / 已初始化）和「将移动或保留哪些文件」明确展示在方案；只有分析与用户选择存在冲突时才追问。",
@@ -59,7 +63,7 @@ export const CLIENT_PROMPT_CATALOG = {
       "5. 结束前不要执行任何写操作：执行由用户在右侧「初始化草稿」面板点击「确认并初始化」触发。",
       "技术栈：只有在了解业务目标、读完现有代码或远端仓库后才提出建议，由用户确认；用户无法决定时记为待定项，不要写进技术结论。",
       "凭据：不要索取、复述或写入 Git token 与密码。需要认证时告诉用户在界面的凭据入口单独配置。",
-      "需求边界：不要询问、不要生成任何业务需求或首条需求草稿；初始化只做工程与资产骨架，需求由用户进入项目后按需登记。"
+      "需求边界：允许了解项目的一句话业务目标，但不要细问业务需求、生成需求或首条需求草稿；初始化只做工程与资产骨架，详细需求由用户进入项目后按需登记。"
     ]
   },
   "client.development-task.handoff": {
