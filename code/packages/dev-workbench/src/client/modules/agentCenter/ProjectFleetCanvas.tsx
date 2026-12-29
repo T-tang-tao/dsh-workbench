@@ -106,7 +106,7 @@ export function ProjectFleetCanvas({ projectId, workspaceRoot, projectName, proj
   )
   const focusedTicketId = hoveredTicketId ?? selectedTicketId
   const recentDeliveries = useMemo(() => allHistoryRows.filter(row => row.status === 'COMPLETED').slice(0, 3), [allHistoryRows])
-  const worker = board?.health ? `${board.health.workers} / ${board.health.maxWorkers}` : undefined
+  const worker = board?.health ? `${board.health.occupiedWorkers ?? board.health.workers} / ${board.health.maxWorkers}` : undefined
   const updatedAt = updatedAtOf(workflow, board)
   const hasData = tasks.length > 0 || Boolean(workflow) || Boolean(board)
 
@@ -131,7 +131,7 @@ export function ProjectFleetCanvas({ projectId, workspaceRoot, projectName, proj
         {counts.unknown > 0 && <span>待核实 <strong>{counts.unknown}</strong></span>}
         <span>阻塞 <strong>{board ? board.stats.blocked : '未知'}</strong></span>
         <span>完成 <strong>{history.COMPLETED}</strong></span>
-        <span className="twb-ac-worker">Worker <strong>{worker ?? '未上报'}</strong>{worker ? <small>全局槽位</small> : null}</span>
+        <span className="twb-ac-worker">Worker <strong>{worker ?? '未上报'}</strong>{worker ? <small>{board?.health?.occupiedWorkers === undefined ? '运行中 / 上限' : '全局槽位占用'}{board?.health?.occupiedWorkers !== undefined && board.health.occupiedWorkers > board.health.workers ? ' · 待回收' : ''}</small> : null}</span>
       </div>
     </div>
   </section>

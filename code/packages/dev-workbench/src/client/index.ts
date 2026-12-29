@@ -243,7 +243,7 @@ export function apply(ctx: Context): void {
         const init = store.getSnapshot().projectInit
         const status = init?.status
         const target = init?.registeredDuringSession && status?.state === 'completed' && status.result?.registered ? status.result.projectId : undefined
-        return renderSlot('workbench.mode.progress', { initialProjectId: target, consumeInitialProject: (id: string) => store.consumeRegisteredProjectNavigation(init?.initId || '', id), manageWork: (workId?: string, projectId?: string) => { void (async () => {
+        return renderSlot('workbench.mode.progress', { initialProjectId: target, workspaceProjectId: store.getSnapshot().filters.projectId, rememberWorkspaceProject: (id: string) => { if (store.getSnapshot().workspace?.projects.some(project => project.id === id) && store.getSnapshot().filters.projectId !== id) void store.selectProject(id) }, consumeInitialProject: (id: string) => store.consumeRegisteredProjectNavigation(init?.initId || '', id), manageWork: (workId?: string, projectId?: string) => { void (async () => {
         if (projectId) {
           if (!store.getSnapshot().workspace) await store.loadWorkspace()
           if (mode.route() !== 'progress' || !store.getSnapshot().workspace?.projects.some(project => project.id === projectId)) return
@@ -271,8 +271,9 @@ export function apply(ctx: Context): void {
       openProjectInitRightTab?.(sessionId)
     })
     scoped.effect(() => () => mode.exit(), 'dev-workbench: immersive shell ownership')
-    scoped.effect(() => scoped.provide('workbench.mode.openProgress', () => {
+    scoped.effect(() => scoped.provide('workbench.mode.openProgress', (projectId?: string) => {
       if (!mode.active()) return false
+      if (projectId && store.getSnapshot().workspace?.projects.some(project => project.id === projectId) && store.getSnapshot().filters.projectId !== projectId) void store.selectProject(projectId)
       mode.enter('progress')
       return true
     }), 'dev-workbench: internal project progress routing')

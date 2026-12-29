@@ -1096,7 +1096,7 @@ export interface BoardView {
   tickets: BoardTicketView[]
   stats: BoardStats
   /** 系统健康：只报需要人看的量，不把正常状态塞进面板。 */
-  health?: { workers: number; maxWorkers: number; queue: number; effectsPending: number; effectsFailed: number }
+  health?: { workers: number; occupiedWorkers?: number; maxWorkers: number; queue: number; effectsPending: number; effectsFailed: number }
   orchestratorSessionId: string
   revision: number
   updatedAt: string

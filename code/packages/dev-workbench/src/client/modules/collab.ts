@@ -85,6 +85,9 @@ export function projectAttentionSnapshot(state: ProjectReadState) {
 /** 同一 Ticket 只产一条；worker/queue/none 不纳入。 */
 export function pendingTodos(inputs: readonly PendingTicketInput[], now: number, projectName: (id: string) => string): Array<CockpitTodo & { actionLabel: string }> {
   return uniqueTicketInputs(inputs)
+    // Older Host snapshots may say start even after the ticket was queued.
+    // Only suppress that duplicate action; actual approvals remain actionable.
+    .filter(item => !(item.waitingOn === 'queue' && item.nextAction?.kind === 'start' && item.pendingApprovals === 0))
     .filter(item => !['COMPLETED', 'CANCELLED'].includes(item.status ?? '') && (['review','approve','provide-context','start','resume','retry'].includes(item.nextAction?.kind ?? '') || isPendingTicket(
       { waitingOn: item.waitingOn as never, updatedAt: item.updatedAt } as never,
       item.pendingApprovals,

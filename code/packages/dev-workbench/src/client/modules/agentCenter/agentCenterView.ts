@@ -86,6 +86,7 @@ export interface WorkspaceHealthView {
   failedProjects: number
   tickets: number
   runningSlots: number
+  occupiedSlots?: number
   maxSlots: number
   queue: number
   pendingHuman: number
@@ -258,6 +259,8 @@ export function mergeWorkspaceHealth(views: readonly ProjectSummaryView[]): Work
   let effectsFailed = 0
   let maxSlots = 0
   let runningSlots = 0
+  let occupiedSlots: number | undefined
+  const occupancyReports = new Set<number>()
   let updatedAt: string | undefined
   let stale = false
   let failedProjects = 0
@@ -281,6 +284,10 @@ export function mergeWorkspaceHealth(views: readonly ProjectSummaryView[]): Work
       maxSlots = Math.max(maxSlots, view.health.maxWorkers)
       runningSlots = Math.max(runningSlots, view.health.workers)
       workerReports.add(view.health.workers)
+      if (typeof view.health.occupiedWorkers === 'number') {
+        occupiedSlots = Math.max(occupiedSlots ?? 0, view.health.occupiedWorkers)
+        occupancyReports.add(view.health.occupiedWorkers)
+      }
     }
     if (view.updatedAt && (!updatedAt || view.updatedAt > updatedAt)) updatedAt = view.updatedAt
   }
@@ -289,6 +296,7 @@ export function mergeWorkspaceHealth(views: readonly ProjectSummaryView[]): Work
     failedProjects,
     tickets,
     runningSlots,
+    ...(occupiedSlots !== undefined ? { occupiedSlots } : {}),
     maxSlots,
     queue,
     pendingHuman,
@@ -297,7 +305,7 @@ export function mergeWorkspaceHealth(views: readonly ProjectSummaryView[]): Work
     effectsFailed,
     ...(updatedAt ? { updatedAt } : {}),
     stale,
-    workerMismatch: workerReports.size > 1,
+    workerMismatch: workerReports.size > 1 || occupancyReports.size > 1,
   }
 }
 

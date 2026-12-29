@@ -590,6 +590,7 @@ export class SuperagentService {
       stats,
       health: {
         workers: this.activeWorkers(),
+        occupiedWorkers: this.occupiedWorkers(),
         maxWorkers: this.config.maxConcurrentWorkers,
         queue: queue.length,
         effectsPending: this.effects.pending(),

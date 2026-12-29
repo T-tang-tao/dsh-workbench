@@ -12,11 +12,15 @@ import { resolveWorkerEvidence, workSessionDirectory, type WorkerEvidenceSource,
 import { resolveAcceptanceEvidence } from './TaskResultSummary.js'
 import { redactEvidenceText } from '../../shared/evidence-redaction.js'
 import { workDisplayHeading } from '../../client/workTitle.js'
+import type { SuperagentSnapshot } from './store.js'
+
+const noBoardSubscribe = () => () => undefined
+const noBoardSnapshot = (): SuperagentSnapshot | undefined => undefined
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotScopeTargetMap { session: SessionReference }
   interface SlotMap {
-    'workbench.mode.progress': { kind: 'single'; scope: 'root'; owner: { manageWork: (workId?: string, projectId?: string) => void; openProjects: () => void; openWorkEntry: (projectId: string) => void; initialProjectId?: string; consumeInitialProject: (id: string) => void; initializations: ReactNode } }
+    'workbench.mode.progress': { kind: 'single'; scope: 'root'; owner: { manageWork: (workId?: string, projectId?: string) => void; openProjects: () => void; openWorkEntry: (projectId: string) => void; initialProjectId?: string; workspaceProjectId?: string; rememberWorkspaceProject?: (id: string) => void; consumeInitialProject: (id: string) => void; initializations: ReactNode } }
     'workbench.mode.session': { kind: 'single'; scope: 'session' }
   }
 }
@@ -42,6 +46,8 @@ type Props = {
   openProjects: () => void
   openWorkEntry: (projectId: string) => void
   initialProjectId?: string
+  workspaceProjectId?: string
+  rememberWorkspaceProject?: (id: string) => void
   consumeInitialProject?: (id: string) => void
   initializations?: ReactNode
 }
@@ -162,10 +168,10 @@ function AcceptanceRecord({ source, controllerSessionId, acId }: { source: Worke
 }
 
 export function ImmersiveProgress(props: Props) {
-  const [workId, setWorkId] = useState(() => props.initialProjectId ? '' : props.preferredWork())
-  const [mobileList, setMobileList] = useState(() => !!props.initialProjectId || !props.preferredWork())
+  const [workId, setWorkId] = useState(() => props.initialProjectId || (props.workspaceProjectId && props.workspaceProjectId !== props.preferredProject()) ? '' : props.preferredWork())
+  const [mobileList, setMobileList] = useState(() => !workId)
   const [workspace, setWorkspace] = useState<{ projects: ProjectOption[]; selected?: string }>()
-  const [requestedProject, setRequestedProject] = useState(() => props.initialProjectId || props.preferredProject())
+  const [requestedProject, setRequestedProject] = useState(() => props.initialProjectId || props.workspaceProjectId || props.preferredProject())
   const [workspaceError, setWorkspaceError] = useState(false)
   const [workspaceAttempt, setWorkspaceAttempt] = useState(0)
   const handoffMissing = !!workspace && !!props.initialProjectId && !workspace.projects.some(project => project.id === props.initialProjectId)
@@ -179,7 +185,7 @@ export function ImmersiveProgress(props: Props) {
   const rows = visibleList?.rows ?? []
   const [ticketsView, setTicketsView] = useState<{ projectId: string; tickets: TicketView[] | null }>()
   const ticketsReady = ticketsView?.projectId === projectId
-  const tickets = ticketsReady ? ticketsView.tickets : null
+  const initialTickets = ticketsReady ? ticketsView.tickets : null
   const [detail, setDetail] = useState<{ projectId: string; workId: string; work?: Work }>()
   const current = detail?.projectId === projectId && detail.workId === workId ? detail : undefined
   const selected = current?.work ? workId : ''
@@ -187,6 +193,14 @@ export function ImmersiveProgress(props: Props) {
   const [controllerRequest, setControllerRequest] = useState<WorkSessionDetail | null>(null)
   const [controllerScopeNotice, setControllerScopeNotice] = useState<WorkSessionDetail | null>(null)
   const [directorySource, setDirectorySource] = useState<{ workId: string; source: WorkSessionDirectorySource }>()
+  // The scoped board receives Host updates after creating or advancing a Ticket.
+  // Keep the selected Work projection on that same verified project snapshot;
+  // the initial list is only the fallback before the board is mounted.
+  const currentBoardSource = directorySource?.workId === selected ? directorySource.source : undefined
+  const boardSnapshot = useSyncExternalStore(currentBoardSource?.subscribe ?? noBoardSubscribe, currentBoardSource?.snapshot ?? noBoardSnapshot, noBoardSnapshot)
+  const boardTickets = boardSnapshot?.projectId === projectId && boardSnapshot.board?.project.id === projectId
+    && !boardSnapshot.error && boardSnapshot.tickets.every(ticket => ticket.projectId === projectId) ? boardSnapshot.tickets : undefined
+  const tickets = boardTickets ?? initialTickets
   const [selectedEvidence, setSelectedEvidence] = useState<{ workId: string; source: WorkerEvidenceSource; acId: string } | null>(null)
   const [retry, setRetry] = useState(0)
   const retryCurrent = () => { setDetail(undefined); setTicketsView(undefined); setWorker(null); setControllerRequest(null); setSelectedEvidence(null); setRetry(value => value + 1) }
@@ -321,7 +335,7 @@ export function ImmersiveProgress(props: Props) {
   const [mobileChat, setMobileChat] = useState(false)
   useEffect(() => { if (!controller) setMobileChat(false) }, [controller])
   const changeProject = (id: string) => {
-    props.rememberProject(id); setRequestedProject(id); setQuery(''); setRequest({}); setWorkId(''); setDetail(undefined); setWorker(null); setControllerRequest(null); setControllerScopeNotice(null); setSelectedEvidence(null); setDirectorySource(undefined); setMobileList(true); setMobileChat(false); props.rememberWork('')
+    props.rememberProject(id); props.rememberWorkspaceProject?.(id); setRequestedProject(id); setQuery(''); setRequest({}); setWorkId(''); setDetail(undefined); setWorker(null); setControllerRequest(null); setControllerScopeNotice(null); setSelectedEvidence(null); setDirectorySource(undefined); setMobileList(true); setMobileChat(false); props.rememberWork('')
   }
   // Never interpret an unknown/missing scope or a filtered/partial list as a
   // verified empty queue. No unscoped query, model dispatch or stale retention.

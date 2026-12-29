@@ -42,3 +42,37 @@ it.skipIf(!existsSync(browser))('opens the exact selected draft from project pro
  const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy();expect(JSON.parse(raw!)).toEqual({hasButton:true,calls:['b897a902-a2df-48be-b3e4-a865e792ed58','all']});
  }finally{await rm(home,{recursive:true,force:true,maxRetries:12,retryDelay:200})}
 },40_000)
+
+it.skipIf(!existsSync(browser))('updates the current Work status and sidebar when its board creates a linked ticket without remounting',async()=>{
+ const scratch=join(root,'..','tmp','272-ui-entry','scratch');await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'live-ticket-'))
+ try{
+ const bundle=await build({stdin:{loader:'jsx',resolveDir:join(root,'packages/dev-workbench'),contents:`
+ import React,{useEffect} from 'react';import {createRoot} from 'react-dom/client';import {ImmersiveProgress} from './src/superagent/client/ImmersiveProgress.tsx';
+ const A='3f2947de-9650-4a40-af45-97e30b62b12c',work={workId:A,title:'Draft A',status:'draft',projectLinks:[{projectId:'P',isPrimary:true}],mainControl:{sessionId:'sa-work-'+A,projectId:'P'}};
+ const listeners=new Set();let snapshot={projectId:'P',tickets:[],board:{project:{id:'P'},tickets:[],tasks:[]}};
+ const source={subscribe:listener=>{listeners.add(listener);return()=>listeners.delete(listener)},snapshot:()=>snapshot,open:()=>{}};
+ function Board({directory}){useEffect(()=>{directory(source);return()=>directory(undefined)},[]);return <div data-board>board</div>}
+ const ok=value=>Promise.resolve({ok:true,value}),props={api:{listWorkPage:()=>ok({items:[work],total:1,hasMore:false})},readWorkspace:()=>Promise.resolve({projects:[{id:'P',name:'Project P'}],selectedProjectId:'P'}),readTickets:()=>Promise.resolve([]),sessions:{retain:()=>{throw Error('unexpected retain')}},bindController:()=>{throw Error('unexpected bind')},SessionProvider:()=>null,renderConversation:()=>null,renderBoard:(session,open,select,inspect,directory)=><Board directory={directory}/>,preferredProject:()=> 'P',rememberProject:()=>{},preferredWork:()=> A,rememberWork:()=>{},manageWork:()=>{},openProjects:()=>{},openWorkEntry:()=>{}};
+ createRoot(document.querySelector('main')).render(<ImmersiveProgress {...props}/>);const tick=()=>new Promise(r=>setTimeout(r,150));const status=()=>document.querySelector('.twb-progress-board')?.textContent.includes('尚未创建执行单');const draftGroup=()=>[...document.querySelectorAll('summary')].some(e=>e.textContent.includes('未创建执行单'));const label=()=>document.querySelector('.twb-progress-work small')?.textContent;
+ async function run(){await tick();await tick();const before={draft:status(),group:draftGroup()};const ticket={ticketId:'T',title:'Synthetic ticket',projectId:'P',revision:1,status:'READY',links:[{kind:'work',id:A}]};snapshot={projectId:'P',tickets:[ticket],board:{project:{id:'P'},tickets:[{ticket}],tasks:[{ticket,nodes:[]}]}};listeners.forEach(f=>f());await tick();await tick();document.querySelector('#result').textContent=JSON.stringify({before,after:{draft:status(),group:draftGroup(),linked:label()?.includes('执行单')}})}run().catch(e=>document.querySelector('#result').textContent=JSON.stringify({error:String(e)}));
+ `},bundle:true,platform:'browser',format:'iife',write:false});
+ const html=join(home,'fixture.html');await writeFile(html,'<!doctype html><meta charset="utf-8"><main></main><pre id="result"></pre><script>'+bundle.outputFiles[0].text+'</script>','utf8');
+ const {stdout}=await promisify(execFile)(browser,['--headless','--disable-gpu','--disable-logging','--disable-extensions','--disable-background-networking','--window-size=1280,800','--virtual-time-budget=5000','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(html).href],{encoding:'utf8',timeout:30000,maxBuffer:4_000_000,windowsHide:true});
+ const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy();expect(JSON.parse(raw!)).toEqual({before:{draft:true,group:true},after:{draft:false,group:false,linked:true}});
+ }finally{await rm(home,{recursive:true,force:true,maxRetries:12,retryDelay:200})}
+},40_000)
+
+it.skipIf(!existsSync(browser))('honors the workspace-selected project on progress entry and shares subsequent project selection',async()=>{
+ const scratch=join(root,'..','tmp','272-ui-entry','scratch');await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'project-follow-'))
+ try{
+ const bundle=await build({stdin:{loader:'jsx',resolveDir:join(root,'packages/dev-workbench'),contents:`
+ import React from 'react';import {createRoot} from 'react-dom/client';import {ImmersiveProgress} from './src/superagent/client/ImmersiveProgress.tsx';
+ const calls=[],changes=[],ok=value=>Promise.resolve({ok:true,value});const props={api:{listWorkPage:req=>{calls.push(req.projectId);return ok({items:[],total:0,hasMore:false})}},readWorkspace:()=>Promise.resolve({projects:[{id:'P',name:'Old Project'},{id:'Q',name:'Current Project'}],selectedProjectId:'P'}),readTickets:()=>Promise.resolve([]),sessions:{retain:()=>{throw Error('unexpected retain')}},bindController:()=>{throw Error('unexpected bind')},SessionProvider:()=>null,renderConversation:()=>null,renderBoard:()=>null,workspaceProjectId:'Q',rememberWorkspaceProject:id=>changes.push(id),preferredProject:()=> 'P',rememberProject:()=>{},preferredWork:()=>'',rememberWork:()=>{},manageWork:()=>{},openProjects:()=>{},openWorkEntry:()=>{}};
+ createRoot(document.querySelector('main')).render(<ImmersiveProgress {...props}/>);const tick=()=>new Promise(r=>setTimeout(r,150));const select=()=>document.querySelector('select[aria-label="当前项目"]');
+ async function run(){await tick();await tick();const initial=select()?.value;const field=select();field.value='P';field.dispatchEvent(new Event('change',{bubbles:true}));await tick();await tick();document.querySelector('#result').textContent=JSON.stringify({initial,switched:select()?.value,calls,changes})}run().catch(e=>document.querySelector('#result').textContent=JSON.stringify({error:String(e)}));
+ `},bundle:true,platform:'browser',format:'iife',write:false});
+ const html=join(home,'fixture.html');await writeFile(html,'<!doctype html><meta charset="utf-8"><main></main><pre id="result"></pre><script>'+bundle.outputFiles[0].text+'</script>','utf8');
+ const {stdout}=await promisify(execFile)(browser,['--headless','--disable-gpu','--disable-logging','--disable-extensions','--disable-background-networking','--window-size=1280,800','--virtual-time-budget=5000','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(html).href],{encoding:'utf8',timeout:30000,maxBuffer:4_000_000,windowsHide:true});
+ const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy();expect(JSON.parse(raw!)).toEqual({initial:'Q',switched:'P',calls:['Q','P'],changes:['P']});
+ }finally{await rm(home,{recursive:true,force:true,maxRetries:12,retryDelay:200})}
+},40_000)
