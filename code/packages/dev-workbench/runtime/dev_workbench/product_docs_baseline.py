@@ -1,6 +1,6 @@
 """只读基线产品文档覆盖投影。
 
-逐模块读取基线分支（``collaboration.baseline_branch``，缺省 ``master``）的
+逐模块读取基线分支（显式 ``collaboration.baseline_branch`` 优先，否则按文档仓库真实引用解析）的
 ``产品文档.md``：``git show`` 不 checkout、不写 index、不复制正文。Git 不可用、
 基线分支不存在或文档路径越界时逐模块降级为 ``unavailable``，页面不得把缺失
 写成 0 或「已同步」。
@@ -13,7 +13,7 @@ from typing import Any, Mapping
 
 from security.paths import ensure_within
 
-from dev_workbench.collaboration import DEFAULT_BASELINE, _baseline_ref, _repo_root, _run
+from dev_workbench.collaboration import _baseline_ref, _document_baseline_branch, _repo_root, _run
 from dev_workbench.product_docs import (
     DOC_STATUSES,
     _declared_requirements,
@@ -45,8 +45,8 @@ def product_docs_baseline(context: Any) -> dict[str, Any]:
     """构建每个已声明模块在基线分支上的产品文档覆盖投影。"""
     project = Path(context.project_dir).resolve()
     manifest = getattr(context, "manifest", None) or {}
-    collaboration = manifest.get("collaboration") if isinstance(manifest, Mapping) else {}
-    baseline = str((collaboration or {}).get("baseline_branch") or DEFAULT_BASELINE).strip() or DEFAULT_BASELINE
+    root, error = _repo_root(project)
+    baseline = _document_baseline_branch(root, manifest)
     view: dict[str, Any] = {
         "projectId": getattr(context, "project_id", ""),
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -63,13 +63,12 @@ def product_docs_baseline(context: Any) -> dict[str, Any]:
         view["available"] = False
         view["errors"].append(f"基线产品文档检查不可用：{exc}")
         return view
-    root, error = _repo_root(project)
     if root is None:
         view["available"] = False
         view["errors"].append(error)
         view["modules"] = [_row(module, "unavailable", error) for module in modules]
         return view
-    base_ref, base_error = _baseline_ref(root, baseline)
+    base_ref, base_error = _baseline_ref(root, baseline) if baseline else ("", "未确认文档基线分支，请配置 collaboration.baseline_branch")
     view["baselineRef"] = base_ref
     if not base_ref:
         view["available"] = False

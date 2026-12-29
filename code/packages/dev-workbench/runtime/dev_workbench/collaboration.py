@@ -113,6 +113,32 @@ def _baseline_ref(root: Path, baseline: str) -> tuple[str, str]:
     return "", f"基线分支 {baseline} 不存在"
 
 
+def _document_baseline_branch(root: Path | None, manifest: Any) -> str:
+    """Resolve only read-only document comparisons, never Git write targets.
+
+    Explicit project policy wins even when its ref is absent. For undeclared
+    policy, prefer the document repository's verified origin default, then
+    the legacy master convention or an existing main. Never infer from HEAD
+    (it can be a work branch), or use the separate code repository's branch.
+    """
+    config = manifest.get("collaboration") if isinstance(manifest, Mapping) else None
+    explicit = _text(config.get("baseline_branch")) if isinstance(config, Mapping) else ""
+    if explicit or root is None:
+        return explicit
+    remote_head, _ = _run(root, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+    prefix = "refs/remotes/origin/"
+    if remote_head and remote_head.startswith(prefix):
+        branch = remote_head[len(prefix):]
+        commit, _ = _run(root, ["rev-parse", "--verify", f"{remote_head}^{{commit}}"])
+        if commit and branch and branch != "HEAD":
+            return branch
+    for branch in (DEFAULT_BASELINE, "main"):
+        ref, _ = _baseline_ref(root, branch)
+        if ref:
+            return branch
+    return ""
+
+
 def _repo_state(root: Path, kinds: list[str], baseline: str) -> dict[str, Any]:
     branch, head, changed, status_error = _branch_and_status(root)
     remote = _remote(root)
