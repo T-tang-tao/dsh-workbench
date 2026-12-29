@@ -21,7 +21,7 @@ import { openAllWorks, openWorkDetail } from './modules/Home.js'
 import { WorkbenchStore, canComposeProjectInitialization } from './store.js'
 import { domains, domainDefinition, domainOf, firstSection, legacyTarget, registeredLegacyPanels, resolveSectionId, type DomainId, type SectionId } from './navigation.js'
 import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
-import { ProjectInitPanel } from './modules/ProjectInitPanel.js'
+import { InitHistoryList, InitPageHeading, ProjectInitPanel } from './modules/ProjectInitPanel.js'
 import type { SuperagentProjectService, SuperagentTaskHandoff, SuperagentWorkControl } from './agent.js'
 import type { AgentCenterService } from './agentCenter.js'
 import { FeedbackWorkflowPanel } from './modules/FeedbackWorkflowPanel.js'
@@ -196,9 +196,10 @@ export function apply(ctx: Context): void {
       }, [])
       const entries = store.savedProjectInitializations()
       if (!entries.length) return null
-      return React.createElement('details', { 'aria-label': '项目初始化历史', className: 'twb-progress-init-history' },
-        React.createElement('summary', null, '项目初始化历史（' + entries.length + '）'),
-        entries.map(item => React.createElement('button', { key: item.sessionId, type: 'button', className: 'twb-progress-work', title: item.label, onClick: () => store.openProjectInitSession(item.sessionId) }, React.createElement('span', null, item.label))))
+      return React.createElement(InitHistoryList, {
+        entries, expanded: !store.getSnapshot().workspace?.projects.length,
+        open: item => store.openProjectInitSession(item.sessionId),
+      })
     }
     function ProjectInitPage({ SessionProvider, renderConversation, renderHistory }: {
       SessionProvider: SessionProviderComponent
@@ -208,11 +209,11 @@ export function apply(ctx: Context): void {
       const { projectInit } = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
       const canCompose = !!projectInit && canComposeProjectInitialization(projectInit)
       return React.createElement('section', { className: 'twb-mode-init', 'aria-label': '项目初始化' },
-        React.createElement('header', null,
-          React.createElement('button', { type: 'button', onClick: () => mode.enter('progress') }, '返回项目推进')),
+        React.createElement(InitPageHeading, { session: projectInit, back: () => mode.enter('progress') }),
         projectInit && React.createElement('div', { className: 'twb-mode-init-columns', key: projectInit.sessionId },
           React.createElement('div', { className: 'twb-mode-init-chat sa-chat-tab' },
-            !canCompose && React.createElement('p', { className: 'twb-init-history-note', role: 'status' }, '仅查看原会话记录；当前状态不可发送消息。'),
+            !canCompose && React.createElement('div', { className: 'twb-init-history-note' },
+              React.createElement('h2', null, '会话记录'), React.createElement('span', { role: 'status' }, '只读')),
             React.createElement(WorkConversation, { sessionId: projectInit.sessionId, sessions: scoped.sessions, SessionProvider, renderConversation: canCompose ? renderConversation : renderHistory })),
           React.createElement(ProjectInitPanel, { store, services: agentServices, sessionId: projectInit.sessionId, immersive: true })),
         !projectInit && React.createElement('p', { role: 'status' }, '没有正在准备的初始化草稿。'))

@@ -38,3 +38,30 @@ it('requires the matching live prepared state or an explicitly newly started ses
  expect(canComposeProjectInitialization({...base,status:state('prepared','current',true)})).toBe(false)
  expect(canComposeProjectInitialization({...base,status:state('prepared'),error:'offline'})).toBe(false)
 })
+import { ProjectInitPanel } from '../../src/client/modules/ProjectInitPanel.js'
+it('shows a cancelled initialization as a record without inactive draft actions', () => {
+  const status = { initId:'i', state:'cancelled', updatedAt:'2026-12-28T12:00:00Z', stages:[], stage:'cancelled' }
+  const state = { projectInit:{initId:'i',sessionId:'s',brief:'订单系统',source:'existing',status},loading:[] }
+  const store = { subscribe:()=>()=>{},getSnapshot:()=>state }
+  const html=renderToStaticMarkup(<ProjectInitPanel immersive store={store as never} services={{} as never} sessionId="s"/>)
+  expect(html).toContain('初始化概览')
+  expect(html).toContain('订单系统')
+  expect(html).toContain('已取消')
+  expect(html).toContain('取消时间')
+  expect(html).not.toMatch(/确认并初始化|仅继续分析|调整方案|初始化草稿|<textarea/)
+})
+
+it('folds the automatic first message and formats the actual conversation without active links',()=>{
+  const entries = ['开发工作台 · 项目初始化会话\n初始化编号：init-1\n用户对项目的描述（原始内容）：订单系统',
+    '## 检查结果\n**已核对** [示例](https://example.com) token=secretfixture\n- 保留正文'].map((text,i)=>({
+    type:'event',event:{type:'user/message',surfaceOp:'append',seq:i+1,data:{id:String(i),source:{kind:'user'},content:[{type:'text',text}]}}
+  }))
+  const snapshot={entries,hasMore:false}
+  const binding={sessionId:'s',eventSource:{subscribe:()=>()=>{},getSnapshot:()=>snapshot}}
+  const html=renderToStaticMarkup(<ConversationSlotPanel {...({sessionId:'s',historyBinding:binding,readOnly:true} as any)}/>)
+  expect(html).toContain('<summary>初始化请求原文</summary>')
+  expect(html).toContain('订单系统')
+  expect(html).toContain('<strong>已核对</strong>')
+  expect(html).toContain('保留正文')
+  expect(html).not.toMatch(/href=|<textarea|<input|secretfixture/)
+})

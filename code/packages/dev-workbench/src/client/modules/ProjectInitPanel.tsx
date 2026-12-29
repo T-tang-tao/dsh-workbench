@@ -1,9 +1,10 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
-import { AlertTriangle, Bot, Check, Circle, GitBranch, LoaderCircle, RefreshCw, RotateCcw, Send, Square, X } from 'lucide-react'
+import { ArrowLeft, ChevronRight, FolderOpen, History, AlertTriangle, Bot, Check, Circle, GitBranch, LoaderCircle, RefreshCw, RotateCcw, Send, Square, X } from 'lucide-react'
 import type { AgentServices } from '../agent.js'
 import { sendSessionMessage } from '../agent.js'
 import type { CodeAcquisition, ProjectInitDocsSource, ProjectInitDraft, ProjectInitDraftPatch, ProjectInitGitPolicy, ProjectInitMode, ProjectInitPlan, ProjectInitProgress, ProjectInitRemoteLayout, ProjectInitResult } from '../../shared/api.js'
-import { canComposeProjectInitialization, canCancelProjectInitialization, type WorkbenchStore } from '../store.js'
+import { redactEvidenceText } from '../../shared/evidence-redaction.js'
+import { type ProjectInitSession, canComposeProjectInitialization, canCancelProjectInitialization, type WorkbenchStore } from '../store.js'
 import { Badge, Field } from '../ui.js'
 
 const SOURCE_LABELS = {
@@ -163,6 +164,67 @@ function StageList({ status }: { status: ProjectInitProgress }) {
 }
 
 /** 右栏初始化草稿：结构化编辑只保存在客户端；冻结与执行仍以 Host 计划为准。 */
+type SavedInitialization = ReturnType<WorkbenchStore['savedProjectInitializations']>[number]
+
+export function InitHistoryList({ entries, expanded, open }: {
+  entries: SavedInitialization[]
+  expanded: boolean
+  open: (item: SavedInitialization) => void
+}) {
+  const [shown, setShown] = useState(expanded)
+  return <details className="twb-progress-init-history" aria-label="项目初始化历史" open={shown}
+    onToggle={event => setShown(event.currentTarget.open)}>
+    <summary><History size={16} aria-hidden />初始化历史 <span>{entries.length}</span><ChevronRight size={15} aria-hidden /></summary>
+    {entries.map(item => {
+      const brief = redactEvidenceText(item.brief || '').trim()
+      const title = redactEvidenceText(item.label)
+      return <button key={item.sessionId} type="button" onClick={() => open(item)} title={title}>
+        <FolderOpen size={18} aria-hidden />
+        <span><strong>{title}</strong><small>{SOURCE_LABELS[item.source] || '项目初始化'}{brief && !brief.startsWith(title) ? ' · ' + brief : ''}</small></span>
+        <ChevronRight size={16} aria-hidden />
+      </button>
+    })}
+  </details>
+}
+
+export function InitPageHeading({ session, back }: { session?: ProjectInitSession; back: () => void }) {
+  const status = session?.status?.initId === session?.initId ? session?.status : undefined
+  const name = status?.result?.projectName || status?.plan?.draft.name
+  return <header className="twb-init-page-heading">
+    <button type="button" onClick={back}><ArrowLeft size={16} aria-hidden />返回项目推进</button>
+    <h1>{name ? redactEvidenceText(name) : (terminal(status?.state) ? '初始化记录' : '项目初始化')}</h1>
+  </header>
+}
+
+function InitRecord({ session, status }: { session: ProjectInitSession; status: ProjectInitProgress }) {
+  const result = status.result
+  const draft = status.plan?.draft
+  const cancelled = status.state === 'cancelled'
+  const time = formatMoment((cancelled && (status as ProjectInitProgress & InitStatusExtras).cancelledAt) || status.updatedAt)
+  return <aside className="twb-init-record" aria-label="初始化概览">
+    <header><h2>初始化概览</h2><span data-state={status.state}>{STATE_LABELS[status.state]}</span></header>
+    <dl>
+      <div><dt>项目来源</dt><dd>{SOURCE_LABELS[session.source]}</dd></div>
+      {session.brief && <div><dt>最初的目标</dt><dd>{redactEvidenceText(session.brief)}</dd></div>}
+      {draft?.branch && <div><dt>分支</dt><dd>{draft.branch}</dd></div>}
+      {status.updatedAt && <div><dt>{cancelled ? '取消时间' : '最后更新'}</dt><dd>{time}</dd></div>}
+    </dl>
+    {cancelled && <p role="status">未创建或修改任何项目文件，项目未登记；需要时请重新发起初始化。</p>}
+    {(session.error || status.error) && <p role="alert">{redactEvidenceText(session.error || status.error || '')}</p>}
+    {result && <details open={status.state !== 'completed'}><summary>执行结果与检查</summary><ResultView result={result} /></details>}
+    {draft && <details><summary>查看当时的方案</summary><dl>
+      <div><dt>项目标识</dt><dd>{draft.projectId}</dd></div>
+      <div><dt>代码来源</dt><dd>{ACQUISITION_LABELS[draft.acquisition]}</dd></div>
+      <div><dt>项目目录</dt><dd>{draft.projectRootRelative}</dd></div>
+      <div><dt>文档目录</dt><dd>{draft.assetsDirRelative}</dd></div>
+    </dl></details>}
+    <details><summary>记录信息</summary><dl>
+      <div><dt>初始化编号</dt><dd>{session.initId}</dd></div>
+      <div><dt>会话编号</dt><dd>{session.sessionId}</dd></div>
+    </dl></details>
+  </aside>
+}
+
 export function ProjectInitPanel({ store, services, sessionId, immersive = false }: { store: WorkbenchStore; services: AgentServices; sessionId?: string; immersive?: boolean }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const storedSession = state.projectInit
@@ -253,6 +315,10 @@ export function ProjectInitPanel({ store, services, sessionId, immersive = false
     </div>
   }
 
+  if (immersive && status && status.initId === session.initId && terminal(status.state)
+      && (!status.recovery || status.recovery.recommended === 'none')) {
+    return <InitRecord session={session} status={status} />
+  }
   const canCompose = canComposeProjectInitialization(session)
   const currentSession = () => {
     const live=store.getSnapshot().projectInit

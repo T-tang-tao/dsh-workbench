@@ -114,7 +114,7 @@ export function markdownBlocks(content: string): Block[] {
 const inlinePattern = new RegExp(`(${BT}[^${BT}]+${BT})|(\\*\\*[^*]+\\*\\*)|(\\[[^\\]]+\\]\\([^)\\s]+\\))`, 'g')
 
 /** 行内 code / 粗体 / 链接；其余文本原样保留。 */
-export function markdownInline(text: string, keyPrefix = 'i'): React.ReactNode[] {
+export function markdownInline(text: string, keyPrefix = 'i', inertLinks = false): React.ReactNode[] {
   const nodes: React.ReactNode[] = []
   let cursor = 0
   let index = 0
@@ -126,6 +126,7 @@ export function markdownInline(text: string, keyPrefix = 'i'): React.ReactNode[]
     index += 1
     if (token.startsWith(BT)) nodes.push(<code key={key}>{token.slice(1, -1)}</code>)
     else if (token.startsWith('**')) nodes.push(<strong key={key}>{token.slice(2, -2)}</strong>)
+    else if (inertLinks) nodes.push(token)
     else {
       const label = token.slice(1, token.indexOf(']'))
       const href = token.slice(token.indexOf('(') + 1, -1)
@@ -139,26 +140,27 @@ export function markdownInline(text: string, keyPrefix = 'i'): React.ReactNode[]
 }
 
 /** dedupeTitle：正文首个标题与页面已展示的标题相同时跳过，避免同一个标题出现两次。 */
-export function Markdown({ content, dedupeTitle }: { content: string; dedupeTitle?: string }): React.ReactElement {
+export function Markdown({ content, dedupeTitle, inertLinks }: { content: string; dedupeTitle?: string; inertLinks?: boolean }): React.ReactElement {
+  const inline = (text: string, key: string) => markdownInline(text, key, inertLinks)
   const blocks = markdownBlocks(content)
   if (dedupeTitle && blocks[0]?.kind === 'heading' && blocks[0].text === dedupeTitle) blocks.shift()
   return <div className="twb-markdown">{blocks.map((block, index) => {
     const key = 'b' + index
     if (block.kind === 'heading') {
       const level = Math.min(block.level + 2, 6)
-      return React.createElement('h' + level, { key }, markdownInline(block.text, key))
+      return React.createElement('h' + level, { key }, inline(block.text, key))
     }
     if (block.kind === 'code') return <pre key={key} data-language={block.language || undefined}><code>{block.text}</code></pre>
     if (block.kind === 'list') {
-      const items = block.items.map((item, position) => <li key={key + '-' + position}>{markdownInline(item, key + '-' + position)}</li>)
+      const items = block.items.map((item, position) => <li key={key + '-' + position}>{inline(item, key + '-' + position)}</li>)
       return block.ordered ? <ol key={key}>{items}</ol> : <ul key={key}>{items}</ul>
     }
     if (block.kind === 'table') return <div className="twb-markdown-table" key={key}><table>
-      <thead><tr>{block.header.map((cell, position) => <th key={key + '-h' + position}>{markdownInline(cell, key + '-h' + position)}</th>)}</tr></thead>
-      <tbody>{block.rows.map((row, rowIndex) => <tr key={key + '-r' + rowIndex}>{row.map((cell, position) => <td key={key + '-r' + rowIndex + 'c' + position}>{markdownInline(cell, key + '-r' + rowIndex + 'c' + position)}</td>)}</tr>)}</tbody>
+      <thead><tr>{block.header.map((cell, position) => <th key={key + '-h' + position}>{inline(cell, key + '-h' + position)}</th>)}</tr></thead>
+      <tbody>{block.rows.map((row, rowIndex) => <tr key={key + '-r' + rowIndex}>{row.map((cell, position) => <td key={key + '-r' + rowIndex + 'c' + position}>{inline(cell, key + '-r' + rowIndex + 'c' + position)}</td>)}</tr>)}</tbody>
     </table></div>
-    if (block.kind === 'quote') return <blockquote key={key}>{markdownInline(block.text, key)}</blockquote>
+    if (block.kind === 'quote') return <blockquote key={key}>{inline(block.text, key)}</blockquote>
     if (block.kind === 'rule') return <hr key={key} />
-    return <p key={key}>{block.text.split('\n').map((line, position) => <React.Fragment key={position}>{position ? <br /> : null}{markdownInline(line, key + '-' + position)}</React.Fragment>)}</p>
+    return <p key={key}>{block.text.split('\n').map((line, position) => <React.Fragment key={position}>{position ? <br /> : null}{inline(line, key + '-' + position)}</React.Fragment>)}</p>
   })}</div>
 }
