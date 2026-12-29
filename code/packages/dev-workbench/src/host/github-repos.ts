@@ -87,10 +87,16 @@ export class GithubRepositoryService {
     const bounded = Math.max(1, Math.min(100, Math.trunc(limit)))
     const auth = await this.runner(['auth', 'status'])
     if (auth.code !== 0) return { repositories: [], error: this.failure(auth) }
-    const listed = await this.runner([
+    const args = [
       'repo', 'list', '--limit', String(bounded),
       '--json', 'nameWithOwner,description,isPrivate,updatedAt',
-    ])
+    ]
+    let listed = await this.runner(args)
+    // A read-only GraphQL request can lose its connection transiently. Retry
+    // once with the same gh login/network configuration and a shorter timeout.
+    if (listed.code !== 0 && /^Post "https:\/\/api\.github\.com\/graphql": EOF$/i.test(listed.stderr.trim())) {
+      listed = await this.runner(args, 10_000)
+    }
     if (listed.code !== 0) return { repositories: [], error: this.failure(listed) }
     try {
       return { repositories: parseRepositoryList(listed.stdout), error: '' }
