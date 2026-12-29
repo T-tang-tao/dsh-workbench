@@ -126,7 +126,7 @@ function LoginCard({ snapshot, login, onLogin, onCancel, onRetry }: {
   </Card>
 }
 
-function RepositoriesCard({ snapshot, repositories, loading, onRefresh }: {
+export function RepositoriesCard({ snapshot, repositories, loading, onRefresh }: {
   snapshot: GitEnvSnapshot
   repositories?: GitEnvRepositoryList
   loading: boolean
@@ -136,19 +136,19 @@ function RepositoriesCard({ snapshot, repositories, loading, onRefresh }: {
     <Empty title="未登录">登录 GitHub 后才会请求项目列表；未登录时不会发起列表请求。</Empty>
   </Card>
   return <Card
-    title={<>账号项目 {repositories ? <Badge tone="blue">{repositories.repositories.length}</Badge> : null}</>}
+    title={<>账号项目 {repositories && !loading && !repositories.error && repositories.loggedIn ? <Badge tone="blue">{repositories.repositories.length}</Badge> : null}</>}
     icon={<Terminal size={16} />}
     description="只读取本机 gh 登录账号可访问的项目，按更新时间倒序。"
     actions={<button disabled={loading} onClick={onRefresh}><RefreshCw size={14} className={loading ? 'twb-spin' : ''} />{loading ? '读取中…' : '刷新项目'}</button>}
   >
-    {repositories?.error && <div className="twb-alert" role="alert">
+    {!loading && repositories?.error && <div className="twb-alert" role="alert">
       <strong>项目列表读取失败</strong>
       <p>{repositories.error}</p>
       <div className="twb-inline-actions"><button onClick={onRefresh}>重试</button></div>
     </div>}
-    {!repositories?.error && loading && !repositories && <Loading label="正在读取账号项目…" />}
-    {repositories && !repositories.error && !repositories.repositories.length && <Empty title="该账号没有可访问项目">当前登录账号没有可见的 GitHub 项目。</Empty>}
-    {repositories && !repositories.error && repositories.repositories.length > 0 && <div className="twb-table-scroll"><table>
+    {loading && <Loading label="正在读取账号项目…" />}
+    {!loading && repositories && !repositories.error && !repositories.repositories.length && <Empty title="该账号没有可访问项目">当前登录账号没有可见的 GitHub 项目。</Empty>}
+    {!loading && repositories && !repositories.error && repositories.repositories.length > 0 && <div className="twb-table-scroll"><table>
       <thead><tr><th>项目</th><th>owner</th><th>可见性</th><th>默认分支</th><th>更新时间</th></tr></thead>
       <tbody>{repositories.repositories.map(repository => <tr key={repository.nameWithOwner}>
         <td><strong>{repository.nameWithOwner}</strong></td>

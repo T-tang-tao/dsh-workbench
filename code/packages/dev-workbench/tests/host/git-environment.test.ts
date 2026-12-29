@@ -178,6 +178,40 @@ describe('git environment service', () => {
     expect(result.repositories[0]).toMatchObject({ nameWithOwner: 'acme/app', owner: 'acme', defaultBranch: 'main' })
   })
 
+  it('retries exactly one identical read-only list on GraphQL EOF', async () => {
+    const calls: { args: string[]; timeoutMs?: number }[] = []
+    const auth = JSON.stringify({ hosts: { 'github.com': [{ active: true, login: 'acme' }] } })
+    const listed = JSON.stringify([{ nameWithOwner: 'acme/app', isPrivate: false, defaultBranchRef: { name: 'main' }, updatedAt: '2026-01-01T00:00:00Z' }])
+    const run: GitEnvRunner = async (_command, args, timeoutMs) => {
+      if (args[0] === 'auth') return ok(auth)
+      calls.push({ args, timeoutMs })
+      return calls.length === 1 ? fail('Post "https://api.github.com/graphql": EOF') : ok(listed)
+    }
+    const result = await new GitEnvironmentService(run, noLogin, () => {}).repositories(12)
+    expect(result.error).toBe('')
+    expect(result.repositories[0]?.nameWithOwner).toBe('acme/app')
+    expect(calls).toHaveLength(2)
+    expect(calls[1]?.args).toEqual(calls[0]?.args)
+    expect(calls[1]?.timeoutMs).toBe(10_000)
+  })
+
+  it.each([
+    ['Post "https://api.github.com/graphql": EOF',2],
+    ['HTTP 401: unauthorized',1],
+    ['HTTP 403: forbidden',1],
+    ['Post "https://api.github.com/graphql": certificate error',1],
+    ['Post "https://example.com/graphql": EOF',1],
+  ] as const)('preserves real errors and keeps retry bounded: %s',async (message,attempts) => {
+    let count = 0
+    const auth = JSON.stringify({ hosts: { 'github.com': [{ active: true, login: 'acme' }] } })
+    const run: GitEnvRunner = async (_command,args) => args[0]==='auth' ? ok(auth) : (++count,fail(message))
+    const result = await new GitEnvironmentService(run,noLogin,()=>{}).repositories()
+    expect(count).toBe(attempts)
+    expect(result.loggedIn).toBe(true)
+    expect(result.error).toContain(message)
+    expect(result.repositories).toEqual([])
+  })
+
   it('writes a proxy, reads it back and records the operation', async () => {
     let stored = ''
     const records: GitEnvOperationRecord[] = []
