@@ -185,6 +185,34 @@ describe('Runtime stop confirmation', () => {
     expect(stale).toMatchObject({ kind: 'timeout', observation: { state: 'unknown' } })
   })
 
+  it('does not let a current inspect epoch override an older dispatch epoch', async () => {
+    const outcome = await stopRuntime({ inspect: async () => ({ state: 'absent', epoch: 'epoch-now' }) })
+      .stop('s1', { sessionEpoch: 'epoch-old' })
+    expect(outcome).toMatchObject({ kind: 'timeout', observation: { state: 'unknown' } })
+  })
+
+  it('does not confirm absent for recovery of a historical session without an epoch', async () => {
+    const outcome = await stopRuntime({ inspect: async () => ({ state: 'absent', epoch: 'epoch-now' }) })
+      .stop('s1', { requireKnownEpoch: true })
+    expect(outcome).toMatchObject({ kind: 'timeout', observation: { state: 'unknown' } })
+  })
+
+  it('does not use a current process-local idle Agent to confirm an older dispatch', async () => {
+    const outcome = await stopRuntime({ agents: { get: () => ({ id: 's1', status: 'idle' }) } })
+      .stop('s1', { sessionEpoch: 'epoch-old' })
+    expect(outcome).toMatchObject({ kind: 'timeout', observation: { state: 'unknown' } })
+  })
+
+  it('does not keep polling an unobservable prior epoch after cancel has settled', async () => {
+    let reads = 0
+    const outcome = await stopRuntime({
+      cancel: async () => ({ accepted: true }),
+      agents: { get: () => { reads += 1; return undefined } },
+    }).stop('s1', { sessionEpoch: 'epoch-old' })
+    expect(outcome).toMatchObject({ kind: 'timeout', observation: { state: 'unknown' } })
+    expect(reads).toBeLessThanOrEqual(3)
+  })
+
   it('accepts sessionsProcessScoped for cross-epoch absent', async () => {
     const runtime = stopRuntime({
       inspect: async () => ({ state: 'absent' }),

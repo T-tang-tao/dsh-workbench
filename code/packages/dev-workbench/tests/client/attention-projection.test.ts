@@ -39,6 +39,12 @@ describe('scoped attention projection',()=>{
 })
 
 const work=(id:string,projectId:string,options:Partial<Work>={}):Work=>({workId:id,title:'Work '+id,status:'in_progress',priority:'normal',revision:7,updatedAt:'2026-12-28T01:00:00Z',projectLinks:[{projectId,isPrimary:true}],plans:[],artifacts:[],artifactDecisions:[],...options} as unknown as Work)
+it('does not report a queued Work as waiting for a duplicate start, but keeps real approvals',()=>{
+  const W=work('W','P',{status:'draft'})
+  const queued={...row('P','QUEUED',2,'READY'),waitingOn:'queue',nextAction:{kind:'start',label:'开始分析'},workIds:['W']}
+  expect(unifiedAttentionTodos([queued],[{projectId:'P',work:W}],now,names)).toEqual([])
+  expect(unifiedAttentionTodos([{...queued,pendingApprovals:1}],[{projectId:'P',work:W}],now,names)).toMatchObject([{source:'work',id:'W',module:'等你审批 · 1 项待审批'}])
+})
 it('combines several actual tickets, a proposed plan and current artifact review into one exact Work row',()=>{
   const W=work('W','P',{plans:[{planId:'Plan',workId:'W',revision:2,version:1,status:'proposed'}] as never,
     artifacts:[{artifactId:'Artifact',workId:'W',revision:3,latestVersion:2,status:'submitted'}] as never,

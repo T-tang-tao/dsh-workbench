@@ -344,7 +344,7 @@ export function ProjectInitPanel({ store, services, sessionId, immersive = false
     <div className="twb-init-panel-scroll">
     <header className="twb-init-panel-head">
       <div><h2>初始化草稿</h2><p>确认项目、目录与 Git 设置后执行。</p></div>
-      <Badge tone={toneOf(status?.state)}>{status ? STATE_LABELS[status.state] : '正在沟通'}</Badge>
+      <Badge tone={status?.state === 'prepared' && livePlan?.blockingIssues.length ? 'red' : toneOf(status?.state)}>{status?.state === 'prepared' && livePlan?.blockingIssues.length ? '待解决阻塞项' : status ? STATE_LABELS[status.state] : '正在沟通'}</Badge>
     </header>
 
     <section className="twb-init-panel-intro">
@@ -355,7 +355,7 @@ export function ProjectInitPanel({ store, services, sessionId, immersive = false
     </section>
 
     {status && <section className="twb-init-progress" aria-live="polite">
-      <div className="twb-init-panel-section-head"><div><h3>执行进度</h3><p>{status.state === 'cancelled' ? '已取消，未执行任何初始化步骤。' : status.error || (status.state === 'prepared' ? (!livePlan ? '正在等待初稿。' : pendingDecisions.length ? '草稿已生成，还有待确认事项。' : '方案已就绪，确认后才会创建或修改项目文件。') : STAGE_LABELS[status.stage] || status.stage)}</p></div>{!terminal(status.state) && <button className="twb-link" disabled={working !== '' || session.executing} onClick={() => { void store.refreshProjectInit(session.initId) }}><RefreshCw size={13} />刷新</button>}</div>
+      <div className="twb-init-panel-section-head"><div><h3>执行进度</h3><p>{status.state === 'cancelled' ? '已取消，未执行任何初始化步骤。' : status.error || (status.state === 'prepared' ? (!livePlan ? '正在等待初稿。' : livePlan.blockingIssues.length ? '方案存在阻塞项，解决后才能初始化。' : planInvalidated ? '方案正在更新，暂时不能初始化。' : session.planEditsDirty ? '修改尚未应用，先更新方案。' : pendingDecisions.length ? '草稿已生成，还有待确认事项。' : '方案已就绪，确认后才会创建或修改项目文件。') : STAGE_LABELS[status.stage] || status.stage)}</p></div>{!terminal(status.state) && <button className="twb-link" disabled={working !== '' || session.executing} onClick={() => { void store.refreshProjectInit(session.initId) }}><RefreshCw size={13} />刷新</button>}</div>
       <StageList status={status} />
       {typeof status.attempt === 'number' && status.attempt > 0 && <p className="twb-muted">第 {status.attempt} 次尝试{status.heartbeatAt ? ` · 心跳 ${status.heartbeatAt}` : ''}</p>}
       {status.state === 'interrupted' && <div className="twb-init-blocker" role="alert"><AlertTriangle size={16} /><div><strong>初始化已中断</strong><p>{status.error || '进程心跳超时，产物已保留，可先对账再重做。'}</p></div></div>}

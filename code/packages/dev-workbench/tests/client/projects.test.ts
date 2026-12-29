@@ -191,3 +191,75 @@ describe('project lifecycle controls', () => {
     expect(store.getSnapshot().projectDialog?.mode).toBe('init')
   })
 })
+
+describe('desktop demo project source regression', () => {
+  it('does not carry selected repository metadata or a stale target path into a pasted repository', async () => {
+    const store = await fixture(true, { inspectGithubRepository: () => ok({
+      nameWithOwner: 'example/old', description: '', updatedAt: '', isPrivate: false,
+      url: 'https://github.com/example/old', defaultBranch: 'main',
+    }) })
+    store.openProjectInit()
+    store.updateProjectDialog({ source: 'repository', remoteUrl: 'example/old', codeSource: 'github' })
+    await store.inspectRepository('example/old')
+    expect(store.getSnapshot().projectDialog?.repository?.nameWithOwner).toBe('example/old')
+    store.updateProjectDialog({ codeSource: 'paste' })
+    store.updateProjectDialog({ remoteUrl: 'https://github.com/example/new.git' })
+    store.updateProjectDialog({ id: 'new-demo', name: 'New Demo', branch: 'master' })
+    expect(store.getSnapshot().projectDialog?.repository).toBeFalsy()
+    expect(store.getSnapshot().projectDialog?.path).toBe('')
+    expect(store.getSnapshot().projectDialog).toMatchObject({ id: 'new-demo', branch: 'master', remoteUrl: 'https://github.com/example/new.git' })
+    const html = render(store)
+    expect(html).toContain('目标目录')
+    expect(html).toContain('C:/assets/new-demo')
+    expect(html).not.toContain('C:/assets/old')
+
+  })
+
+  it('clears only automatically suggested identity when changing to a different repository', async () => {
+    const store = await fixture(true, { inspectGithubRepository: () => ok({
+      nameWithOwner: 'example/old', description: '', updatedAt: '', isPrivate: false,
+      url: 'https://github.com/example/old', defaultBranch: 'main',
+    }) })
+    store.openProjectInit()
+    store.updateProjectDialog({source:'repository',remoteUrl:'example/old',codeSource:'github'})
+    await store.inspectRepository('example/old')
+    expect(store.getSnapshot().projectDialog).toMatchObject({name:'old',id:'old',branch:'main'})
+    store.updateProjectDialog({codeSource:'paste'})
+    store.updateProjectDialog({remoteUrl:'https://github.com/example/new.git'})
+    expect(store.getSnapshot().projectDialog).toMatchObject({name:'',id:'',branch:'',path:'',remoteUrl:'https://github.com/example/new.git'})
+    expect(render(store)).not.toContain('C:/assets/old')
+
+    store.closeProjectDialog();store.openProjectInit()
+    store.updateProjectDialog({source:'repository',remoteUrl:'example/old',codeSource:'github',name:'Explicit project',id:'my-custom'})
+    await store.inspectRepository('example/old')
+    expect(store.getSnapshot().projectDialog).toMatchObject({name:'Explicit project',id:'my-custom'})
+    store.updateProjectDialog({remoteUrl:'https://github.com/example/new.git',codeSource:'paste'})
+    expect(store.getSnapshot().projectDialog).toMatchObject({name:'Explicit project',id:'my-custom'})
+  })
+
+  it('does not let a late GitHub inspection overwrite another source selection', async () => {
+    let resolve!: (result: Awaited<ReturnType<WorkbenchRemote['inspectGithubRepository']>>) => void
+    const store = await fixture(true, { inspectGithubRepository: () => new Promise(r => { resolve = r }) })
+    store.openProjectInit()
+    store.updateProjectDialog({ source: 'repository', remoteUrl: 'example/old', codeSource: 'github' })
+    const pending = store.inspectRepository('example/old')
+    store.updateProjectDialog({ codeSource: 'paste', name: 'Manual Name', id: 'manual-demo', branch: 'custom' })
+    resolve({ ok: true, value: { nameWithOwner: 'example/old', description: '', updatedAt: '', isPrivate: false, defaultBranch: 'main' } })
+    await pending
+    expect(store.getSnapshot().projectDialog).toMatchObject({ name: 'Manual Name', id: 'manual-demo', branch: 'custom', codeSource: 'paste' })
+    expect(store.getSnapshot().projectDialog?.repository).toBeFalsy()
+  })
+
+  it('blocks an existing directory whose scanned project ID is already registered', async () => {
+    const store = await fixture(false, { inspectProjectInit: () => ok({
+      configured: true, workspaceRoot: 'C:/assets', expectedRevision: 'workspace-1', projects: [], warnings: [],
+      source: scan({ projectId: 'demo' }),
+    }) })
+    store.openProjectInit()
+    store.updateProjectDialog({ source: 'existing', path: 'C:/assets/legacy' })
+    await store.scanProjectSource()
+    const html = render(store)
+    expect(html).toContain('已登记到工作台')
+    expect(html.match(/<button type="button" class="twb-primary"[^>]*>继续到初始化会话<\/button>/)?.[0]).toContain('disabled')
+  })
+})

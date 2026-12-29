@@ -156,13 +156,15 @@ describe('Agent handoff', () => {
     expect(prompt).not.toContain('<项目ID>')
     expect(prompt).not.toContain('用户填写的项目名称')
   })
-  it('keeps asking until every init boundary is settled instead of freezing after one answer', () => {
+  it('asks about genuinely missing or conflicting initialization decisions instead of requiring repeated answers', () => {
     const prompt = buildProjectInitPrompt({ workspaceRoot: 'C:/workspace', initId: 'init-ask', source: 'unsure', brief: '做个交易系统' })
     expect(prompt).toContain('冻结草稿不等于问询结束')
     expect(prompt).toContain('每轮只问 1 个关键问题')
-    expect(prompt).toContain('上述边界都定下且用户确认方案后')
+    expect(prompt).toContain('右侧「确认并初始化」是唯一执行确认')
     expect(prompt).not.toContain('第一条需求草稿')
-    expect(prompt).toContain('不要询问、不要生成任何业务需求或首条需求草稿')
+    expect(prompt).toContain('允许了解项目的一句话业务目标')
+    expect(prompt).toContain('不要细问业务需求、生成需求或首条需求草稿')
+    expect(prompt).not.toContain('第一问必须是项目目标')
   })
   it('queues initialization without opening a native conversation before the Workbench can route it', async () => {
     const opened: unknown[] = []

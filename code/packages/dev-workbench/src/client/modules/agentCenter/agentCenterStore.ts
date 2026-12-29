@@ -1,6 +1,6 @@
 import { DecisionAccessDenied } from '../../../superagent/client/human-decision.ts'
 import { errorText as messageOf } from '../../api.js'
-import type { BoardView, ProjectOption, ProjectWorkflow, RunCenterView, TicketDetailView, VersionHandoffInput } from '../../../superagent/shared/api.ts'
+import type { BoardView, ProjectOption, ProjectWorkflow, RunCenterView, RetryStopInput, RetryStopResult, TicketDetailView, VersionHandoffInput } from '../../../superagent/shared/api.ts'
 import type { AgentCenterService } from '../../../superagent/client/agentCenter.ts'
 import { mergeWorkspaceHealth, summarizeProject, tasksOf, type ProjectFleetSummary, type ProjectSummaryView, type WorkspaceHealthView } from './agentCenterView.ts'
 
@@ -368,6 +368,15 @@ export class AgentCenterStore {
     if (!this.service) return
     const label = { start: '已启动', continue: '已继续', pause: '已暂停', resume: '已恢复', cancel: '已取消' }[action]
     await this.runAction(`${ticketId}:${action}`, () => this.service!.action(ticketId, action), `${label} ${ticketId}`, ticketId)
+  }
+
+  supportsStopRetry(): boolean { return typeof this.service?.retryStop === 'function' }
+
+  async retryStop(input: RetryStopInput): Promise<RetryStopResult> {
+    if (!this.service?.retryStop) throw Error('宿主未提供停止核验入口')
+    const result=await this.service.retryStop(input)
+    await this.loadRunCenter()
+    return result
   }
 
   async retry(ticketId: string, mode: 'new-session' | 'reassign' | 'resume' = 'new-session'): Promise<void> {

@@ -20,7 +20,9 @@ const operations = [
   ['projectPolicy', (host: Superagent) => host.projectPolicy('P')],
   ['promptVersions', (host: Superagent) => host.promptVersions()],
 ] as const
+const retryStopInput = {projectId:'P',ticketId:'T-1',assignmentId:'A',sessionId:'S'}
 const ownerOperations = [
+  ['retryStop', (host: Superagent) => host.retryStop(retryStopInput), [retryStopInput, expect.any(Function)]],
   ['decideApprovalV2', (host: Superagent) => host.decideApprovalV2('T-1', 'A', true, 'once', 'req'), ['T-1', 'A', true, 'once', 'req']],
   ['grantMandate', (host: Superagent) => host.grantMandate('T-1', 'bash', 'once', 'fake'), ['T-1', 'bash', 'once', 'owner']],
   ['ticketDecisionContext', (host: Superagent) => host.ticketDecisionContext('T-1'), ['T-1']],
@@ -33,6 +35,7 @@ function fixture(principal?: Principal) {
   const record = (name: string) => (...args: unknown[]) => {
     calls.push(name)
     ;(argsByCall[name] ??= []).push(args)
+    if (name === 'retryStop') (args[1] as () => void)()
     return {}
   }
   const service = Object.fromEntries([
@@ -159,6 +162,12 @@ describe('SuperAgent Remote principal boundary', () => {
         parameters: [{ name: 'ticketId', wire: 'ticketId', source: 'json', codec: { mode: 'src-json' } }],
         result: { mode: 'src-json' },
       },
+      'superagent/retryStop': {
+        id: 'owner:retryStop', service: 'superagent', namespace: 'superagent', method: 'retryStop',
+        invocation: { kind: 'direct' },
+        parameters: [{ name: 'input', wire: 'input', source: 'json', codec: { mode: 'src-json' } }],
+        result: { mode: 'src-json' },
+      },
       'superagent/decideTicketV2': {
         id: 'owner:decideTicketV2', service: 'superagent', namespace: 'superagent', method: 'decideTicketV2',
         invocation: { kind: 'direct' },
@@ -194,6 +203,7 @@ describe('SuperAgent Remote principal boundary', () => {
     for (const [method, args, expectedArgs] of [
       ['ticketDecisionContext', { ticketId: 'T-1' }, ['T-1']],
       ['decideTicketV2', { input: decisionInput }, [decisionInput]],
+      ['retryStop', { input: retryStopInput }, [retryStopInput, expect.any(Function)]],
     ] as const) {
       for (const principal of [
         { kind: 'agent', sessionId: 'audit-agent' },

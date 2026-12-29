@@ -305,8 +305,17 @@ def _preview(directory, workspace_root: Path | None = None):
         path = ensure_within(context.project_dir / raw, context.project_dir, label=f"assets.{key}")
         if not path.exists():
             raise ValueError(f"Project assets.{key} does not exist: {raw}")
-        if key != "cases" and not isinstance(yaml.safe_load(path.read_bytes()), dict):
-            raise ValueError(f"Project assets.{key} must contain an object")
+        if key != "cases":
+            raw_document = path.read_bytes()
+            parsed = yaml.safe_load(raw_document)
+            # Legacy official templates explicitly allow an empty quality-gates file.
+            # Accept blank/comment-only content without rewriting it; still reject explicit null or lists.
+            optional_empty_gates = key == "quality_gates" and parsed is None and all(
+                not line.strip() or line.lstrip().startswith("#")
+                for line in raw_document.decode("utf-8-sig").splitlines()
+            )
+            if not isinstance(parsed, dict) and not optional_empty_gates:
+                raise ValueError(f"Project assets.{key} must contain an object")
     config = impact_path(context)
     raw_config = config.read_bytes() if config.exists() else b""
     view = asset_view(context)

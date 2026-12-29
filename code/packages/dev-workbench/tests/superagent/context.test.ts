@@ -95,6 +95,12 @@ describe('context', () => {
     ).toBe('验收方案')
   })
 
+  it('shows a non-dispatching wait action for an already queued execution', () => {
+    const complete = contextOf(ticket({ origin: { kind: 'requirement', id: 'REQ-1', title: '需求' } }), assets())
+    const queued = ticket({ queuedAt: '2026-11-03T00:05:00.000Z' })
+    expect(nextActionFor(queued, complete)).toMatchObject({ kind: 'wait', label: '等待执行槽位' })
+    expect(nextActionFor(ticket(), complete).kind).toBe('start')
+  })
   it('asks the user to start a manual review instead of dispatching it automatically', () => {
     const pendingReview = ticket({
       status: 'READY',

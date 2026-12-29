@@ -557,7 +557,8 @@
 .twb-object-actions > .twb-badge { margin-right: auto; }
 /* 需求行「更多」折叠：默认收起，展开后浮在按钮下方，不挤压行内三个主入口。 */
 .twb-section-head > .twb-inline-actions > .twb-more,
-.twb-object-actions > .twb-more { position: relative; }
+.twb-object-actions > .twb-more,
+.twb-prototype-overview-toolbar .twb-more { position: relative; }
 .twb-more > summary { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid var(--twb-border); border-radius: 6px; background: var(--twb-panel); color: var(--twb-ink); font-size: 13px; line-height: 1.4; cursor: pointer; list-style: none; user-select: none; }
 .twb-more > summary::-webkit-details-marker { display: none; }
 .twb-more > summary:hover, .twb-more[open] > summary { border-color: var(--twb-accent); color: var(--twb-accent); }

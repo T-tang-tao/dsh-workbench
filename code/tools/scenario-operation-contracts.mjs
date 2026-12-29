@@ -92,6 +92,7 @@ const superagent = [
   ['confirmVersionHandoff', '确认版本交接', '版本、分支和工作树回执', '来源不符不得继续交付'],
   ['decideTicket decideApproval', '拒绝旧协议写入', '兼容门禁', '升级后重新核对'],
   ['recordWorkKickoff', '登记主控启动请求及受理结果', '工作主控', '结果未知时禁止重复派发'],
+  ['retryStop', '仅 owner 重试已存在的停止核验', '精确项目、Ticket、Assignment、Session 与停止回执', '不确认未知执行、不强制释放、不重复派发、不扩大权限'],
   ['startReview ticketDecisionContext decideTicketV2', '发起独立评审或记录验收决定', 'Reviewer、Eval 与 Ticket', '旧轮次或不完整证据不得通过'],
   ['approvals mandates', '查询审批与授权范围', '审批和授权记录', '过期授权不得视为有效'],
   ['decideApprovalV2 grantMandate revokeMandate', '决定审批或授予、撤销权限', '人工决策与 Policy', '限定操作、对象和时效，不能替代其他确认'],

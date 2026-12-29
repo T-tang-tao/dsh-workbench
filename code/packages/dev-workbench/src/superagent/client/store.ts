@@ -4,7 +4,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   ApprovalView, AttachContextInput, Autonomy, BoardView, CapabilityView, CreateTicketInput, ProjectPolicy, ProjectWorkflow, PromptStateView,
   ReviewTargetKind, SavePromptsInput, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, ScenarioSourceOption, ScenarioTicketPreview,
-  MigrationCheckView, RunCenterView, SuperagentChange, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, SessionToolAuditView, TicketView, WorkbenchContextItem, WorkKickoffInput, WorkKickoffReceipt, WorkControlView, WorkControlBindResult, VersionHandoffInput,
+  MigrationCheckView, RunCenterView, RetryStopInput, RetryStopResult, SuperagentChange, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, SessionToolAuditView, TicketView, WorkbenchContextItem, WorkKickoffInput, WorkKickoffReceipt, WorkControlView, WorkControlBindResult, VersionHandoffInput,
 } from '../shared/api.ts'
 
 export interface SuperagentApi {
@@ -12,6 +12,7 @@ export interface SuperagentApi {
   team(): Promise<RemoteResult<SuperagentTeamView>>
   board(projectId: string, summary?: boolean): Promise<RemoteResult<BoardView>>
   runCenter(projectId: string): Promise<RemoteResult<RunCenterView>>
+  retryStop?(input: RetryStopInput): Promise<RemoteResult<RetryStopResult>>
   migrationCheck(projectId: string): Promise<RemoteResult<MigrationCheckView>>
   workflow(projectId: string, ticketId?: string): Promise<RemoteResult<ProjectWorkflow>>
   workbenchContext(projectId: string): Promise<RemoteResult<WorkbenchContextItem[]>>
@@ -1006,6 +1007,15 @@ export class SuperagentStore {
     } catch (error) {
       if (current()) return errorText(error)
     }
+  }
+
+  supportsStopRetry(): boolean { return typeof this.api.retryStop === 'function' }
+
+  async retryStop(input: RetryStopInput): Promise<RetryStopResult> {
+    if (!this.api.retryStop) throw Error('宿主未提供停止核验入口')
+    const result=await unwrap(this.api.retryStop(input))
+    await this.loadRunCenter()
+    return result
   }
 
   async retry(ticketId: string, mode: 'new-session' | 'reassign' | 'resume'): Promise<string | undefined> {

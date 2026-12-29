@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { RunCenter } from '../../src/superagent/client/RunCenter.tsx'
 import { SuperagentStore, type SuperagentApi } from '../../src/superagent/client/store.ts'
-import type { EventView, RunCenterRunView } from '../../src/superagent/shared/api.ts'
+import type { EventView, RunCenterRunView, GlobalWorkerSlots } from '../../src/superagent/shared/api.ts'
 
 vi.mock('react', async importOriginal => {
   const actual = await importOriginal<typeof import('react')>()
@@ -13,11 +13,11 @@ vi.mock('react', async importOriginal => {
   }
 })
 
-function renderRunCenter(events: EventView[], runs: RunCenterRunView[] = []) {
+function renderRunCenter(events: EventView[], runs: RunCenterRunView[] = [], globalSlots?: GlobalWorkerSlots) {
   const store = new SuperagentStore({} as SuperagentApi)
   const runCenter = {
     project: { id: 'p', name: '项目', projectRoot: '/p' },
-    runs,
+    runs, globalSlots,
     events,
     summary: { total: 0, queued: 0, active: 0, attention: 0, terminal: 0, leasedResources: 0 },
     revision: 1,
@@ -62,4 +62,14 @@ it('keeps historical assignment controls read-only on the standalone Run Center'
   expect(html).not.toContain('已暂停')
   expect(html).not.toContain('新会话重试')
   expect(html).not.toContain('>恢复</button>')
+})
+
+it('shows the exact cross-project stop blocker even when this project is merely queued', () => {
+  const html=renderRunCenter([],[],{occupied:1,active:0,limit:1,blockers:[{key:'session:s-old',projectId:'other-project',ticketId:'SA-OLD',title:'Old task',assignmentId:'a-old',sessionId:'s-old',blockingCode:'CROSS_EPOCH_RUNTIME_UNKNOWN',canRetryStop:true}]})
+  expect(html).toContain('全局 Worker 槽位')
+  expect(html).toContain('other-project')
+  expect(html).toContain('SA-OLD')
+  expect(html).toContain('s-old')
+  expect(html).toContain('跨重启停止未确认')
+  expect(html).not.toContain('强制释放')
 })

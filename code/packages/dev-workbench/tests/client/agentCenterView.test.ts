@@ -172,6 +172,11 @@ describe('project summary and global health', () => {
     expect(health.effectsFailed).toBe(2)
   })
 
+  it('keeps occupied slots distinct from active workers and never adds global occupancy per project', () => {
+    const occupied = { ...board({ workers: 0, queue: 1 }), health: { ...board().health!, occupiedWorkers: 1 } }
+    const health = mergeWorkspaceHealth([summarizeProject(summaryRow('p1',{ board: occupied })), summarizeProject(summaryRow('p2',{ board: occupied }))])
+    expect(health).toMatchObject({ runningSlots: 0, occupiedSlots: 1, maxSlots: 1, workerMismatch: false })
+  })
   it('flags mismatched worker reports and failed projects without writing zeros', () => {
     const first = summarizeProject(summaryRow('p1', { board: board({ workers: 1 }) }))
     const broken = summarizeProject(summaryRow('p2', { error: '暂停' }))

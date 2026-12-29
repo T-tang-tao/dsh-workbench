@@ -1,4 +1,5 @@
-import type { AssignmentRecord, TicketRecord } from './schema.ts'
+import type { AssignmentRecord, IsolationRecord, SessionRecord, StopRecord, TicketRecord } from './schema.ts'
+import type { WorkerSlotBlocker, WorkerSlotBlockingCode } from '../shared/api.ts'
 
 export const WORKER_CAPACITY_EXHAUSTED = 'WORKER_CAPACITY_EXHAUSTED'
 
@@ -15,17 +16,68 @@ export class WorkerSlotCapacityError extends Error {
  * 槽位占用 = 仍在活动的 Assignment + 停止未确认的 Assignment。
  * stop-pending/quarantined 表示旧执行可能还在写，必须继续占位。
  */
-export function countOccupiedWorkers(tickets: TicketRecord[], assignments: AssignmentRecord[]): number {
-  const active = new Set(tickets
-    .filter(ticket => ticket.status === 'ASSIGNED' || ticket.status === 'IN_PROGRESS' || ticket.status === 'REVIEW')
-    .map(ticket => ticket.ticketId))
-  let count = 0
-  for (const assignment of assignments) {
-    const working = (assignment.status === 'DISPATCHING' || assignment.status === 'RUNNING') && active.has(assignment.ticketId)
-    const stopping = assignment.stop?.state === 'stop-pending' || assignment.stop?.state === 'quarantined'
-    if (working || stopping) count += 1
+export interface SlotEvidence {
+  sessions?: readonly SessionRecord[]
+  isolations?: readonly IsolationRecord[]
+  pendingSessions?: readonly string[]
+  hostEpoch?: string
+}
+
+function uncertain(stop?: StopRecord): boolean {
+  return stop?.state === 'stop-pending' || stop?.state === 'quarantined'
+}
+
+/** One row per physical execution identity; old sessions never collapse into a new current assignment. */
+export function collectSlotBlockers(tickets: TicketRecord[], assignments: AssignmentRecord[], evidence: SlotEvidence = {}): WorkerSlotBlocker[] {
+  const byTicket = new Map(tickets.map(ticket => [ticket.ticketId,ticket]))
+  const byAssignment = new Map(assignments.map(assignment => [assignment.assignmentId,assignment]))
+  const bySession = new Map(evidence.sessions?.map(session => [session.sessionId,session]) ?? [])
+  const rows = new Map<string, WorkerSlotBlocker>()
+  const activeTicket = (id:string) => ['ASSIGNED','IN_PROGRESS','REVIEW'].includes(byTicket.get(id)?.status ?? '')
+  const activeAssignment = (assignment:AssignmentRecord) => ['DISPATCHING','RUNNING'].includes(assignment.status) && activeTicket(assignment.ticketId)
+  const add = (key: string, ticketId?: string, assignmentId?: string, sessionId?: string, active = false, stop?: StopRecord) => {
+    const ticket = ticketId ? byTicket.get(ticketId) : undefined
+    const assignment = assignmentId ? byAssignment.get(assignmentId) : undefined
+    const session = sessionId ? bySession.get(sessionId) : undefined
+    const matched = session && assignment && session.ticketId === ticketId && session.assignmentId === assignmentId
+    const blockingCode: WorkerSlotBlockingCode = active ? 'ACTIVE' : !session ? 'MISSING_SESSION'
+      : stop?.state === 'stop-pending' ? 'STOP_PENDING'
+      : evidence.hostEpoch && session.hostEpoch && session.hostEpoch !== evidence.hostEpoch ? 'CROSS_EPOCH_RUNTIME_UNKNOWN' : 'RUNTIME_UNKNOWN'
+    const canRetryStop = !!matched && !active && !['STARTING','RUNNING'].includes(session.status)
+      && !(assignment.currentSessionId === sessionId && activeAssignment(assignment))
+      && uncertain(stop)
+    const previous = rows.get(key)
+    if (previous && (active || previous.blockingCode !== 'ACTIVE' && !uncertain(stop))) return
+    rows.set(key, { key, projectId:ticket?.projectId, ticketId, title:ticket?.title, ticketStatus:ticket?.status,
+      assignmentId, sessionId, blockingCode, canRetryStop })
   }
-  return count
+  assignments.forEach((assignment,index) => {
+    const active=activeAssignment(assignment), stopping=uncertain(assignment.stop)
+    if (!active && !stopping) return
+    const sessionId=assignment.currentSessionId
+    add(sessionId ? 'session:'+sessionId : 'assignment:'+(assignment.assignmentId ?? index), assignment.ticketId,
+      assignment.assignmentId,sessionId,active&&!stopping,assignment.stop)
+  })
+  for (const session of evidence.sessions ?? []) {
+    if (uncertain(session.stop)) add('session:'+session.sessionId,session.ticketId,session.assignmentId,session.sessionId,false,session.stop)
+  }
+  for (const lease of evidence.isolations ?? []) {
+    // Ordinary project write leases are not Worker slots. Recovery first records uncertainty.
+    if (lease.status !== 'leased' || !uncertain(lease.stop)) continue
+    const key='session:'+lease.sessionId
+    if (!rows.has(key) || uncertain(lease.stop)) add(key,lease.ticketId,lease.assignmentId,lease.sessionId,false,lease.stop)
+  }
+  for (const sessionId of evidence.pendingSessions ?? []) {
+    const key='session:'+sessionId
+    if (rows.has(key)) continue
+    const session=bySession.get(sessionId)
+    add(key,session?.ticketId,session?.assignmentId,sessionId,false,session?.stop)
+  }
+  return [...rows.values()]
+}
+
+export function countOccupiedWorkers(tickets: TicketRecord[], assignments: AssignmentRecord[], evidence: SlotEvidence = {}): number {
+  return collectSlotBlockers(tickets,assignments,evidence).length
 }
 
 export type WorkerEntrypoint = 'start' | 'review' | 'retry' | 'drain'

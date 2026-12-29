@@ -4,7 +4,8 @@ import { Archive, ArrowLeft, ArrowRight, Clock3, ListTodo, MoreHorizontal, Plus,
 import type { Work, WorkCompletionGate, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
 import { workArchiveBlockers, workDeletable, workDeleteBlockers } from '../shared/work-lifecycle.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
-import { readWorkCenterPrefs, writeWorkCenterPrefs } from './workCenterPrefs.js'
+import { readWorkCenterPrefs, writeWorkCenterPrefs, resolveWorkCenterOpenTarget, WORK_LIST_TARGET } from './workCenterPrefs.js'
+import { workDisplayHeading } from './workTitle.js'
 import { WorkCreateIntent } from './work-create-intent.js'
 import { scenarioRegistry } from '../scenarios/builtins.js'
 import { resolveScenarioHandoffTarget } from '../scenarios/asset-handoff.js'
@@ -176,15 +177,15 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, initia
   const listError = listFailure?.filterKey === filterKey ? listFailure.message : ''
   // 250ms 防抖期间也不能把上一个查询的空结果当成当前筛选结果。
   const filterPending = loadedFilterKey !== filterKey && !listError
-  const [selectedId, setSelectedId] = useState(initialWorkId || remembered.selectedId)
+  const [selectedId, setSelectedId] = useState(() => resolveWorkCenterOpenTarget(initialWorkId, remembered.selectedId))
   const [planFocus,setPlanFocus]=useState(()=>parsePlanAttentionTarget(initialPlanTarget))
   useEffect(() => {
     writeWorkCenterPrefs(workspaceRoot, { selectedId, query, statusFilter, priorityFilter, showArchived })
   }, [workspaceRoot, selectedId, query, statusFilter, priorityFilter, showArchived])
   useEffect(() => {
     if (!initialWorkId) return
-    setSelectedId(initialWorkId)
-    setPlanFocus(parsePlanAttentionTarget(initialPlanTarget))
+    setSelectedId(resolveWorkCenterOpenTarget(initialWorkId, ''))
+    setPlanFocus(initialWorkId === WORK_LIST_TARGET ? undefined : parsePlanAttentionTarget(initialPlanTarget))
     onInitialWorkOpened?.()
   }, [initialWorkId, initialPlanTarget, onInitialWorkOpened])
   useEffect(()=>setPlanFocus(current=>current?.workId===selectedId?current:undefined),[selectedId])
@@ -752,14 +753,15 @@ export function WorkDetail({ api, services, work, projects, onTransition, onWork
   const [area, setArea] = useState('计划')
   const explanation = ['blocked', 'waiting_human', 'failed'].includes(work.status) ? work.statusHistory.at(-1)?.reason : ''
   const next = readOnly ? '恢复工作任务后可继续操作。' : ({
-    draft: '确认目标与计划，再将任务设为待开始。', ready: '确认执行范围后开始工作。',
+    draft: !work.mainControl && services?.superagentWorkControl ? '交给主控制定计划，核对后再开始工作。' : '确认工作目标和计划后再开始。', ready: '确认执行范围后开始工作。',
     waiting_human: '补充所需信息后恢复执行。', blocked: '先解除阻塞，再恢复执行。',
     failed: '检查运行记录与失败原因，再准备重试。', canceled: '已取消，可查阅历史记录。',
     completed: '已完成，可查看成果和验收记录。',
     in_progress: eligible ? '完成条件已满足，请确认完成。' : '检查计划步骤和成果证据，满足条件后确认完成。',
   })[work.status]
   const actions = transitionTargets[work.status] ?? []
-  const goal = goalText(work)
+  const heading = workDisplayHeading(work.title, work.goal)
+  const goal = heading.goal
   const openControl = async (): Promise<void> => {
     if (!services?.superagentWorkControl || controlBusy) return
     setControlBusy(true)
@@ -803,7 +805,7 @@ export function WorkDetail({ api, services, work, projects, onTransition, onWork
     <div className="twb-work-detail-heading">
       <div>
         <div className="twb-work-row-heading">{ticketActivityText(ticketLinks)&&<span className="twb-muted">工作记录</span>}<WorkStatusBadge status={work.status} />{ticketActivityText(ticketLinks)&&<Badge tone="amber">{ticketActivityText(ticketLinks)}</Badge>}{(work.priority !== 'normal' || readOnly) && <WorkPriorityBadge priority={work.priority} />}{readOnly && <ArchivedBadge />}</div>
-        <h2>{work.title}</h2>
+        <h2 title={heading.title !== work.title ? work.title : undefined}>{heading.title}</h2>
         {goal && <p>{goal}</p>}
       </div>
       <div className="twb-inline-actions">
@@ -867,9 +869,9 @@ export function WorkDetail({ api, services, work, projects, onTransition, onWork
     </section>
     {!!work.labels.length && <div className="twb-work-detail-labels"><strong>标签</strong>{work.labels.map(label => <Badge key={label} tone="gray">{label}</Badge>)}</div>}
     {!readOnly && <section className="twb-work-lifecycle">
-      <div className="twb-work-lifecycle-heading"><div><h3>状态操作</h3><p>状态变更需要填写原因；完成和取消后不能回退。</p></div><WorkStatusBadge status={work.status} /></div>
+      <div className="twb-work-lifecycle-heading"><div><h3>手动调整状态</h3><p>状态变更需要填写原因；完成和取消后不能回退。</p></div></div>
       {actions.length
-        ? <div className="twb-work-transition-actions">{actions.map(next => <button key={next} className={next === 'canceled' || next === 'failed' ? 'twb-danger' : next === 'ready' || next === 'in_progress' ? 'twb-primary' : ''} onClick={() => { setTarget(next); setReason(''); setTransitionError('') }}>{transitionActionLabels[next] || `转为${transitionLabels[next]}`}</button>)}</div>
+        ? <div className="twb-work-transition-actions">{actions.map(next => <button key={next} className={next === 'canceled' || next === 'failed' ? 'twb-danger' : (next === 'ready' || next === 'in_progress') && !(work.status === 'draft' && !work.mainControl && services?.superagentWorkControl) ? 'twb-primary' : ''} onClick={() => { setTarget(next); setReason(''); setTransitionError('') }}>{transitionActionLabels[next] || `转为${transitionLabels[next]}`}</button>)}</div>
         : <p className="twb-work-no-actions">{work.status === 'completed' ? '此工作任务已完成，状态不可再次修改。' : work.status === 'canceled' ? '此工作任务已取消，状态不可再次修改。' : '当前状态没有可执行的状态动作。'}</p>}
       {work.status === 'in_progress' && <div className="twb-work-gate-note">
         <p>完成需通过计划、步骤及证据门禁，执行成功不等于工作完成。</p>

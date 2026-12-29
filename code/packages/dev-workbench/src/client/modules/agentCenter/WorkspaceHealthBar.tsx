@@ -11,10 +11,12 @@ import type { WorkspaceHealthView } from './agentCenterView.js'
  */
 export function WorkspaceHealthBar({ health }: { health: WorkspaceHealthView }): React.ReactElement {
   const workerReported = health.maxSlots > 0 || health.runningSlots > 0
+  const occupied = health.occupiedSlots
+  const waitingRecovery = occupied === undefined ? 0 : Math.max(0, occupied - health.runningSlots)
   const items: { label: string; value: string; note: string }[] = [
     { label: '项目', value: String(health.projects), note: health.failedProjects > 0 ? `${health.failedProjects} 个暂不可用` : '可访问项目' },
     { label: '需求', value: String(health.tickets), note: '已读取项目的合计' },
-    { label: '运行中', value: workerReported ? `${health.runningSlots} / ${health.maxSlots}` : `${health.runningSlots}`, note: workerReported ? '全局 Worker 槽位' : '上限未上报' },
+    { label: occupied === undefined ? '运行中' : '槽位占用', value: workerReported ? `${occupied ?? health.runningSlots} / ${health.maxSlots}` : `${health.runningSlots}`, note: occupied === undefined ? (workerReported ? '全局 Worker 槽位' : '上限未上报') : `实际运行 ${health.runningSlots} · 非运行占用 ${waitingRecovery}` },
     { label: '排队', value: String(health.queue), note: '等待 Worker 槽位' },
     { label: '待人工', value: String(health.pendingHuman), note: '待验收 / 阻塞 / 暂停' },
     { label: '待审批', value: String(health.pendingApprovals), note: '审批请求待处理' },
@@ -33,6 +35,7 @@ export function WorkspaceHealthBar({ health }: { health: WorkspaceHealthView }):
       {health.updatedAt && <span>数据更新 {time(health.updatedAt)}</span>}
       {health.failedProjects > 0 && <span className="twb-ac-warn-text">{health.failedProjects} 个项目暂不可用，未计入合计。</span>}
       {health.stale && <span className="twb-ac-warn-text">最近一次刷新失败，显示的是上次成功读取的快照。</span>}
+      {waitingRecovery > 0 && <span className="twb-ac-warn-text">{waitingRecovery} 个槽位非运行占用，等待停止确认或恢复。</span>}
       {health.workerMismatch && <span className="twb-ac-warn-text">各项目上报的 Worker 数不一致，按 Host 上报值展示，状态可能未同步。</span>}
       {!workerReported && <span className="twb-ac-warn-text">Host 未上报 Worker 槽位，上限未知；「运行中 0」不代表没有任务。</span>}
     </div>

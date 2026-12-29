@@ -449,6 +449,8 @@ export interface ProjectInitAgentContext {
   suggestedName?: string
   suggestedId?: string
   repositoryNameWithOwner?: string
+  codeSource?: 'github' | 'paste' | 'local' | 'remote-only'
+  assetSource?: 'skeleton' | 'clone' | 'local' | 'preserve'
   assetRemoteUrl?: string
   assetBranch?: string
   gitTopology?: 'single' | 'dual' | 'preserve' | 'skip'
@@ -467,6 +469,9 @@ export function buildProjectInitPrompt(context: ProjectInitAgentContext): string
   return renderClientPrompt('client.project-init.handoff', {
     ...context,
     source: String(SOURCE_LABELS[context.source]),
+    needsGoal: context.source === 'unsure' && !context.brief.trim() ? 'yes' : '',
+    codeSourceLabel: context.codeSource ? ({ github: 'GitHub 账号选择', paste: '粘贴仓库地址', local: '本地已有代码目录（不克隆）', 'remote-only': '仅登记远端地址（不克隆）' } as const)[context.codeSource] : '',
+    assetSourceLabel: context.assetSource ? ({ skeleton: '新建 workspace 骨架', clone: '另一个资产仓库', local: '复用本地已有资产目录', preserve: '已有清单只登记' } as const)[context.assetSource] : '',
     remoteBranchSuffix: context.branch ? `（分支 ${context.branch}）` : '',
     assetBranchSuffix: context.assetBranch ? `（分支 ${context.assetBranch}）` : '',
   }).join('\n')

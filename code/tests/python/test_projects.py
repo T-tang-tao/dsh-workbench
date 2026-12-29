@@ -738,3 +738,15 @@ def test_create_project_staging_collision_retries_are_bounded(workspace, monkeyp
     assert revision(workspace) == before
     assert not (workspace / "collision").exists()
     assert not list(workspace.glob(".project-*"))
+
+@pytest.mark.parametrize("content", ["", "# 留空即视为无额外gate\n"])
+def test_preview_accepts_empty_optional_quality_gates_without_rewriting(workspace, content):
+    assert create(workspace)[0] == 0
+    project = workspace / "billing/workspace"
+    manifest = yaml.safe_load((project / "TEST_PROJECT.yaml").read_text(encoding="utf-8"))
+    (project / manifest["assets"]["quality_gates"]).write_text(content, encoding="utf-8")
+    before = snapshot(project)
+    rc, value = call(workspace, "preview-project", {"path": str(project)})
+    assert rc == 0, value
+    assert value["project"]["id"] == "billing"
+    assert snapshot(project) == before

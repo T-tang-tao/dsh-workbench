@@ -91,8 +91,10 @@ export interface StopOptions {
   timeoutMs?: number
   pollMs?: number
   reason?: string
-  /** 派发时记录的 Host epoch；缺省按当前 Host（旧记录）处理。 */
+  /** 派发时记录的 Host epoch。 */
   sessionEpoch?: string
+  /** 台账恢复不得把没有派发 epoch 的历史执行当作当前宿主。 */
+  requireKnownEpoch?: boolean
 }
 
 export type StopOutcome =
@@ -298,18 +300,21 @@ export class Runtime {
       ? Math.max(1, options.pollMs)
       : this.stopPollMs
     let explicit: StopObservation | undefined
+    let cancelSettled = false
 
     try {
       const cancelPromise = Promise.resolve(controller.cancel({ sessionId })).then(value => {
+        cancelSettled = true
         if (value && typeof value === 'object' && (value as { stopped?: unknown }).stopped === true) {
           explicit = this.observeStop('stopped', 'cancel-ack')
         }
         return value
-      }).catch(() => undefined)
+      }).catch(() => { cancelSettled = true })
       // 不等待 cancel：它可能挂在一个正在运行的回合上。
       void cancelPromise
     } catch {
       // cancel 同步抛错只是失败证据；后续观察仍可能给出确定结论。
+      cancelSettled = true
     }
 
     const canInspect = typeof controller.inspect === 'function'
@@ -324,23 +329,30 @@ export class Runtime {
       if (explicit) return { kind: 'confirmed', observation: explicit }
 
       let observed: StopObservation | undefined
+      let agent: AgentHandle | undefined
       if (canInspect) {
         try {
           const info = await controller.inspect!(sessionId)
-          observed = this.mapInspect(info, options.sessionEpoch)
+          observed = this.mapInspect(info, options.sessionEpoch, options.requireKnownEpoch)
         } catch (error) {
           return { kind: 'failed', error: reasonOf(error), ...(last ? { observation: last } : {}) }
         }
       }
       if (!observed || observed.state === 'unknown') {
-        const byAgent = this.inspectAgent(sessionId, options.sessionEpoch)
+        agent = this.services.agents?.get(sessionId)
+        const byAgent = this.inspectAgent(agent, options.sessionEpoch, options.requireKnownEpoch)
         if (byAgent.state !== 'unknown' || !observed) observed = byAgent
       }
       if (observed) {
         last = observed
-        if (observed.state === 'stopped' || observed.state === 'absent') {
+        if (observed.state === 'stopped') {
           return { kind: 'confirmed', observation: observed }
         }
+      }
+      // 无跨 epoch 观测器，cancel 已结束且当前进程没有该 Agent：
+      // 继续轮询本地注册表无法证明旧执行停止。保持 unknown 和槽位隔离。
+      if (!canInspect && cancelSettled && !agent && !this.sameEpoch(options.sessionEpoch, undefined, options.requireKnownEpoch)) {
+        return { kind: 'timeout', ...(last ? { observation: last } : {}) }
       }
       if (Date.now() >= deadline) {
         return { kind: 'timeout', ...(last ? { observation: last } : {}) }
@@ -352,10 +364,11 @@ export class Runtime {
   private mapInspect(
     info: { state: StopObservationState; status?: string; epoch?: string },
     sessionEpoch?: string,
+    requireKnownEpoch = false,
   ): StopObservation {
     if (info.state === 'stopped') return this.observeStop('stopped', 'session-controller', info.status)
     if (info.state === 'absent') {
-      return this.observeStop(this.sameEpoch(sessionEpoch, info.epoch) ? 'stopped' : 'unknown', 'session-controller', info.status)
+      return this.observeStop(this.sameEpoch(sessionEpoch, info.epoch, requireKnownEpoch) ? 'stopped' : 'unknown', 'session-controller', info.status)
     }
     if (info.state === 'running' || info.state === 'stopping') {
       return this.observeStop(info.state, 'session-controller', info.status)
@@ -363,10 +376,9 @@ export class Runtime {
     return this.observeStop('unknown', 'session-controller', info.status)
   }
 
-  private inspectAgent(sessionId: string, sessionEpoch?: string): StopObservation {
-    const agent = this.services.agents?.get(sessionId)
+  private inspectAgent(agent: AgentHandle | undefined, sessionEpoch?: string, requireKnownEpoch = false): StopObservation {
     if (!agent) {
-      return this.observeStop(this.sameEpoch(sessionEpoch) ? 'stopped' : 'unknown', 'agents')
+      return this.observeStop(this.sameEpoch(sessionEpoch, undefined, requireKnownEpoch) ? 'stopped' : 'unknown', 'agents')
     }
     const status = typeof agent.status === 'string' ? agent.status : undefined
     if (status && ['running', 'waiting', 'starting'].includes(status)) {
@@ -374,15 +386,16 @@ export class Runtime {
     }
     if (status && ['idle', 'ended', 'stopped', 'failed', 'cancelled'].includes(status)) {
       // idle 被接受的前提是授权已经撤销：Agent 即使还在，也无法再产生写入。
-      return this.observeStop('stopped', 'agents', status)
+      return this.observeStop(this.sameEpoch(sessionEpoch, undefined, requireKnownEpoch) ? 'stopped' : 'unknown', 'agents', status)
     }
     return this.observeStop('unknown', 'agents', status)
   }
 
-  private sameEpoch(sessionEpoch?: string, observedEpoch?: string): boolean {
+  private sameEpoch(sessionEpoch?: string, observedEpoch?: string, requireKnownEpoch = false): boolean {
     if (this.sessionsProcessScoped) return true
-    const known = observedEpoch ?? sessionEpoch
-    return !known || known === this.hostEpoch
+    if (observedEpoch && observedEpoch !== this.hostEpoch) return false
+    // 观测发生在新宿主不等于旧派发也属于新宿主。
+    return sessionEpoch ? sessionEpoch === this.hostEpoch : !requireKnownEpoch
   }
 
   private observeStop(

@@ -842,7 +842,33 @@ export interface RunCenterWorkflowMetrics {
   medianLeadTimeMs?: number
   assessments?: RunCenterAssessmentMetrics
 }
+export type WorkerSlotBlockingCode = 'ACTIVE' | 'STOP_PENDING' | 'RUNTIME_UNKNOWN' | 'CROSS_EPOCH_RUNTIME_UNKNOWN' | 'MISSING_SESSION'
+export interface WorkerSlotBlocker {
+  key: string
+  projectId?: string
+  ticketId?: string
+  title?: string
+  ticketStatus?: TicketStatus
+  assignmentId?: string
+  sessionId?: string
+  blockingCode: WorkerSlotBlockingCode
+  canRetryStop: boolean
+}
+export interface GlobalWorkerSlots {
+  occupied: number
+  active: number
+  limit: number
+  blockers: WorkerSlotBlocker[]
+}
+export interface RetryStopInput { projectId: string; ticketId: string; assignmentId: string; sessionId: string }
+export interface RetryStopResult {
+  state: 'confirmed' | 'quarantined'
+  slotReleased: boolean
+  cleanupPending?: boolean
+  blockingCode?: WorkerSlotBlockingCode
+}
 export interface RunCenterView {
+  globalSlots?: GlobalWorkerSlots
   project: ProjectOption
   runs: RunCenterRunView[]
   events: EventView[]
@@ -1096,7 +1122,7 @@ export interface BoardView {
   tickets: BoardTicketView[]
   stats: BoardStats
   /** 系统健康：只报需要人看的量，不把正常状态塞进面板。 */
-  health?: { workers: number; maxWorkers: number; queue: number; effectsPending: number; effectsFailed: number }
+  health?: { workers: number; occupiedWorkers?: number; maxWorkers: number; queue: number; effectsPending: number; effectsFailed: number }
   orchestratorSessionId: string
   revision: number
   updatedAt: string

@@ -32,6 +32,9 @@ it.skipIf(!browser)('keeps editor and horizontally scrollable lists inside a nar
             <div class="twb-project-menu-panel"><button>新建 / 接入项目</button></div>
           </div></div>
         </div>
+        <div class="twb-prototype-overview-toolbar"><div class="twb-overview-refresh">
+          <details class="twb-more" open><summary>More</summary><div class="twb-more-menu"><button>New project</button></div></details>
+        </div></div>
         <section class="twb-card twb-scenario-composition">
           <div class="twb-section-head"><h2>场景组合</h2></div>
           <div class="twb-config-body"><label class="twb-config-scope">配置范围<select><option>当前项目</option></select></label>
@@ -73,9 +76,12 @@ it.skipIf(!browser)('keeps editor and horizontally scrollable lists inside a nar
         menuCanEscapeToolbar: getComputedStyle(page.querySelector('.twb-section-meta')).overflowY === 'visible'
           && box('.twb-project-menu-panel').bottom > box('.twb-section-meta').bottom
           && box('.twb-project-menu-panel').right <= page.getBoundingClientRect().right,
-        sectionMenuAnchored: Math.abs(box('.twb-more-menu').right - box('.twb-more > summary').right) <= 2
-          && box('.twb-more-menu').top - box('.twb-more > summary').bottom >= 0
-          && box('.twb-more-menu').top - box('.twb-more > summary').bottom <= 10,
+        overviewMenuAnchored: Math.abs(box('.twb-prototype-overview-toolbar .twb-more-menu').right - box('.twb-prototype-overview-toolbar summary').right) <= 2
+          && box('.twb-prototype-overview-toolbar .twb-more-menu').top - box('.twb-prototype-overview-toolbar summary').bottom >= 0
+          && box('.twb-prototype-overview-toolbar .twb-more-menu').top - box('.twb-prototype-overview-toolbar summary').bottom <= 10,
+        sectionMenuAnchored: Math.abs(box('.twb-section-head .twb-more-menu').right - box('.twb-section-head .twb-more > summary').right) <= 2
+          && box('.twb-section-head .twb-more-menu').top - box('.twb-section-head .twb-more > summary').bottom >= 0
+          && box('.twb-section-head .twb-more-menu').top - box('.twb-section-head .twb-more > summary').bottom <= 10,
         proposalFooterVisible: box('.twb-proposal-revise-dialog .twb-project-actions').bottom <= box('.twb-proposal-revise-dialog').bottom
           && page.querySelector('.twb-proposal-revise-dialog .twb-project-dialog-body').scrollHeight > page.querySelector('.twb-proposal-revise-dialog .twb-project-dialog-body').clientHeight,
         settingsInset: box('.twb-config-scope').left - box('.twb-scenario-composition').left >= 12,
@@ -102,11 +108,12 @@ it.skipIf(!browser)('keeps editor and horizontally scrollable lists inside a nar
   expect(wide.environmentStacked).toBe(false)
   expect(wide.menuCanEscapeToolbar).toBe(true)
   expect(wide.sectionMenuAnchored).toBe(true)
+  expect(wide.overviewMenuAnchored).toBe(true)
   expect(wide.proposalFooterVisible).toBe(true)
   expect(wide.digestRows).toBe(1)
   expect([wide.settingsInset, wide.settingsGroupsSpaced, wide.settingsFits]).toEqual([true, true, true])
   expect(narrow).toEqual({
-    environmentStacked: true, menuCanEscapeToolbar: true, sectionMenuAnchored: true, proposalFooterVisible: true, settingsInset: true, settingsGroupsSpaced: true, settingsFits: true, tableFits: true, tableScrolls: true, digestRows: 3, editorContainsInputs: true, dependencyIsInline: true,
+    environmentStacked: true, menuCanEscapeToolbar: true, sectionMenuAnchored: true, overviewMenuAnchored: true, proposalFooterVisible: true, settingsInset: true, settingsGroupsSpaced: true, settingsFits: true, tableFits: true, tableScrolls: true, digestRows: 3, editorContainsInputs: true, dependencyIsInline: true,
   })
 }, 25_000)
 

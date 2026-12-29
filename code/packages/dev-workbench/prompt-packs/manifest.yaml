@@ -1,9 +1,9 @@
 pack: worker
-version: 5
+version: 6
 budget: 16000
 fragments:
   - id: agent.preset.project-init
-    version: 1
+    version: 2
     type: agent
     appliesTo:
       preset: project-init

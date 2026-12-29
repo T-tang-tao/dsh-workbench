@@ -264,6 +264,7 @@ export function nextActionFor(
         detail: [...context.missing, ...context.stale].join('；') || flow,
       }
     }
+    if (ticket.queuedAt) return { kind: 'wait', label: '等待执行槽位', detail: '任务已排队，槽位释放后自动派发，无需重复启动。' }
     return { kind: 'start', label: `开始${stage}`, detail: flow }
   }
   if (ticket.status === 'CREATED') return { kind: 'wait', label: '补充计划后再启动', detail: flow }

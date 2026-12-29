@@ -211,6 +211,13 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     expect(prompts).toEqual([]); expect(cancelled).toEqual([])
   })
 
+  it('reports quarantined terminal assignments as occupied global slots without claiming active workers', async () => {
+    await store.putTicket(ticketOf('SA-OLD', { status: 'CANCELLED' }))
+    await store.putAssignment({ ...assignmentOf('SA-OLD','asg-old','session-old'), status: 'ENDED', stop: { state: 'quarantined', requestedAt: NOW, reason: 'unknown stop', requestedBy: 'recovery' } })
+    await store.putTicket(ticketOf('SA-NEW', { queuedAt: NOW }))
+    expect((await service.board('demo')).health).toMatchObject({ workers: 0, occupiedWorkers: 1, maxWorkers: 1, queue: 1 })
+    expect(prompts).toEqual([])
+  })
   it('READY 未排队时等启动，排队后等槽位', async () => {
     await store.putTicket(ticketOf('SA-WAIT'))
     expect(service.ticket('SA-WAIT').ticket.waitingOn).toBe('start')

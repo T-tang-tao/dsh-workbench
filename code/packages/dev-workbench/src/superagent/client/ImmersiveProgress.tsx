@@ -11,11 +11,16 @@ import { resolveWorkSession, type WorkSessionDetail } from './immersiveWorkSessi
 import { resolveWorkerEvidence, workSessionDirectory, type WorkerEvidenceSource, type WorkSessionDirectorySource, type DirectoryFilter } from './readonlyEvidence.js'
 import { resolveAcceptanceEvidence } from './TaskResultSummary.js'
 import { redactEvidenceText } from '../../shared/evidence-redaction.js'
+import { workDisplayHeading } from '../../client/workTitle.js'
+import type { SuperagentSnapshot } from './store.js'
+
+const noBoardSubscribe = () => () => undefined
+const noBoardSnapshot = (): SuperagentSnapshot | undefined => undefined
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotScopeTargetMap { session: SessionReference }
   interface SlotMap {
-    'workbench.mode.progress': { kind: 'single'; scope: 'root'; owner: { manageWork: () => void; openProjects: () => void; openWorkEntry: (projectId: string) => void; initializations: ReactNode } }
+    'workbench.mode.progress': { kind: 'single'; scope: 'root'; owner: { manageWork: (workId?: string, projectId?: string) => void; openProjects: () => void; openWorkEntry: (projectId: string) => void; initialProjectId?: string; workspaceProjectId?: string; rememberWorkspaceProject?: (id: string) => void; consumeInitialProject: (id: string) => void; initializations: ReactNode } }
     'workbench.mode.session': { kind: 'single'; scope: 'session' }
   }
 }
@@ -37,9 +42,13 @@ type Props = {
   rememberProject: (id: string) => void
   preferredWork: () => string
   rememberWork: (workId: string) => void
-  manageWork: () => void
+  manageWork: (workId?: string, projectId?: string) => void
   openProjects: () => void
   openWorkEntry: (projectId: string) => void
+  initialProjectId?: string
+  workspaceProjectId?: string
+  rememberWorkspaceProject?: (id: string) => void
+  consumeInitialProject?: (id: string) => void
   initializations?: ReactNode
 }
 
@@ -159,12 +168,14 @@ function AcceptanceRecord({ source, controllerSessionId, acId }: { source: Worke
 }
 
 export function ImmersiveProgress(props: Props) {
-  const [workId, setWorkId] = useState(props.preferredWork)
-  const [mobileList, setMobileList] = useState(() => !props.preferredWork())
+  const [workId, setWorkId] = useState(() => props.initialProjectId || (props.workspaceProjectId && props.workspaceProjectId !== props.preferredProject()) ? '' : props.preferredWork())
+  const [mobileList, setMobileList] = useState(() => !workId)
   const [workspace, setWorkspace] = useState<{ projects: ProjectOption[]; selected?: string }>()
-  const [requestedProject, setRequestedProject] = useState(props.preferredProject)
+  const [requestedProject, setRequestedProject] = useState(() => props.initialProjectId || props.workspaceProjectId || props.preferredProject())
   const [workspaceError, setWorkspaceError] = useState(false)
-  const projectId = scopedProjectId(workspace?.projects ?? [], requestedProject, workspace?.selected)
+  const [workspaceAttempt, setWorkspaceAttempt] = useState(0)
+  const handoffMissing = !!workspace && !!props.initialProjectId && !workspace.projects.some(project => project.id === props.initialProjectId)
+  const projectId = handoffMissing ? '' : scopedProjectId(workspace?.projects ?? [], requestedProject, workspace?.selected)
   const [query, setQuery] = useState('')
   const term = query.trim()
   const key = JSON.stringify([projectId, term])
@@ -174,7 +185,7 @@ export function ImmersiveProgress(props: Props) {
   const rows = visibleList?.rows ?? []
   const [ticketsView, setTicketsView] = useState<{ projectId: string; tickets: TicketView[] | null }>()
   const ticketsReady = ticketsView?.projectId === projectId
-  const tickets = ticketsReady ? ticketsView.tickets : null
+  const initialTickets = ticketsReady ? ticketsView.tickets : null
   const [detail, setDetail] = useState<{ projectId: string; workId: string; work?: Work }>()
   const current = detail?.projectId === projectId && detail.workId === workId ? detail : undefined
   const selected = current?.work ? workId : ''
@@ -182,16 +193,35 @@ export function ImmersiveProgress(props: Props) {
   const [controllerRequest, setControllerRequest] = useState<WorkSessionDetail | null>(null)
   const [controllerScopeNotice, setControllerScopeNotice] = useState<WorkSessionDetail | null>(null)
   const [directorySource, setDirectorySource] = useState<{ workId: string; source: WorkSessionDirectorySource }>()
+  // The scoped board receives Host updates after creating or advancing a Ticket.
+  // Keep the selected Work projection on that same verified project snapshot;
+  // the initial list is only the fallback before the board is mounted.
+  const currentBoardSource = directorySource?.workId === selected ? directorySource.source : undefined
+  const boardSnapshot = useSyncExternalStore(currentBoardSource?.subscribe ?? noBoardSubscribe, currentBoardSource?.snapshot ?? noBoardSnapshot, noBoardSnapshot)
+  const boardTickets = boardSnapshot?.projectId === projectId && boardSnapshot.board?.project.id === projectId
+    && !boardSnapshot.error && boardSnapshot.tickets.every(ticket => ticket.projectId === projectId) ? boardSnapshot.tickets : undefined
+  const tickets = boardTickets ?? initialTickets
   const [selectedEvidence, setSelectedEvidence] = useState<{ workId: string; source: WorkerEvidenceSource; acId: string } | null>(null)
   const [retry, setRetry] = useState(0)
   const retryCurrent = () => { setDetail(undefined); setTicketsView(undefined); setWorker(null); setControllerRequest(null); setSelectedEvidence(null); setRetry(value => value + 1) }
   useEffect(() => {
     let active = true
+    setWorkspaceError(false)
     void props.readWorkspace().then(result => {
-      if (active) setWorkspace({ projects: result.projects, selected: result.selectedProjectId })
+      if (active) {
+        setWorkspace({ projects: result.projects, selected: result.selectedProjectId })
+        // Consume the initialization handoff once, only after the authoritative registry confirms it.
+        if (props.initialProjectId) {
+          if (result.projects.some(project => project.id === props.initialProjectId)) {
+            props.rememberProject(props.initialProjectId)
+            props.rememberWork('')
+            props.consumeInitialProject?.(props.initialProjectId)
+          }
+        }
+      }
     }, () => { if (active) setWorkspaceError(true) })
     return () => { active = false }
-  }, [props.readWorkspace])
+  }, [props.readWorkspace, workspaceAttempt])
   useEffect(() => {
     if (!projectId) return
     let active = true
@@ -239,7 +269,7 @@ export function ImmersiveProgress(props: Props) {
   const stateOf = (work: Work) => progressWorkState(work.workId, tickets, work.status)
   const labelOf = (work: Work) => {
     const states = tickets?.filter(ticket => ticket.links.some(link => link.kind === 'work' && link.id === work.workId)).map(ticket => STATUS_LABEL[ticket.status] || '未知')
-    return WORK_STATUS_LABELS[work.status] + (states?.length ? ' · 执行单：' + [...new Set(states)].join('、') : '')
+    return states?.length ? '执行单：' + [...new Set(states)].join('、') : WORK_STATUS_LABELS[work.status]
   }
   const selectedState = current?.work && stateOf(current.work)
   const isDraft = selectedState === 'draft'
@@ -305,10 +335,11 @@ export function ImmersiveProgress(props: Props) {
   const [mobileChat, setMobileChat] = useState(false)
   useEffect(() => { if (!controller) setMobileChat(false) }, [controller])
   const changeProject = (id: string) => {
-    props.rememberProject(id); setRequestedProject(id); setQuery(''); setRequest({}); setWorkId(''); setDetail(undefined); setWorker(null); setControllerRequest(null); setControllerScopeNotice(null); setSelectedEvidence(null); setDirectorySource(undefined); setMobileList(true); setMobileChat(false); props.rememberWork('')
+    props.rememberProject(id); props.rememberWorkspaceProject?.(id); setRequestedProject(id); setQuery(''); setRequest({}); setWorkId(''); setDetail(undefined); setWorker(null); setControllerRequest(null); setControllerScopeNotice(null); setSelectedEvidence(null); setDirectorySource(undefined); setMobileList(true); setMobileChat(false); props.rememberWork('')
   }
   // Never interpret an unknown/missing scope or a filtered/partial list as a
   // verified empty queue. No unscoped query, model dispatch or stale retention.
+  if (handoffMissing) return <section className="twb-progress twb-progress-entry" aria-label="项目推进"><section className="twb-progress-entry-main" role="status"><h2>新项目列表尚未同步</h2><p>初始化已经登记成功，正在等待项目列表刷新，暂不显示旧项目。</p><button type="button" className="twb-primary" onClick={() => setWorkspaceAttempt(value => value + 1)}>重新读取项目列表</button></section></section>
   const noProject = !!workspace && !projectId && !workspaceError
   const noWork = !!workspace && !!projectId && !workspaceError && !term && !!visibleList
     && !visibleList.loading && !visibleList.error && !visibleList.cursor && !rows.length && !current?.work
@@ -324,7 +355,7 @@ export function ImmersiveProgress(props: Props) {
         <div className="twb-progress-entry-actions">
           {noProject ? <button type="button" className="twb-progress-entry-primary" onClick={props.openProjects}>新建或接入项目</button>
             : <button type="button" className="twb-progress-entry-primary" onClick={() => props.openWorkEntry(projectId)}>提出工作目标</button>}
-          <button type="button" onClick={props.manageWork}>查看全部工作</button>
+          <button type="button" onClick={() => props.manageWork(undefined, projectId)}>查看全部工作</button>
         </div>
       </section>
       <aside className="twb-progress-list" aria-label="初始化历史">{props.initializations}</aside>
@@ -333,7 +364,7 @@ export function ImmersiveProgress(props: Props) {
   return <section ref={surfaceRef} className="twb-progress" aria-label="项目推进" data-pane={mobileList ? 'list' : mobileChat && controller ? 'chat' : 'board'}>
     <div className="twb-progress-context">
       <strong>{workspace?.projects.find(project => project.id === projectId)?.name || projectId || '未选择项目'}</strong>
-      {selected && <span>{rows.find(item => item.workId === selected)?.title || selected}</span>}
+      {selected && <span title={current?.work?.title || selected}>{current?.work ? workDisplayHeading(current.work.title, current.work.goal || current.work.title).title : rows.find(item => item.workId === selected)?.title || selected}</span>}
       <div className="twb-switcher" role="group" aria-label="推进视图">
         <button type="button" className="twb-progress-list-switch" aria-pressed={mobileList} onClick={() => { setMobileList(true); setMobileChat(false) }}>工作列表</button>
         <button type="button" aria-pressed={!mobileList && !mobileChat} disabled={!workId} onClick={() => { setMobileList(false); setMobileChat(false) }}>流程看板</button>
@@ -341,7 +372,7 @@ export function ImmersiveProgress(props: Props) {
       </div>
     </div>
     <aside className="twb-progress-list" aria-label="按项目查看工作">
-      <header><h2>项目推进</h2><button type="button" onClick={props.manageWork}>管理工作</button></header>
+      <header><h2>项目推进</h2><button type="button" onClick={() => props.manageWork(undefined, projectId)}>管理工作</button></header>
       {workspace && <select aria-label="当前项目" value={projectId} disabled={!workspace.projects.length} onChange={event => changeProject(event.target.value)}>
         {!workspace.projects.length && <option value="">暂无项目</option>}
         {workspace.projects.map(project => <option value={project.id} key={project.id}>{project.name}</option>)}
@@ -389,7 +420,8 @@ export function ImmersiveProgress(props: Props) {
         setMobileChat(true)
       }, source => {
         setDirectorySource(current => source ? { workId: selected, source } : current?.workId === selected ? undefined : current)
-      }) : <p role="status">{!workId ? '选择工作，查看流程与主控对话。' : !current || !ticketsReady ? '正在读取当前工作…' : selectedState === 'history' ? '历史工作，可在「管理工作」查看结果。' : '未绑定主控，可在「管理工作」中交给主控。'}</p>}
+      }) : !selected || !current?.work || !ticketsReady ? <p role="status">{!workId ? '选择工作，查看流程与主控对话。' : '正在读取当前工作…'}</p>
+        : <section className="twb-card"><p>{selectedState === 'history' ? '查看这项工作的已保存成果和验收记录。' : '未绑定主控。打开这项工作，核对目标后交给主控。'}</p><button type="button" className="twb-primary" onClick={() => props.manageWork(selected, projectId)}>打开当前工作详情</button></section>}
     </div>
     {controller && <aside className="twb-progress-chat" aria-label={viewingWorker ? '执行记录' : '当前工作证据与会话'} onKeyDown={event => {
       if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing && (conversation || activeEvidence)) {

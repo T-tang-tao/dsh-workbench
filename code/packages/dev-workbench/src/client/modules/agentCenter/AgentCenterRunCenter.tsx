@@ -1,7 +1,8 @@
 import { redactEvidenceText } from '../../../shared/evidence-redaction.js'
 import React, { useEffect, useMemo, useState } from 'react'
 import { RefreshCw, RotateCcw, Square } from 'lucide-react'
-import type { ProjectOption, RunCenterRunView, RunCenterView } from '../../../superagent/shared/api.js'
+import type { ProjectOption, RunCenterRunView, RunCenterView, RetryStopInput, RetryStopResult } from '../../../superagent/shared/api.js'
+import { WorkerSlotStatus } from '../../../superagent/client/WorkerSlotStatus.tsx'
 import { historicalRunLabel, matchesRunFilter } from '../../../superagent/shared/run-center-filters.js'
 import { STAGE_LABEL, STATUS_LABEL, WAITING_ON_LABEL, time } from '../../../superagent/client/labels.js'
 import {
@@ -20,7 +21,7 @@ const SEVERITY_TONE: Record<string, string> = { error: 'is-error', warning: 'is-
  * 统计与筛选共用 Host 口径，历史分派只读；
  * 动作取消/恢复复用 Ticket 动作，新会话重试走 retry(new-session)；诊断只在这里展示，不塞回 Pod。
  */
-export function AgentCenterRunCenter({ projects, projectId, projectName, hideProjectPicker, view, loading, error, actionError, busy, onSelectProject, onRefresh, onAction, onRetry, onOpenTicket, onDismissActionError }: {
+export function AgentCenterRunCenter({ projects, projectId, projectName, hideProjectPicker, view, loading, error, actionError, busy, onSelectProject, onRefresh, onAction, onRetry, onRetryStop, onOpenTicket, onDismissActionError }: {
   projects: ProjectOption[]
   projectId?: string
   projectName?: string
@@ -34,6 +35,7 @@ export function AgentCenterRunCenter({ projects, projectId, projectName, hidePro
   onRefresh: () => void
   onAction: (run: RunCenterRunView, kind: 'cancel' | 'resume') => void
   onRetry: (run: RunCenterRunView) => void
+  onRetryStop?: (input: RetryStopInput) => Promise<RetryStopResult>
   onOpenTicket: (ticketId: string) => void
   onDismissActionError?: () => void
 }): React.ReactElement {
@@ -97,6 +99,7 @@ export function AgentCenterRunCenter({ projects, projectId, projectName, hidePro
           <span className="twb-ac-muted" aria-label="诊断聚合">诊断 错误 {diagnostics.error} · 警告 {diagnostics.warning} · 提示 {diagnostics.info}</span>
         </div>
 
+        {view.globalSlots && <WorkerSlotStatus slots={view.globalSlots} onRetry={onRetryStop} />}
         {runs.length === 0
           ? <EmptyBlock title="当前筛选没有运行记录" detail="空列表与读取失败分开显示；可切换筛选或刷新。" action={<button type="button" onClick={onRefresh}>刷新</button>} />
           : <div className="twb-ac-run-list">{runs.map(run => <RunRow

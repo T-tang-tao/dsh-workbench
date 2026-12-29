@@ -11,7 +11,7 @@ import type {} from '../shared/errors.ts'
 import { DecisionRejection } from './human-decision.ts'
 import type {
   AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, ScenarioSourceOption, ScenarioTicketPreview,
-  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDecisionContext, TicketDecisionInputV2, TicketDecisionResponse, TicketDetailView, SessionToolAuditView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, WorkKickoffInput, WorkKickoffReceipt, WorkControlView, WorkControlBindResult, WorkScenarioDraft, VersionHandoffInput,
+  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDecisionContext, TicketDecisionInputV2, TicketDecisionResponse, TicketDetailView, SessionToolAuditView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, RetryStopInput, RetryStopResult, WorkKickoffInput, WorkKickoffReceipt, WorkControlView, WorkControlBindResult, WorkScenarioDraft, VersionHandoffInput,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
 import { ChangeBus } from './events.ts'
@@ -574,6 +574,11 @@ export class Superagent extends TypertRemoteService {
   @Remote('runCenter')
   async runCenter(projectId: string): Promise<RunCenterView> {
     return this.run(async () => this.service!.runCenter(projectId))
+  }
+
+  @Remote('retryStop')
+  async retryStop(input: RetryStopInput): Promise<RetryStopResult> {
+    return this.runOwner(() => this.service!.retryStop(input, () => this.assertOwnerRemote('retryStop')), 'retryStop')
   }
 
   @Remote('migrationCheck')

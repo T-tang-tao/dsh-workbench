@@ -215,7 +215,7 @@ describe('worker pilot uses the shipped pack', () => {
 
     expect(result.text).toContain('Ticket：SA-1')
     expect(result.trace.pack).toBe('worker')
-    expect(result.trace.packVersion).toBe(5)
+    expect(result.trace.packVersion).toBe(6)
     expect(result.trace.pluginVersion).toMatch(/^\d+\.\d+\.\d+/)
     expect(result.trace.composedHash).toBe(hashPromptText(result.text))
     expect(result.trace.teamRules).toEqual({ revision: 0, hash: hashPromptText('团队规则：\n- 只验证版本追溯。') })
@@ -322,7 +322,7 @@ describe('worker pilot uses the shipped pack', () => {
     const packageUrl = new URL('../../package.json', import.meta.url)
     const patch = readFileSync(new URL('../../cordis.patch.yml', import.meta.url), 'utf8')
     const expected = {
-      'project-init': 'a5571daf99eefbee263fe8e35f0197c63453795a1c1ec6003cccce86a656ceb0',
+      'project-init': '45e0939a057c7dcdc2eb3741791596c7799dcaabed449d11cea11b1ff66e6ae6',
       'requirement-engineer': '97bd732b97a3d0f2eaa8b2f437be0fd236d6993c8a2bddb40e7acaf672830b01',
       'development-engineer': 'c20b88571f950e3d02a69406ea951f3cfa751c94ec72a7aeced3fecdfabb6a4c',
       'dev-workbench': '04127ad4c32aa6d77b2118e0304317fa04d4ac9328d6b164b5cfff37c83d5b13',
@@ -341,7 +341,7 @@ describe('worker pilot uses the shipped pack', () => {
       const fragment = composePrompt({ ids: [`agent.preset.${id}`] })
       expect(fragment.text).toBe(raw.trimEnd())
       expect(fragment.text).toContain('{{model}}')
-      expect(fragment.trace.fragments[0]).toMatchObject({ id: `agent.preset.${id}`, version: id === 'code-reviewer' ? 3 : 1 })
+      expect(fragment.trace.fragments[0]).toMatchObject({ id: `agent.preset.${id}`, version: id === 'code-reviewer' ? 3 : id === 'project-init' ? 2 : 1 })
     }
   })
 

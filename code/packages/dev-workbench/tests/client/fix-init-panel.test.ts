@@ -68,6 +68,15 @@ const prepared = (overrides: Partial<ProjectInitProgress> = {}): ProjectInitProg
 })
 
 describe('项目初始化草稿面板（修复阶段）', () => {
+  it('does not call a blocked plan ready for initialization', async () => {
+    const plan = planOf({ blockingIssues: ['项目资产格式不符合要求'] })
+    const html = await renderPanel(prepared({ plan }))
+    expect(html).toContain('待解决阻塞项')
+    expect(html).toContain('方案存在阻塞项，解决后才能初始化。')
+    expect(html).not.toContain('方案已就绪，确认后才会创建或修改项目文件。')
+    expect(html).toMatch(/aria-label="确认并初始化"[^>]*disabled/)
+  })
+
   it('不再提供业务需求编辑区，改为说明台账保持空骨架', async () => {
     const html = await renderPanel(prepared())
     // FB-20261031-002：初始化只做工程事务，面板不能引导用户写业务需求。

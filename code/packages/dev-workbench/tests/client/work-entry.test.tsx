@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { ModuleProps } from '../../src/client/ui.js'
 import { openAllWorks, openWorkDetail } from '../../src/client/modules/Home.js'
+import { WORK_LIST_TARGET, resolveWorkCenterOpenTarget } from '../../src/client/workCenterPrefs.js'
 import { WorkEntry } from '../../src/client/modules/WorkEntry.js'
 import { openProjectArtifact } from '../../src/client/modules/ProjectWork.js'
 
@@ -72,7 +73,8 @@ describe('Home 工作详情导航', () => {
     const navigate = vi.fn()
     openAllWorks(p.store, navigate)
     const store = p.store as unknown as { setViewFilter: ReturnType<typeof vi.fn> }
-    expect(store.setViewFilter).toHaveBeenCalledWith('work-center', { query: '' })
+    expect(store.setViewFilter).toHaveBeenCalledWith('work-center', { query: WORK_LIST_TARGET, module: '' })
+    expect(resolveWorkCenterOpenTarget(WORK_LIST_TARGET, 'previous-work')).toBe('')
     expect(navigate).toHaveBeenCalledWith('work-center')
   })
 })
