@@ -371,13 +371,17 @@ describe('startup recovery verifies running executions', () => {
     const current=(await service.runCenter('demo')).globalSlots
     expect(current).toMatchObject({occupied:1,active:0,blockers:[{projectId:'demo',ticketId:'SA-R23',assignmentId:'asg-SA-R23',sessionId:'sess-r23',blockingCode:'CROSS_EPOCH_RUNTIME_UNKNOWN',canRetryStop:true}]})
     const input={projectId:'demo',ticketId:'SA-R23',assignmentId:'asg-SA-R23',sessionId:'sess-r23'}
-    await expect(service.retryStop({...input,ticketId:'SA-other'})).rejects.toThrow()
+    const owner=()=>undefined
+    await expect(service.retryStop(input,()=>{throw Error('owner required')})).rejects.toThrow('owner required')
+    let guardChecks=0
+    await expect(service.retryStop(input,()=>{if(++guardChecks===2)throw Error('owner changed')})).rejects.toThrow('owner changed')
+    await expect(service.retryStop({...input,ticketId:'SA-other'},owner)).rejects.toThrow()
     expect(stopCalls).toHaveLength(1)
-    const first=await service.retryStop(input)
+    const first=await service.retryStop(input,owner)
     expect(first).toMatchObject({state:'quarantined',slotReleased:false,blockingCode:'CROSS_EPOCH_RUNTIME_UNKNOWN'})
     expect(store.isolation('iso-SA-R23-sess-r23')?.status).toBe('leased')
     stoppedNow=true
-    const [a,c]=await Promise.all([service.retryStop(input),service.retryStop(input)])
+    const [a,c]=await Promise.all([service.retryStop(input,owner),service.retryStop(input,owner)])
     expect(a).toMatchObject({state:'confirmed',slotReleased:true})
     expect(c).toMatchObject({state:'confirmed',slotReleased:true})
     expect(stopCalls).toHaveLength(3)

@@ -4730,8 +4730,10 @@ export class SuperagentService {
   private occupiedWorkers(): number { return this.globalWorkerSlots().occupied }
 
   /** Owner-only recovery: recheck the exact historical execution, never release by assertion. */
-  async retryStop(input: RetryStopInput): Promise<RetryStopResult> {
-    this.verifyDecisionOwner()
+  async retryStop(input: RetryStopInput, assertInvocationOwner: () => void): Promise<RetryStopResult> {
+    // The guard must be captured from the currently rebound Remote invocation.
+    // The service's construction-time context does not carry the Typert peer.
+    assertInvocationOwner()
     const ticket = this.store.ticket(input.ticketId)
     const assignment = this.store.assignment(input.assignmentId)
     const session = this.store.session(input.sessionId)
@@ -4750,7 +4752,7 @@ export class SuperagentService {
       throw new Error('当前执行没有可安全重试的历史停止记录')
     }
     // No asynchronous gap before rechecking principal and revoking old write authority.
-    this.verifyDecisionOwner()
+    assertInvocationOwner()
     this.deps.policy.unregister(session.sessionId)
     const result = await this.stops.stop({ ...input, reason: '人工重试停止核验', requestedBy: 'manual', retry: true, requireConfirmation: true })
     const remaining=this.globalWorkerSlots().blockers.find(row => row.sessionId === session.sessionId)

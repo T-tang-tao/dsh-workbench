@@ -578,7 +578,7 @@ export class Superagent extends TypertRemoteService {
 
   @Remote('retryStop')
   async retryStop(input: RetryStopInput): Promise<RetryStopResult> {
-    return this.runOwner(() => this.service!.retryStop(input), 'retryStop')
+    return this.runOwner(() => this.service!.retryStop(input, () => this.assertOwnerRemote('retryStop')), 'retryStop')
   }
 
   @Remote('migrationCheck')

@@ -22,7 +22,7 @@ const operations = [
 ] as const
 const retryStopInput = {projectId:'P',ticketId:'T-1',assignmentId:'A',sessionId:'S'}
 const ownerOperations = [
-  ['retryStop', (host: Superagent) => host.retryStop(retryStopInput), [retryStopInput]],
+  ['retryStop', (host: Superagent) => host.retryStop(retryStopInput), [retryStopInput, expect.any(Function)]],
   ['decideApprovalV2', (host: Superagent) => host.decideApprovalV2('T-1', 'A', true, 'once', 'req'), ['T-1', 'A', true, 'once', 'req']],
   ['grantMandate', (host: Superagent) => host.grantMandate('T-1', 'bash', 'once', 'fake'), ['T-1', 'bash', 'once', 'owner']],
   ['ticketDecisionContext', (host: Superagent) => host.ticketDecisionContext('T-1'), ['T-1']],
@@ -35,6 +35,7 @@ function fixture(principal?: Principal) {
   const record = (name: string) => (...args: unknown[]) => {
     calls.push(name)
     ;(argsByCall[name] ??= []).push(args)
+    if (name === 'retryStop') (args[1] as () => void)()
     return {}
   }
   const service = Object.fromEntries([
@@ -202,7 +203,7 @@ describe('SuperAgent Remote principal boundary', () => {
     for (const [method, args, expectedArgs] of [
       ['ticketDecisionContext', { ticketId: 'T-1' }, ['T-1']],
       ['decideTicketV2', { input: decisionInput }, [decisionInput]],
-      ['retryStop', { input: retryStopInput }, [retryStopInput]],
+      ['retryStop', { input: retryStopInput }, [retryStopInput, expect.any(Function)]],
     ] as const) {
       for (const principal of [
         { kind: 'agent', sessionId: 'audit-agent' },
