@@ -559,11 +559,11 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
         ? <Empty title="没有可展示的项目" action={<><button disabled={!state.workspace?.configured} onClick={() => store.openProjectInit()}>新建项目</button><button disabled={!state.workspace?.configured} onClick={() => store.openProjectAttach()}>接入已有项目</button></>}><p>新建项目或接入已有项目后重新汇总。</p></Empty>
         : !filtered.length
           ? <Empty title="没有匹配的项目"><p>换个关键词试试，或清空搜索框查看全部项目。</p></Empty>
-          : <div className="twb-table-scroll"><table><thead><tr><th>项目</th><th className="twb-project-digest-column">关键进度</th><th>待处理</th><th>风险提示</th><th>操作</th></tr></thead><tbody>{filtered.map(project => <tr key={project.id}>
+          : <div className="twb-table-scroll twb-project-status-table"><table><thead><tr><th>项目</th><th className="twb-project-digest-column">关键进度</th><th>待处理</th><th>风险提示</th><th>操作</th></tr></thead><tbody>{filtered.map(project => <tr key={project.id}>
             <td><strong>{project.name || '未命名项目'}</strong><details className="twb-identity"><summary>项目信息</summary><code>{project.id}</code><code>{project.path}</code></details></td>
-            <td>{progressCell(project.summary, destination => enterProject(project.id, destination), accessible(project.id))}</td>
-            <td>{pending.byProject.get(project.id) ?? <Unknown title="资产或任务单待处理状态暂不可用" />}</td>
-            <td>{riskCell(project.id === state.filters.projectId && state.assets?.warnings.length
+            <td><span className="twb-project-status-label" aria-hidden="true">关键进度</span>{progressCell(project.summary, destination => enterProject(project.id, destination), accessible(project.id))}</td>
+            <td><span className="twb-project-status-label" aria-hidden="true">待处理</span>{pending.byProject.get(project.id) ?? <Unknown title="资产或任务单待处理状态暂不可用" />}</td>
+            <td><span className="twb-project-status-label" aria-hidden="true">风险提示</span>{riskCell(project.id === state.filters.projectId && state.assets?.warnings.length
               ? { ...project, warnings: [...new Set([...project.warnings, ...state.assets.warnings])] }
               : project)}</td>
             <td><div className="twb-inline-actions"><button aria-label={`进入项目：${project.name || project.id}`} disabled={!accessible(project.id)} onClick={() => enterProject(project.id)}>进入项目</button></div></td>

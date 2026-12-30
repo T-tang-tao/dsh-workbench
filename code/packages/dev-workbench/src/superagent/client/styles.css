@@ -2489,6 +2489,12 @@ div.sa-run-center-overlay[role="dialog"], .sa-run-center-overlay::backdrop { bac
 .sa-result-columns h4:not(:first-child) { margin-block-start: 16px; }
 .sa-result-list { list-style: none; margin: 0; padding: 0; }
 .sa-result-list > li { border: 1px solid var(--sa-line); border-radius: 8px; padding: 10px; margin-block-end: 6px; min-width: 0; }
+.twb-progress .sa-result-summary { border:0; border-radius:0; padding:18px; }
+.twb-progress .sa-result-summary > .sa-section-head h3 { font-size:16px; font-weight:600; }
+.twb-progress .sa-result-columns { gap:20px; }
+.twb-progress .sa-result-list > li { border:0; border-radius:0; padding:4px 0; }
+.twb-progress .sa-result-list > li + li { border-block-start:1px solid var(--sa-line); padding-block-start:10px; }
+.twb-progress .sa-result-list p { font-size:14px; line-height:1.6; }
 .sa-result-list > li > div { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
 .sa-result-list p { margin: 6px 0; }
 .sa-result-list small, .sa-result-list > li > div > span { color: var(--sa-sub); }
