@@ -117,6 +117,26 @@ const pullRequestSchema = z.object({
   mergedRequirementVersions:z.array(requirementVersionBindingSchema).optional(),
 })
 
+export const residualRiskSeveritySchema = z.enum(['low', 'medium', 'high'])
+export const residualRiskItemSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  statement: z.string().trim().min(1).max(500),
+  impact: z.string().trim().min(1).max(500),
+  mitigation: z.string().trim().min(1).max(500).optional(),
+  severity: residualRiskSeveritySchema.optional(),
+}).strict()
+
+export const riskDecisionActionSchema = z.enum(['accept', 'reject', 'escalate-unresolved'])
+export const riskDecisionRecordSchema = z.object({
+  riskKey: z.string().min(1),
+  action: riskDecisionActionSchema,
+  note: z.string().max(500).optional(),
+  riskId: z.string().min(1),
+  reportId: z.string().min(1),
+  stage: stageNameSchema,
+  statement: z.string().min(1),
+})
+
 const humanDecisionReceiptSchema = z.object({
   decidedBy: z.literal('owner').optional(),
   requestId: z.string().min(1).max(128),
@@ -133,6 +153,7 @@ const humanDecisionReceiptSchema = z.object({
   decidedAt: z.string().min(1),
   intentHash: z.string().regex(/^[a-f0-9]{64}$/),
   eventMessage: z.string().min(1),
+  riskDecisions: z.array(riskDecisionRecordSchema).optional(),
 })
 
 export const ticketSchema = z.object({
@@ -393,6 +414,8 @@ export const reportSchema = z.object({
   engineeringReport: deepEngineeringReportSchema.optional(),
   deliverables: z.array(z.string()),
   unresolved: z.array(z.string()),
+  residualRisks: z.array(residualRiskItemSchema).max(24).optional(),
+  residualRiskDeclared: z.boolean().optional(),
   humanAction: z.string().optional(),
   receipt: z.object({
     intentHash: z.string().regex(/^[a-f0-9]{64}$/),

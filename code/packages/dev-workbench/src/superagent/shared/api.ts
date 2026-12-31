@@ -498,6 +498,39 @@ export interface SessionView {
 }
 
 export interface EvidenceView { acId: string; kind: string; locator: string; note: string }
+export type ResidualRiskSeverity = 'low' | 'medium' | 'high'
+export interface ResidualRiskItem {
+  id: string
+  statement: string
+  impact: string
+  mitigation?: string
+  severity?: ResidualRiskSeverity
+}
+export type RiskDecisionAction = 'accept' | 'reject' | 'escalate-unresolved'
+export interface RiskDecisionInput {
+  riskKey: string
+  action: RiskDecisionAction
+  note?: string
+}
+export interface RiskDecisionRecord extends RiskDecisionInput {
+  riskId: string
+  reportId: string
+  stage: StageName
+  statement: string
+}
+export interface PendingResidualRiskView {
+  riskKey: string
+  reportId: string
+  assignmentId: string
+  stage: StageName
+  stepId?: string
+  id: string
+  statement: string
+  impact: string
+  mitigation?: string
+  severity?: ResidualRiskSeverity
+  reportedAt: string
+}
 export interface DeepEngineeringReport {
   scope: string
   findings: string[]
@@ -519,6 +552,8 @@ export interface ReportView {
   evidence: EvidenceView[]
   deliverables: string[]
   unresolved: string[]
+  residualRisks?: ResidualRiskItem[]
+  residualRiskDeclared?: boolean
   humanAction?: string
   /** Host ledger transaction state. Legacy reports omit it. */
   receiptState?: 'pending' | 'applied' | 'conflict'
@@ -937,6 +972,7 @@ export interface TicketDetailView {
   context?: TaskContextView
   decisionContext?: TicketDecisionContext
   passBlocker?: string
+  pendingResidualRisks?: PendingResidualRiskView[]
 }
 
 export interface ProjectOption { id: string; name: string; projectRoot: string }
@@ -1052,6 +1088,7 @@ export interface TicketDecisionInputV2 {
   contextHash: string
   decision: Decision
   note?: string
+  riskDecisions?: RiskDecisionInput[]
 }
 
 export interface TicketDecisionReceipt {
@@ -1068,6 +1105,7 @@ export interface TicketDecisionReceipt {
   resultRevision: number
   resultStatus: TicketStatus
   decidedAt: string
+  riskDecisions?: RiskDecisionRecord[]
 }
 
 /** Public decision result: receipt is immutable for the requestId, ticket reflects latest state. */
@@ -1087,6 +1125,7 @@ export interface ReportInput {
   deliverables?: string[]
   artifacts?: ReportArtifactInput[]
   unresolved?: string[]
+  residualRisks?: ResidualRiskItem[]
   humanAction?: string
   requestId: string
 }
