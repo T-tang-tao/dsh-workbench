@@ -688,7 +688,7 @@ export function ReportResidualRisks({ report }: { report: ReportView }) {
  * 审核记录：独立审核 Agent 给出的结论，绑定 commit 或需求资产版本。
  * 这里只投影记录，不提供「改判」——审核不能由执行方自己覆盖。
  */
-function ReviewList({ reviews }: { reviews: ReviewView[] }) {
+export function ReviewList({ reviews }: { reviews: ReviewView[] }) {
   if (reviews.length === 0) return null
   return (
     <section className="sa-block">
@@ -700,6 +700,7 @@ function ReviewList({ reviews }: { reviews: ReviewView[] }) {
             <span>{REVIEW_TARGET_LABEL[review.targetKind] ?? review.targetKind}</span>
             <span>第 {review.round} 轮</span>
             <span>{review.reviewerAgentId}</span>
+            <span>{review.modelId ? `模型 ${review.modelId}` : '模型未记录'}</span>
           </p>
           <p>{review.summary}</p>
           {review.commit && <p className="sa-meta">Commit <code>{review.commit.slice(0, 12)}</code>{review.base ? ` · 基准 ${review.base.slice(0, 12)}` : ''}</p>}
