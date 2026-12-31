@@ -7,6 +7,7 @@ import type { FormalQualityStatus, FormalQualityView } from '../shared/api.ts'
 import { isDeepDevelopmentStep } from './engineering-mode.ts'
 import { testingStepPurpose } from './testing-step.ts'
 import { engineeringEvidenceProblems } from './engineering-evidence.ts'
+import { modelsAreDistinct, normalizeModelId } from './model-distinct.ts'
 
 export interface RunEvidence {
   archiveComplete: boolean
@@ -46,6 +47,10 @@ export interface EvalInput {
   engineeringEvidence?: { files: readonly string[]; worktreeHead?: string }
   formalSource?: SourceRevision
   priorFormalEvidence?: PriorFormalEvidence
+  /** 项目策略开关：开启后要求审核模型与执行模型异源。 */
+  reviewerDistinctModel?: boolean
+  /** Host 从执行会话采信的实际模型标识。 */
+  executorModelId?: string
 }
 
 export interface EvalResult {
@@ -53,6 +58,8 @@ export interface EvalResult {
   checks: EvalRecord['checks']
   summary: string
   formalQuality: FormalQualityView
+  executorModelId?: string
+  reviewerModelId?: string
 }
 
 const RUN_LOCATOR = /^run:([A-Za-z0-9._-]+)$/
@@ -108,6 +115,7 @@ export const CHECK_NAMES = {
   integrationReview: 'integration-review',
   integrationCoverage: 'integration-coverage',
   integrationCommit: 'integration-commit',
+  reviewerDistinct: 'reviewer-distinct',
 } as const
 
 export type CheckName = (typeof CHECK_NAMES)[keyof typeof CHECK_NAMES]
@@ -133,6 +141,7 @@ export const CHECK_CONTRACTS: readonly CheckContract[] = [
   { name: CHECK_NAMES.integrationReview, rule: '仅当策略要求交付汇总审核（requiredReviews 含 integration）时判定：最近一次 integration 审核的 result 必须是 PASS，且 findings 里没有 BLOCKER/CRITICAL/MAJOR。' },
   { name: CHECK_NAMES.integrationCoverage, rule: '仅当策略要求交付汇总审核时判定：汇总审核 coverage 里每条验收标准的 status 必须是 covered。' },
   { name: CHECK_NAMES.integrationCommit, rule: '仅当策略要求交付汇总审核时判定：Git 汇总审核绑定当前 HEAD；无 Git 审核绑定本会话固定的源码目录与当前摘要。' },
+  { name: CHECK_NAMES.reviewerDistinct, rule: '仅当策略开启 reviewerDistinctModel 且要求独立审核时判定：审核模型与执行模型均须由 Host 采信且不得同源。' },
 ]
 
 /**
@@ -388,6 +397,30 @@ export function evaluate(input: EvalInput): EvalResult {
     }
   }
 
+  const executorModelId = normalizeModelId(input.executorModelId)
+  let reviewerModelId: string | undefined
+  if (requiredReviews.length > 0) {
+    const matchedReviews = requiredReviews.map(target => ({ target, review: latestReview(target) }))
+    reviewerModelId = normalizeModelId(matchedReviews.map(item => item.review?.modelId).find(Boolean))
+    if (!input.reviewerDistinctModel) {
+      add('reviewer-distinct', true, `未开启去同源策略；执行模型 ${executorModelId ?? '未记录'}，审核模型 ${reviewerModelId ?? '未记录'}`)
+    } else {
+      const outcomes = matchedReviews.map(({ target, review }) => ({
+        target,
+        result: modelsAreDistinct(executorModelId, review?.modelId),
+      }))
+      const same = outcomes.find(item => item.result.status === 'same')
+      const unknown = outcomes.find(item => item.result.status === 'unknown')
+      if (same) {
+        add('reviewer-distinct', false, `审核模型与执行模型同源（${same.result.reviewer}），策略要求使用不同模型重新审核`)
+      } else if (unknown) {
+        add('reviewer-distinct', false, `策略要求审核与执行模型去同源，但无法核验模型标识（执行：${unknown.result.executor ?? '未记录'}，审核：${unknown.result.reviewer ?? '未记录'}）`)
+      } else {
+        add('reviewer-distinct', true, `审核与执行模型异源（执行：${executorModelId}，审核：${reviewerModelId}）`)
+      }
+    }
+  }
+
   const failed = checks.filter(check => !check.ok)
   const hardFail = failed.some(check => ['unresolved', 'session'].includes(check.name))
   const gate: EvalResult['gate'] = failed.length === 0 ? 'PASS' : hardFail ? 'FAIL' : 'INCOMPLETE'
@@ -396,7 +429,14 @@ export function evaluate(input: EvalInput): EvalResult {
     : gate === 'FAIL'
       ? `验收失败：${failed.map(check => check.name).join(', ')}`
       : `证据不完整：${failed.map(check => check.name).join(', ')}`
-  return { gate, checks, summary, formalQuality }
+  return {
+    gate,
+    checks,
+    summary,
+    formalQuality,
+    ...(executorModelId ? { executorModelId } : {}),
+    ...(reviewerModelId ? { reviewerModelId } : {}),
+  }
 }
 
 export function runEvidenceFromLinks(links: { kind: string; id: string }[], runs: RunEvidence[]): RunEvidence[] {

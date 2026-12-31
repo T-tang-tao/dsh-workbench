@@ -131,7 +131,7 @@ export const STAGE_CHECKS: Record<StageName, readonly CheckName[]> = {
   requirements: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
     CHECK_NAMES.unresolved, CHECK_NAMES.residualRiskDeclared, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
-    CHECK_NAMES.requirementRegistration, CHECK_NAMES.requirementReview,
+    CHECK_NAMES.requirementRegistration, CHECK_NAMES.requirementReview, CHECK_NAMES.reviewerDistinct,
   ],
   design: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
@@ -141,18 +141,18 @@ export const STAGE_CHECKS: Record<StageName, readonly CheckName[]> = {
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
     CHECK_NAMES.unresolved, CHECK_NAMES.residualRiskDeclared, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
     CHECK_NAMES.formalTest, CHECK_NAMES.deepEngineeringEvidence, CHECK_NAMES.codeReview, CHECK_NAMES.codeReviewCommit,
-    CHECK_NAMES.testAssetReviewRevision,
+    CHECK_NAMES.testAssetReviewRevision, CHECK_NAMES.reviewerDistinct,
   ],
   testing: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
     CHECK_NAMES.unresolved, CHECK_NAMES.residualRiskDeclared, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
-    CHECK_NAMES.formalTest, CHECK_NAMES.codeReview, CHECK_NAMES.codeReviewCommit,
+    CHECK_NAMES.formalTest, CHECK_NAMES.codeReview, CHECK_NAMES.codeReviewCommit, CHECK_NAMES.reviewerDistinct,
   ],
   delivery: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
     CHECK_NAMES.unresolved, CHECK_NAMES.residualRiskDeclared, CHECK_NAMES.stageSequence, CHECK_NAMES.approvals, CHECK_NAMES.session,
     CHECK_NAMES.policyVersion, CHECK_NAMES.integrationReview, CHECK_NAMES.integrationCoverage,
-    CHECK_NAMES.integrationCommit,
+    CHECK_NAMES.integrationCommit, CHECK_NAMES.reviewerDistinct,
   ],
 }
 

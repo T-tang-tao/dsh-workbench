@@ -475,3 +475,75 @@ describe('residual-risk-declared check', () => {
     expect(legacyCheck?.detail).toContain('未声明')
   })
 })
+
+describe('reviewer-distinct check (#301)', () => {
+  const codeReviewBase = {
+    reviewId: 'rev-1',
+    ticketId: 'SA-1',
+    assignmentId: 'asg-rev',
+    sessionId: 's-rev',
+    stage: 'development' as const,
+    reviewerAgentId: 'agent-code-reviewer',
+    targetKind: 'code' as const,
+    result: 'PASS' as const,
+    summary: 'looks good',
+    findings: [],
+    commit: 'a'.repeat(40),
+    round: 1,
+    createdAt: '2026-12-31T00:05:00.000Z',
+  }
+  const reviewInput = (over: Partial<EvalInput> = {}) => input({
+    ticket: ticket({ stage: 'development', stages: [{ name: 'development', status: 'RUNNING' }] }),
+    assignment: { ...assignment, stage: 'development', role: 'review' },
+    requiredReviews: ['code'],
+    headCommit: 'a'.repeat(40),
+    reviews: [codeReviewBase],
+    ...over,
+  })
+
+  it('keeps gate PASS when reviewerDistinctModel is disabled even if models match or are unrecorded', () => {
+    const sameOff = evaluate(reviewInput({
+      reviewerDistinctModel: false,
+      executorModelId: 'deepseek/deepseek-reasoner',
+      reviews: [{ ...codeReviewBase, modelId: 'deepseek/deepseek-reasoner' }],
+    }))
+    expect(sameOff.gate).toBe('PASS')
+    expect(sameOff.checks.find(c => c.name === 'reviewer-distinct')?.ok).toBe(true)
+
+    const missingOff = evaluate(reviewInput({ reviewerDistinctModel: false }))
+    expect(missingOff.gate).toBe('PASS')
+    expect(missingOff.checks.find(c => c.name === 'reviewer-distinct')?.ok).toBe(true)
+  })
+
+  it('blocks PASS (INCOMPLETE) when reviewerDistinctModel=true and models are identical or missing', () => {
+    const sameOn = evaluate(reviewInput({
+      reviewerDistinctModel: true,
+      executorModelId: 'DeepSeek/DeepSeek-Reasoner',
+      reviews: [{ ...codeReviewBase, modelId: ' deepseek/deepseek-reasoner ' }],
+    }))
+    expect(sameOn.gate).toBe('INCOMPLETE')
+    const sameCheck = sameOn.checks.find(c => c.name === 'reviewer-distinct')
+    expect(sameCheck?.ok).toBe(false)
+    expect(sameCheck?.detail).toContain('deepseek/deepseek-reasoner')
+
+    const missingOn = evaluate(reviewInput({
+      reviewerDistinctModel: true,
+      executorModelId: 'deepseek/deepseek-reasoner',
+      reviews: [{ ...codeReviewBase, modelId: undefined }],
+    }))
+    expect(missingOn.gate).toBe('INCOMPLETE')
+    expect(missingOn.checks.find(c => c.name === 'reviewer-distinct')?.ok).toBe(false)
+  })
+
+  it('passes and records executorModelId & reviewerModelId when reviewerDistinctModel=true and models differ', () => {
+    const distinct = evaluate(reviewInput({
+      reviewerDistinctModel: true,
+      executorModelId: 'deepseek/deepseek-reasoner',
+      reviews: [{ ...codeReviewBase, modelId: 'anthropic/claude-opus-4' }],
+    }))
+    expect(distinct.gate).toBe('PASS')
+    expect(distinct.checks.find(c => c.name === 'reviewer-distinct')?.ok).toBe(true)
+    expect(distinct.executorModelId).toBe('deepseek/deepseek-reasoner')
+    expect(distinct.reviewerModelId).toBe('anthropic/claude-opus-4')
+  })
+})
