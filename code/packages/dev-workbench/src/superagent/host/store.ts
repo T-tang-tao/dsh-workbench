@@ -6,6 +6,7 @@ import type {
   ReportRecord, ReviewRecord, SessionRecord, SourceRecord, TicketRecord, TriggerRecord,
 } from './schema.ts'
 import { superagentDomain } from './schema.ts'
+import { formatRiskDecisionEventSummary } from './residual-risks.ts'
 
 type DomainType = Domain<typeof superagentDomain>
 
@@ -225,6 +226,31 @@ export class Store {
     }
     await this.eventsTable.put(eventId, record)
     this.changed(receipt.ticketId)
+    if (receipt.riskDecisions?.length) {
+      const riskEventId = `evt-${receipt.ticketId}-risk-decision-${receipt.intentHash}`
+      const riskRecord: EventRecord = {
+        eventId: riskEventId,
+        ticketId: receipt.ticketId,
+        at: receipt.decidedAt,
+        type: 'ticket.residual-risk-decided',
+        message: eventMessage('ticket.residual-risk-decided', formatRiskDecisionEventSummary(receipt.riskDecisions)),
+      }
+      const existingRisk = this.eventsTable.get(riskEventId)
+      if (existingRisk) {
+        if (
+          existingRisk.eventId !== riskRecord.eventId
+          || existingRisk.ticketId !== riskRecord.ticketId
+          || existingRisk.at !== riskRecord.at
+          || existingRisk.type !== riskRecord.type
+          || existingRisk.message !== riskRecord.message
+        ) {
+          throw new Error('Human residual risk decision event receipt mismatch')
+        }
+        return
+      }
+      await this.eventsTable.put(riskEventId, riskRecord)
+      this.changed(receipt.ticketId)
+    }
   }
   async putActivationEventOnce(ticketId: string, receiptId: string, occurredAt: string, message: string): Promise<void> {
     const eventId = `evt-${ticketId}-activation-${receiptId}`

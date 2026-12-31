@@ -65,7 +65,14 @@ import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProj
 import { ExecutionIsolationManager, findProjectWriteLease, versionWriteScope } from './isolation.ts'
 import { assertTicketDependenciesCompleted, normalizeTicketDependencies } from './ticket-dependencies.ts'
 import { collectSlotBlockers, WorkerSlotManager, type WorkerEntrypoint } from './slots.ts'
-import { DecisionRejection, buildTicketDecisionContext, decisionIntentHash, publicDecisionReceipt, validateTicketDecisionInput } from './human-decision.ts'
+import { DecisionRejection, buildTicketDecisionContext, decisionIntentHash, publicDecisionReceipt, sameRiskDecisions, validateTicketDecisionInput } from './human-decision.ts'
+import {
+  collectPendingResidualRisks,
+  isFinalStageAcceptance,
+  parseResidualRisks,
+  synthesizeRiskDecisionNote,
+  validateAndBuildRiskDecisions,
+} from './residual-risks.ts'
 import type {
   ApprovalRecord, AssignmentRecord, DeliverableRecord, EvalRecord, HumanDecisionReceiptRecord, IsolationRecord, MandateRecord, ReportRecord, ReviewRecord,
   SessionRecord, TicketRecord,
@@ -2636,6 +2643,7 @@ export class SuperagentService {
     resultStatus: TicketStatus,
     at: string,
     eventMessage: string,
+    riskDecisions?: HumanDecisionReceiptRecord['riskDecisions'],
   ): HumanDecisionReceiptRecord {
     return {
       decidedBy: 'owner',
@@ -2653,6 +2661,7 @@ export class SuperagentService {
       decidedAt: at,
       intentHash: decisionIntentHash(input),
       eventMessage,
+      ...(riskDecisions?.length ? { riskDecisions } : {}),
     }
   }
 
@@ -2680,6 +2689,7 @@ export class SuperagentService {
       || persisted.resultStatus !== receipt.resultStatus
       || persisted.decidedAt !== receipt.decidedAt
       || persisted.eventMessage !== receipt.eventMessage
+      || !sameRiskDecisions(persisted.riskDecisions, receipt.riskDecisions)
     ) {
       throw new Error('人工验收回执与当前任务状态不一致，拒绝返回结果')
     }
@@ -2700,6 +2710,42 @@ export class SuperagentService {
     }
   }
 
+  private resolveRiskDecisionsForTicket(
+    ticket: TicketRecord,
+    input: TicketDecisionInputV2 | undefined,
+    requireAllAcceptedForFinalPass: boolean,
+  ): HumanDecisionReceiptRecord['riskDecisions'] {
+    const pending = collectPendingResidualRisks(ticket, this.store.reports(ticket.ticketId), this.store.assignments(ticket.ticketId))
+    const finalStage = isFinalStageAcceptance(ticket)
+    if (requireAllAcceptedForFinalPass && finalStage && pending.length > 0 && !input) {
+      throw new Error('存在未确认的残余风险，必须由人工在终验时逐条表态后再完成')
+    }
+    let records: NonNullable<HumanDecisionReceiptRecord['riskDecisions']> = []
+    if (input?.riskDecisions?.length) {
+      try {
+        records = validateAndBuildRiskDecisions(pending, input.riskDecisions)
+      } catch (error) {
+        throw new DecisionRejection('DECISION_INVALID', error instanceof Error ? error.message : '残余风险表态无效')
+      }
+    }
+    if (requireAllAcceptedForFinalPass) {
+      if (finalStage && pending.length > 0) {
+        const byKey = new Map(records.map(item => [item.riskKey, item]))
+        const missing = pending.filter(item => !byKey.has(item.riskKey))
+        if (missing.length > 0) {
+          throw new DecisionRejection('DECISION_GATE', `存在 ${missing.length} 条未表态的残余风险，请逐条确认后再通过。`)
+        }
+        const unaccepted = records.filter(item => item.action !== 'accept')
+        if (unaccepted.length > 0) {
+          throw new DecisionRejection('DECISION_GATE', '存在拒绝或转阻塞的残余风险，不能直接验收通过；请提交退回返工。')
+        }
+      } else if (records.some(item => item.action !== 'accept')) {
+        throw new DecisionRejection('DECISION_GATE', '存在拒绝或转阻塞的残余风险，不能直接验收通过；请提交退回返工。')
+      }
+    }
+    return records.length ? records : undefined
+  }
+
   async decideTicketV2(input: TicketDecisionInputV2): Promise<TicketDecisionResponse> {
     try {
       validateTicketDecisionInput(input)
@@ -2710,7 +2756,13 @@ export class SuperagentService {
     const existing = this.matchingHumanDecisionReceipt(initial, input)
     if (existing) return this.humanDecisionResponse(input.ticketId, existing)
     this.assertHumanDecisionMatches(initial, input)
-    if ((input.decision === 'FAIL' || input.decision === 'INCOMPLETE') && !input.note?.trim()) {
+    const initialRiskRecords = this.resolveRiskDecisionsForTicket(initial, input, false)
+    const synthesizedRiskNote = initialRiskRecords?.length ? synthesizeRiskDecisionNote(initialRiskRecords) : ''
+    const rawNote = input.note?.trim() ?? ''
+    const effectiveNote = rawNote && synthesizedRiskNote && !rawNote.includes(synthesizedRiskNote)
+      ? `${rawNote}；${synthesizedRiskNote}`
+      : (rawNote || synthesizedRiskNote)
+    if ((input.decision === 'FAIL' || input.decision === 'INCOMPLETE') && !effectiveNote) {
       throw new DecisionRejection('DECISION_INVALID', '请填写退回或不通过的理由。')
     }
 
@@ -2722,13 +2774,14 @@ export class SuperagentService {
       } else {
         const now = new Date().toISOString()
         const status: TicketStatus = input.decision === 'NEEDS_REVIEW' ? 'REVIEW' : 'BLOCKED'
-        const eventMessage = `验收结论 ${input.decision}${input.note ? `：${input.note}` : ''}`
+        const eventMessage = `验收结论 ${input.decision}${effectiveNote ? `：${effectiveNote}` : ''}`
         await this.store.updateTicket(input.ticketId, current => {
           if (this.matchingHumanDecisionReceipt(current, input)) {
             throw codedError('DECISION_ALREADY_COMMITTED', '验收请求已提交')
           }
           this.assertHumanDecisionMatches(current, input)
-          const receipt = this.makeHumanDecisionReceipt(current, input, current.stage, status, now, eventMessage)
+          const riskRecords = this.resolveRiskDecisionsForTicket(current, input, false)
+          const receipt = this.makeHumanDecisionReceipt(current, input, current.stage, status, now, eventMessage, riskRecords)
           return {
             ...current,
             latestDecision: input.decision,
@@ -2852,6 +2905,7 @@ export class SuperagentService {
       if (!humanInput) throw error
       throw new DecisionRejection('DECISION_GATE', redactEvidenceText(error instanceof Error ? error.message : '无法核实验收条件'))
     }
+    this.resolveRiskDecisionsForTicket(ticket, humanInput, true)
     const now = new Date().toISOString()
     const eventMessage = actor === 'agent'
       ? `Agent 自动验收通过${note ? `：${note}` : ''}`
@@ -2871,12 +2925,13 @@ export class SuperagentService {
         || this.store.approvals(ticketId).some(item => item.status === 'pending')) {
         throw new Error('任务状态已变化，请刷新后重新验收')
       }
+      const riskRecords = this.resolveRiskDecisionsForTicket(current, humanInput, true)
       const stages = current.stages.map(item => item.name === current.stage ? { ...item, status: 'PASSED' as const, acceptedAt: now } : item)
       const next = stages.find(item => item.status !== 'PASSED')
       const resultStage = next?.name ?? current.stage
       const resultStatus: TicketStatus = next ? 'READY' : 'COMPLETED'
       const receipt = humanInput
-        ? this.makeHumanDecisionReceipt(current, humanInput, resultStage, resultStatus, now, eventMessage)
+        ? this.makeHumanDecisionReceipt(current, humanInput, resultStage, resultStatus, now, eventMessage, riskRecords)
         : undefined
       return {
         ...current,
@@ -2913,7 +2968,10 @@ export class SuperagentService {
     const next = ticket.stages.slice(index + 1).find(item => item.status !== 'PASSED')
     if (kind === 'CONTINUE') {
       if (!next) {
-        return policy.requireFinalAcceptance ? '交付需人工验收：所有阶段已通过，等待人工确认后完成' : undefined
+        if (policy.requireFinalAcceptance) return '交付需人工验收：所有阶段已通过，等待人工确认后完成'
+        const pendingRisks = collectPendingResidualRisks(ticket, this.store.reports(ticket.ticketId), this.store.assignments(ticket.ticketId))
+        if (pendingRisks.length > 0) return '存在未确认的残余风险，终验前须人工逐条表态'
+        return undefined
       }
       if (ticket.stage === 'requirements' && policy.requireRequirementConfirmation) {
         return '需求需人工确认：需求审核已通过，等待确认后进入下一阶段'
@@ -3327,6 +3385,8 @@ export class SuperagentService {
     const deep = currentTicket.stage === 'development' && assignment.role !== 'review' && isDeepDevelopmentStep(assignedStep)
     if (input.engineeringReport !== undefined && !deep) throw new Error('仅显式深度开发执行步骤可提交工程审视报告')
     const engineeringReport = input.engineeringReport === undefined ? undefined : deepEngineeringReportSchema.parse(input.engineeringReport)
+    const residualRisks = input.residualRisks === undefined ? undefined : parseResidualRisks(input.residualRisks)
+    const residualRiskDeclared = input.residualRisks === undefined ? undefined : true
     const now = new Date().toISOString()
     const report: ReportRecord = {
       reportId: `report-${input.ticketId}-${input.requestId || randomUUID()}`,
@@ -3339,6 +3399,7 @@ export class SuperagentService {
       ...(engineeringReport ? { engineeringReport } : {}),
       deliverables: input.deliverables ?? [],
       unresolved: input.unresolved ?? [],
+      ...(residualRisks !== undefined ? { residualRisks, residualRiskDeclared } : {}),
       humanAction: input.humanAction,
       createdAt: now,
     }

@@ -1,10 +1,16 @@
 import { createHash } from 'node:crypto'
 import type {
   ProjectPolicy,
+  RiskDecisionRecord,
   TicketDecisionContext,
   TicketDecisionInputV2,
   TicketDecisionReceipt,
 } from '../shared/api.ts'
+import {
+  collectPendingResidualRisks,
+  normalizeRiskDecisionInputs,
+  validateRiskDecisionInputsShape,
+} from './residual-risks.ts'
 import type { HumanDecisionReceiptRecord, TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
 
@@ -45,17 +51,21 @@ export function buildTicketDecisionContext(
   store: Store,
 ): TicketDecisionContext {
   const { humanDecisionReceipts: _omitted, ...ticketWithoutReceipts } = ticket
+  const assignments = sortById(store.assignments(ticket.ticketId), record => record.assignmentId)
+  const reports = sortById(store.reports(ticket.ticketId), record => record.reportId)
+  const pendingResidualRisks = collectPendingResidualRisks(ticket, reports, assignments)
   const contextHash = sha256Canonical({
     ticket: ticketWithoutReceipts,
     policy,
-    assignments: sortById(store.assignments(ticket.ticketId), record => record.assignmentId),
+    assignments,
     sessions: sortById(store.sessions(ticket.ticketId), record => record.sessionId),
-    reports: sortById(store.reports(ticket.ticketId), record => record.reportId),
+    reports,
     evals: sortById(store.evals(ticket.ticketId), record => record.evalId),
     reviews: sortById(store.reviews(ticket.ticketId), record => record.reviewId),
     approvals: sortById(store.approvals(ticket.ticketId), record => record.approvalId),
     mandates: sortById(store.mandates(ticket.ticketId), record => record.mandateId),
     deliverables: sortById(store.deliverables(ticket.ticketId), record => record.deliverableId),
+    ...(pendingResidualRisks.length ? { pendingResidualRisks } : {}),
   })
   return {
     ticketId: ticket.ticketId,
@@ -97,9 +107,11 @@ export function validateTicketDecisionInput(input: TicketDecisionInputV2): void 
   if (input.note !== undefined && typeof input.note !== 'string') {
     throw new Error('Decision note must be a string when present')
   }
+  validateRiskDecisionInputsShape(input.riskDecisions)
 }
 
 export function decisionIntentHash(input: TicketDecisionInputV2): string {
+  const riskDecisions = normalizeRiskDecisionInputs(input.riskDecisions)
   return sha256Canonical({
     ticketId: input.ticketId,
     requestId: input.requestId,
@@ -107,7 +119,15 @@ export function decisionIntentHash(input: TicketDecisionInputV2): string {
     contextHash: input.contextHash,
     decision: input.decision,
     note: input.note ?? '',
+    ...(riskDecisions.length ? { riskDecisions } : {}),
   })
+}
+
+export function sameRiskDecisions(
+  left: readonly RiskDecisionRecord[] | undefined,
+  right: readonly RiskDecisionRecord[] | undefined,
+): boolean {
+  return canonicalJson(left ?? []) === canonicalJson(right ?? [])
 }
 
 export function publicDecisionReceipt(record: HumanDecisionReceiptRecord): TicketDecisionReceipt {
@@ -125,5 +145,6 @@ export function publicDecisionReceipt(record: HumanDecisionReceiptRecord): Ticke
     resultRevision: record.resultRevision,
     resultStatus: record.resultStatus,
     decidedAt: record.decidedAt,
+    ...(record.riskDecisions?.length ? { riskDecisions: record.riskDecisions } : {}),
   }
 }

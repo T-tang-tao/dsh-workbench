@@ -9,6 +9,7 @@ import { stepReviewTarget } from './agents.ts'
 import { contextOf, nextActionFor } from './context.ts'
 import { nextPendingStep, stepAttemptCount } from './plan.ts'
 import { formalTestingBlocker } from './testing-step.ts'
+import { collectPendingResidualRisks } from './residual-risks.ts'
 import type { DeliverableRecord, ReportRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
 
@@ -199,5 +200,6 @@ export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketVie
     messages: store.messages(ticket.ticketId).map(item => ({ ...item })),
     notifications: store.notifications(ticket.ticketId).map(item => ({ ...item })),
     context: contextOf(ticket),
+    pendingResidualRisks: collectPendingResidualRisks(ticket, storedReports, assignments),
   }
 }
