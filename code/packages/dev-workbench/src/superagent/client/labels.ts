@@ -77,6 +77,14 @@ export const SEVERITY_LABEL: Record<string, string> = {
   BLOCKER: '阻断', CRITICAL: '严重', MAJOR: '主要', MINOR: '次要', INFO: '提示',
 }
 
+export const RISK_SEVERITY_LABEL: Record<string, string> = {
+  low: '低', medium: '中', high: '高',
+}
+
+export const RISK_ACTION_LABEL: Record<string, string> = {
+  accept: '接受', reject: '拒绝', 'escalate-unresolved': '转阻塞（unresolved）',
+}
+
 export const CATEGORY_LABEL: Record<string, string> = {
   FUNCTIONAL: '功能', ARCHITECTURE: '架构', QUALITY: '质量', SECURITY: '安全', TEST: '测试', MAINTAINABILITY: '可维护',
 }

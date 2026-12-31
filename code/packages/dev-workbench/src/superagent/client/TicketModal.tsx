@@ -2,8 +2,8 @@ import { useDecisionEvidence } from './DecisionEvidence.tsx'
 import { redactEvidenceText } from '../../shared/evidence-redaction.js'
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import type {
-  ApprovalView, AssignmentView, DeliverableView, EvalView, EventView, MandateView, PolicyView, ReportView, ReviewView,
-  ScenarioReplanPreview, SessionView, StageName, TicketDetailView, TicketView,
+  ApprovalView, AssignmentView, DeliverableView, EvalView, EventView, MandateView, PendingResidualRiskView, PolicyView,
+  ReportView, ReviewView, RiskDecisionAction, RiskDecisionInput, ScenarioReplanPreview, SessionView, StageName, TicketDetailView, TicketView,
 } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
 import type { SuperagentServices } from './session.ts'
@@ -12,7 +12,64 @@ import { dialogKeys, useDialogFocus } from '../../client/ui.js'
 import { isStepBlocked, planRoleOf, stageIndex, topologicalPlan } from './collab.ts'
 import {
   CATEGORY_LABEL, COVERAGE_LABEL, PLAN_ROLE_LABEL, PLAN_STATUS_LABEL, REPORT_LABEL, REVIEW_RESULT_LABEL, REVIEW_TARGET_LABEL,
-  SEVERITY_LABEL, STAGE_LABEL, STATUS_LABEL, ctaLabelForKind, statusClass, time, failureText } from './labels.ts'
+  RISK_ACTION_LABEL, RISK_SEVERITY_LABEL, SEVERITY_LABEL, STAGE_LABEL, STATUS_LABEL, ctaLabelForKind, statusClass, time, failureText } from './labels.ts'
+
+export type ResidualRiskSelectionMap = Record<string, { action?: RiskDecisionAction; note?: string }>
+
+export function pruneResidualRiskSelections(
+  selections: ResidualRiskSelectionMap,
+  pending: readonly PendingResidualRiskView[],
+): ResidualRiskSelectionMap {
+  const valid = new Set(pending.map(item => item.riskKey))
+  const next: ResidualRiskSelectionMap = {}
+  for (const [key, value] of Object.entries(selections)) {
+    if (valid.has(key)) next[key] = value
+  }
+  return next
+}
+
+export function evaluateResidualRiskFormState(
+  pending: readonly PendingResidualRiskView[],
+  selections: ResidualRiskSelectionMap,
+): {
+  unansweredCount: number
+  hasRejection: boolean
+  canPass: boolean
+  decisions: RiskDecisionInput[]
+  synthesizedNote: string
+} {
+  let unansweredCount = 0
+  let hasRejection = false
+  const decisions: RiskDecisionInput[] = []
+  const escalatedParts: string[] = []
+  const rejectedParts: string[] = []
+  for (const risk of pending) {
+    const choice = selections[risk.riskKey]
+    if (!choice?.action) {
+      unansweredCount += 1
+      continue
+    }
+    const note = choice.note?.trim() || undefined
+    decisions.push({ riskKey: risk.riskKey, action: choice.action, ...(note ? { note } : {}) })
+    if (choice.action === 'escalate-unresolved') {
+      hasRejection = true
+      escalatedParts.push(`[${risk.id}] ${risk.statement}${note ? `（${note}）` : ''}`)
+    } else if (choice.action === 'reject') {
+      hasRejection = true
+      rejectedParts.push(`[${risk.id}] ${risk.statement}${note ? `（${note}）` : ''}`)
+    }
+  }
+  const noteParts: string[] = []
+  if (escalatedParts.length) noteParts.push(`转阻塞未解决项：${escalatedParts.join('；')}`)
+  if (rejectedParts.length) noteParts.push(`拒绝残余风险：${rejectedParts.join('；')}`)
+  return {
+    unansweredCount,
+    hasRejection,
+    canPass: pending.length === 0 || (unansweredCount === 0 && !hasRejection),
+    decisions,
+    synthesizedNote: noteParts.join('；'),
+  }
+}
 
 function useSnapshot(store: SuperagentStore) {
   return useSyncExternalStore(store.subscribe, () => store.snapshot())
@@ -195,6 +252,15 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
 }) {
   const { ticket } = detail
   const [deciding, setDeciding] = useState<string>()
+  const [riskSelections, setRiskSelections] = useState<ResidualRiskSelectionMap>({})
+  const pendingRisks = detail.pendingResidualRisks ?? []
+  const isFinalStage = !ticket.stages.some(item => item.name !== ticket.stage && item.status !== 'PASSED')
+  const showFinalRiskSignoff = ticket.status === 'REVIEW' && isFinalStage && pendingRisks.length > 0
+  const riskKeySignature = pendingRisks.map(item => item.riskKey).join('|')
+  useEffect(() => {
+    setRiskSelections(prev => pruneResidualRiskSelections(prev, pendingRisks))
+  }, [ticket.ticketId, riskKeySignature])
+  const riskState = evaluateResidualRiskFormState(showFinalRiskSignoff ? pendingRisks : [], riskSelections)
   // 验收决策必须自成一条反馈：host 侧拒绝（如「本阶段还有未完成的计划步骤」）
   // 以前只写进 store.error，被抽屉盖住，用户看到的就是点了没反应（F19）。
   const pending = store.pendingDecision(detail)
@@ -202,7 +268,9 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
   const locked = !!deciding || review.locked
   const decide = async (decision: 'PASS' | 'NEEDS_REVIEW' | 'INCOMPLETE' | 'FAIL', replay = false): Promise<void> => {
     setDeciding(decision)
-    try { await store.decide(detail, decision, decisionNote.trim(), replay) } finally { setDeciding(undefined) }
+    const decisionsToSend = showFinalRiskSignoff && riskState.decisions.length > 0 ? riskState.decisions : undefined
+    const effectiveNote = decisionNote.trim() || (decision !== 'PASS' ? riskState.synthesizedNote : '')
+    try { await store.decide(detail, decision, effectiveNote, replay, decisionsToSend) } finally { setDeciding(undefined) }
   }
 
   return (
@@ -241,23 +309,75 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
           <button className="sa-btn" disabled={!!deciding} onClick={() => void store.select(ticket.ticketId)}>刷新验收依据</button>
           {pending?.state === 'unknown-error' && <button className="sa-btn" disabled={!!deciding}
             onClick={() => void decide(pending.input.decision, true)}>重试原决定（版本 {pending.input.expectedRevision}）</button>}
+          {showFinalRiskSignoff && (
+            <div className="sa-residual-risks" aria-label="残余风险知情确认">
+              <h4>残余风险知情确认（{pendingRisks.length} 条）</h4>
+              <p className="sa-meta">终验进入完成前，请对每条非阻塞残余风险明确表态；未全部接受前不可通过。</p>
+              <ul>
+                {pendingRisks.map(risk => {
+                  const chosen = riskSelections[risk.riskKey]
+                  return (
+                    <li key={risk.riskKey}>
+                      <p>
+                        <strong><code>{risk.id}</code> {redactEvidenceText(risk.statement)}</strong>
+                        <span className="sa-meta">
+                          {' · '}{STAGE_LABEL[risk.stage]}
+                          {risk.severity ? ` · 严重度 ${RISK_SEVERITY_LABEL[risk.severity] ?? risk.severity}` : ''}
+                        </span>
+                      </p>
+                      <p className="sa-meta">影响：{redactEvidenceText(risk.impact)}</p>
+                      {risk.mitigation && <p className="sa-meta">缓解：{redactEvidenceText(risk.mitigation)}</p>}
+                      <div className="sa-row" role="group" aria-label={`残余风险 ${risk.id} 表态`}>
+                        {(['accept', 'reject', 'escalate-unresolved'] as const).map(action => (
+                          <button
+                            key={action}
+                            type="button"
+                            className={`sa-btn small${chosen?.action === action ? ' primary' : ''}`}
+                            aria-pressed={chosen?.action === action}
+                            disabled={locked}
+                            onClick={() => setRiskSelections(prev => ({ ...prev, [risk.riskKey]: { ...prev[risk.riskKey], action } }))}
+                          >
+                            {RISK_ACTION_LABEL[action]}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        className="sa-input"
+                        value={chosen?.note ?? ''}
+                        disabled={locked}
+                        onChange={event => setRiskSelections(prev => ({ ...prev, [risk.riskKey]: { ...prev[risk.riskKey], note: event.target.value } }))}
+                        placeholder="该条风险说明（可选）"
+                      />
+                    </li>
+                  )
+                })}
+              </ul>
+              {riskState.unansweredCount > 0 && <p className="sa-warn">尚有 {riskState.unansweredCount} 条残余风险未表态，全部表态为「接受」后才能通过。</p>}
+              {riskState.hasRejection && <p className="sa-warn">存在拒绝或转阻塞的风险项，不能通过；可点击下方「按表态退回返工」。</p>}
+            </div>
+          )}
           <input className="sa-input" value={decisionNote} onChange={event => setDecisionNote(event.target.value)} placeholder="验收备注（退回 / 不通过时必填）" />
           {error && <p className="sa-next-error" role="alert">{error}</p>}
           <div className="sa-row">
-            <button className="sa-btn primary" disabled={locked || review.passBlocked} onClick={() => void decide('PASS')}>{deciding === 'PASS' ? '验收中…' : '通过'}</button>
+            <button className="sa-btn primary" disabled={locked || review.passBlocked || (showFinalRiskSignoff && !riskState.canPass)} onClick={() => void decide('PASS')}>{deciding === 'PASS' ? '验收中…' : '通过'}</button>
+            {showFinalRiskSignoff && riskState.hasRejection && (
+              <button className="sa-btn danger" disabled={locked} onClick={() => void decide('INCOMPLETE')}>
+                {deciding === 'INCOMPLETE' ? '退回中…' : '按表态退回返工'}
+              </button>
+            )}
             <button className="sa-btn" disabled={locked} onClick={() => void decide('NEEDS_REVIEW')}>需要人工复核</button>
             <button
               className="sa-btn"
-              disabled={locked || !decisionNote.trim()}
-              title={decisionNote.trim() ? undefined : '退回前请写清缺什么，执行方才能按备注返工'}
+              disabled={locked || (!decisionNote.trim() && !riskState.hasRejection)}
+              title={decisionNote.trim() || riskState.hasRejection ? undefined : '退回前请写清缺什么，执行方才能按备注返工'}
               onClick={() => void decide('INCOMPLETE')}
             >
               {deciding === 'INCOMPLETE' ? '退回中…' : '不完整，退回'}
             </button>
             <button
               className="sa-btn danger"
-              disabled={locked || !decisionNote.trim()}
-              title={decisionNote.trim() ? undefined : '不通过前请写清原因，执行方才能按备注返工'}
+              disabled={locked || (!decisionNote.trim() && !riskState.hasRejection)}
+              title={decisionNote.trim() || riskState.hasRejection ? undefined : '不通过前请写清原因，执行方才能按备注返工'}
               onClick={() => void decide('FAIL')}
             >
               {deciding === 'FAIL' ? '提交中…' : '不通过'}
@@ -525,6 +645,7 @@ function Evidence({ reports, evalView, deliverables, reviews, quality }: {
             </ul>
           )}
           {report.unresolved.length > 0 && <p className="sa-warn">未解决：{report.unresolved.join('；')}</p>}
+          <ReportResidualRisks report={report} />
           {report.humanAction && <p>需要人工：{report.humanAction}</p>}
         </section>
       ))}
@@ -536,6 +657,31 @@ function Evidence({ reports, evalView, deliverables, reviews, quality }: {
       )}
     </div>
   )
+}
+
+export function ReportResidualRisks({ report }: { report: ReportView }) {
+  const risks = report.residualRisks ?? []
+  if (risks.length > 0) {
+    return (
+      <div className="sa-residual-risks" aria-label="残余风险">
+        <p className="sa-meta">残余风险（{risks.length} 条，非阻塞）：</p>
+        <ul>
+          {risks.map(risk => (
+            <li key={risk.id}>
+              <code>{risk.id}</code> {redactEvidenceText(risk.statement)}
+              {risk.severity ? `（严重度：${RISK_SEVERITY_LABEL[risk.severity] ?? risk.severity}）` : ''}
+              {' · 影响：'}{redactEvidenceText(risk.impact)}
+              {risk.mitigation ? ` · 缓解：${redactEvidenceText(risk.mitigation)}` : ''}
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
+  }
+  if (report.residualRiskDeclared) {
+    return <p className="sa-meta">残余风险：已明确声明无残余风险</p>
+  }
+  return <p className="sa-meta">残余风险：未声明残余风险</p>
 }
 
 /**

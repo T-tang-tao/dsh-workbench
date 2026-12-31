@@ -1049,14 +1049,20 @@ export class SuperagentStore {
     return decisionController(this.api).getPending(detail.ticket)
   }
 
-  async decide(detail: TicketDetailView, decision: 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE', note: string, replay = false): Promise<void> {
+  async decide(
+    detail: TicketDetailView,
+    decision: 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE',
+    note: string,
+    replay = false,
+    riskDecisions?: import('../shared/api.ts').RiskDecisionInput[],
+  ): Promise<void> {
     const { ticketId } = detail.ticket
     if (this.snapshotValue.detail !== detail || this.snapshotValue.selectedTicketId !== ticketId) return
     const projectCurrent = this.projectGuard()
     const generation = this.selectEpoch
     const current = () => projectCurrent() && this.snapshotValue.selectedTicketId === ticketId && generation === this.selectEpoch
     try {
-      await sendDecision(this.api, detail, decision, note, replay)
+      await sendDecision(this.api, detail, decision, note, replay, riskDecisions)
       if (!current()) return
       this.update({ error: undefined })
       await this.refreshSelection(ticketId, current)

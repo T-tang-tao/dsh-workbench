@@ -127,6 +127,7 @@ function ReadonlyWorkerRecord({ source, controllerSessionId, sessionId }: { sour
         {report.receiptState && report.receiptState !== 'applied' && <p role="status">报告尚未完成入账核验。</p>}
         {report.evidence.length > 0 && <ul aria-label="验收证据">{report.evidence.map((item, i) => <li key={i}>{item.acId} · {redactEvidenceText(item.locator)}{item.note && <p>{redactEvidenceText(item.note)}</p>}</li>)}</ul>}
         {report.unresolved.length > 0 && <ul aria-label="未解决事项">{report.unresolved.map((item, i) => <li key={i}>{redactEvidenceText(item)}</li>)}</ul>}
+        {(report.residualRisks?.length ?? 0) > 0 && <ul aria-label="残余风险">{report.residualRisks!.map(risk => <li key={risk.id}>{risk.id} · {redactEvidenceText(risk.statement)}（影响：{redactEvidenceText(risk.impact)}）</li>)}</ul>}
       </article>)}
   </div>
 }

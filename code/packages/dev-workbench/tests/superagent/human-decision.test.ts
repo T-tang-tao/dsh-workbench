@@ -68,3 +68,27 @@ it('distinguishes revoked permission from a lost response without preserving the
   await expect(ctrl.submit(params)).rejects.toMatchObject({ name: 'DecisionAccessDenied', message: '验收权限已失效，请重新打开任务。' })
   expect(ctrl.getPending(ticket)).toBeUndefined()
 })
+
+it('preserves riskDecisions across unknown-error replay, detects conflicts, and allows empty note when escalating', async () => {
+  const riskDecisions = [{ riskKey: 'rep-1:R-1', action: 'escalate-unresolved' as const, note: '必须修复' }]
+  const submitDecision = vi.fn(async (input: TicketDecisionInputV2): Promise<TicketDecisionResponse> => ({
+    ticket: { ...ticket, revision: 5, status: 'BLOCKED' } as TicketView,
+    receipt: {
+      decidedBy: 'owner', ...ticket, ...input, revisionBefore: 4, stageBefore: ticket.stage, resultStage: ticket.stage,
+      resultRevision: 5, resultStatus: 'BLOCKED', decidedAt: '2026-12-31T00:00:00Z',
+      riskDecisions: input.riskDecisions?.map(r => ({ ...r, riskId: 'R-1', reportId: 'rep-1', stage: 'testing' as const, statement: '未测高并发' })),
+    },
+  }))
+  submitDecision.mockRejectedValueOnce(new Error('network'))
+  const ctrl = new TicketDecisionController({ submitDecision })
+  await expect(ctrl.submit({ ticket, decisionContext, decision: 'INCOMPLETE', note: '', riskDecisions }))
+    .rejects.toMatchObject({ code: 'UNKNOWN_OUTCOME' })
+  await expect(ctrl.submit({
+    ticket, decisionContext, decision: 'INCOMPLETE', note: '',
+    riskDecisions: [{ riskKey: 'rep-1:R-1', action: 'reject' }],
+  })).rejects.toMatchObject({ code: 'PENDING_CONFLICT' })
+  const res = await ctrl.retry(ticket)
+  expect(submitDecision).toHaveBeenCalledTimes(2)
+  expect(submitDecision.mock.calls[1][0].riskDecisions).toEqual(riskDecisions)
+  expect(res.receipt.riskDecisions).toHaveLength(1)
+})
