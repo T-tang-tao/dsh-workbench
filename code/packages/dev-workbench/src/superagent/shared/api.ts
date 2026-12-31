@@ -486,6 +486,7 @@ export interface SessionView {
   ticketId: string
   agentId: string
   preset: string
+  modelId?: string
   promptTrace?: SessionPromptTraceView
   status: SessionStatus
   startedAt: string
@@ -572,7 +573,7 @@ export interface FormalQualityView {
 }
 export interface EvalCheck { name: string; ok: boolean; detail: string }
 export type RequirementScopeStatus = 'current' | 'legacy-unbound' | 'unverified' | 'changed' | 'unavailable'
-export interface EvalView { requirementScope?: AssignmentRequirementScope; requirementScopeStatus?: RequirementScopeStatus; evalId: string; ticketId: string; assignmentId: string; gate: EvalGate; checks: EvalCheck[]; summary: string; commit?: string; reviewIds?: string[]; createdAt: string; formalQuality?: FormalQualityView }
+export interface EvalView { requirementScope?: AssignmentRequirementScope; requirementScopeStatus?: RequirementScopeStatus; evalId: string; ticketId: string; assignmentId: string; gate: EvalGate; checks: EvalCheck[]; summary: string; commit?: string; reviewIds?: string[]; executorModelId?: string; reviewerModelId?: string; createdAt: string; formalQuality?: FormalQualityView }
 
 export type ReviewTargetKind = 'requirement' | 'code' | 'integration'
 export type ReviewResult = 'PASS' | 'NEEDS_FIX' | 'BLOCKED'
@@ -605,6 +606,7 @@ export interface ReviewView {
   sessionId: string
   stage: StageName
   reviewerAgentId: string
+  modelId?: string
   targetKind: ReviewTargetKind
   result: ReviewResult
   summary: string
@@ -650,6 +652,7 @@ export interface ProjectPolicy {
   autoMerge: boolean
   requireRequirementConfirmation: boolean
   requireFinalAcceptance: boolean
+  reviewerDistinctModel?: boolean
   maxAttempts: number
   maxReviewRetries: number
   maxTestRetries: number
