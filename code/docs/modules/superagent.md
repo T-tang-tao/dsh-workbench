@@ -172,7 +172,7 @@ state               progress|ready|blocked|failed|dropped
 summary
 evidence[]          {acId, kind:'file'|'command'|'run'|'url'|'note', locator, note?}
 deliverables[]      {kind,title,locator,digest?,version,source}
-unresolved[]        string（仅阻塞交付的问题；非阻塞说明写 summary）
+unresolved[]        string（仅阻塞交付的问题；非阻塞残余风险用 residualRisks?: [{id,statement,impact,mitigation?,severity?:low|medium|high}] + residualRiskDeclared? 区分明确无风险与存量未声明）
 humanAction?
 requestId
 createdAt
@@ -302,7 +302,7 @@ Stage: PENDING → READY → RUNNING → REVIEW → PASSED
 | FAIL | 不变 | BLOCKED，须提供理由 |
 | INCOMPLETE | 不变 | BLOCKED，须提供理由 |
 
-通过前须核对当前分派的 Eval、独审、审批和本阶段必需证据。退回不重派。工具审批由 owner 按申请原子决定，Git 限单次。写入中断时原请求只补授权和审计，不重复派发或恢复已消费的授权。
+通过前须核对当前分派的 Eval、独审、审批和本阶段必需证据；终验进入 `COMPLETED` 前，凡跨阶段存在未表态残余风险（按阶段+步骤取最新有效 `ready` 汇报，仅 `PASS` 回执中的 `accept` 结算），即使关闭 `requireFinalAcceptance` 也须停在 `REVIEW`，由 owner 通过 `decideTicketV2` 提交 `riskDecisions[]`（`accept`/`reject`/`escalate-unresolved`，纳入 `contextHash`、`decisionIntentHash` 与回执，并幂等落库 `ticket.residual-risk-decided` 事件）；仅全部 `accept` 允许 `PASS`，存在 `reject`/`escalate-unresolved` 可直接退回 `BLOCKED` 并写入阻塞原因。退回不重派。工具审批由 owner 按申请原子决定，Git 限单次。写入中断时原请求只补授权和审计，不重复派发或恢复已消费的授权。
 
 ### 4.4 重试
 
@@ -389,7 +389,7 @@ domain 版本当前保持 1：兼容扩展限于新增表及可选字段；旧�
 Worker 不向用户提问：交互工具（含 `ask_user_question`）在 Worker 会话被策略硬拒，缺口写入 `unresolved`，由主控继续协调；完成或阻塞时必须调用 `dsh_superagent_report`：
 
 ```text
-state, summary, evidence[], deliverables[], artifacts[], unresolved[], humanAction?, requestId
+state, summary, evidence[], deliverables[], artifacts[], unresolved[], residualRisks[]?, humanAction?, requestId
 ```
 
 `artifacts[]`：`{kind:'requirement'|'proposal'|'run'|'document'|'feedback'|'defect', id, title, moduleId?, path?}`。host 把它持久化为带 `assetKind/assetId/assetModule/assetTitle` 的 Deliverable，并合并进 Ticket links；产物 chip 由此出现在工作流节点上。
@@ -403,7 +403,7 @@ state, summary, evidence[], deliverables[], artifacts[], unresolved[], humanActi
 
 ### 6.4 Eval
 
-确定性 gate 分基础项与阶段项：存在匹配的 `ready` Report；每条 AC 至少一条证据（审核步骤以审核结论为准）；必需交付物存在且 locator 可解析；`unresolved` 为空（只有阻塞交付的问题才放入）；无未处理策略拒绝/待审批；Session 未取消、未超时、未报错；Policy 版本与快照一致；测试执行步骤、`kind=test` 或 `run:` 证据触发双轨校验，不看备注关键词：声明的每个当前 `run:<taskId>` 必须属于同项目、归档完整且通过，并匹配当前同一干净源码仓库的完整 Commit。正式运行 Host 在开始前和结束后独立观测干净 checkout；版本 Worker 使用当前可信 Session/Assignment 的独立 Git 租约路径和私有授权回读，不使用原始 checkout。释放后仅在原分派已完成、停止与回收确认、当前登记仓库与任务分支提交仍一致时复核精确历史归档。交付复用已核验的正式步骤时只允许原记录中的 Run/AC 与相同需求版本，并保留来源 Assignment/Eval，不冒充本次重新执行；无版本的历史记录仍可查看，不能作当前版本验收证据；本地记录不证明远端部署版本。深度审视中明确标记的历史基线可以引用同项目同仓库的旧版归档，但不能替代当前候选证据。没有声明当前正式运行时，才接受当前隔离源码租约（非版本旧流程仍按项目）的 `workspace/` 内能解析出用例数、失败/错误数与 `exit=0` 的至少两份开发侧 pytest/junit 证据文件（来源「开发侧」）。不满足则不放行，由 `formal-test` 写明原因；显式依赖链的终末正式归档步骤不能跳过或由准备、审核、其他阶段 PASS 代替，验收时按照同一步骤的最新 Assignment/Eval 绑定再次核对当前源码与正式运行归档，任务修订变化或待审批时拒绝推进；不是「仅口头完成」；计划含审核步骤时需求审核必须通过并绑定本次交付的需求资产、代码审核必须通过且无 `BLOCKER/CRITICAL/MAJOR`、`commit` 等于当前候选 HEAD，版本审核的只读工作树必须干净且当前任务分支仍匹配（`code-review-commit`），交付阶段还要求汇总审核通过、Git 候选的 `commit` 等于 HEAD 且 AC 覆盖矩阵全为 `covered`。无 Git 汇总审核由 Host 在派发时固定登记源码目录与摘要，只读审核租约须看到相同内容；提交以 `artifactRevision` 匹配摘要且禁止 Commit，Eval 与验收重新核对同一目录及摘要，失效须重新审核（`integration-review` / `integration-coverage` / `integration-commit`）；交付阶段前序阶段必须全部 `PASSED/SKIPPED`（`stage-sequence`）；推送/合并前由 `promotionBlockers` 复核「当前 Commit 验收 PASS + 代码审核绑定同一 Commit」，旧结论不放行（见 6.7）。
+确定性 gate 分基础项与阶段项：存在匹配的 `ready` Report；每条 AC 至少一条证据（审核步骤以审核结论为准）；必需交付物存在且 locator 可解析；`unresolved` 为空（只有阻塞交付的问题才放入）；`residual-risk-declared` 记录残余风险声明状态（有风险 / 明确无风险 / 存量未声明）且不作为 Eval 门禁失败项；无未处理策略拒绝/待审批；Session 未取消、未超时、未报错；Policy 版本与快照一致；测试执行步骤、`kind=test` 或 `run:` 证据触发双轨校验，不看备注关键词：声明的每个当前 `run:<taskId>` 必须属于同项目、归档完整且通过，并匹配当前同一干净源码仓库的完整 Commit。正式运行 Host 在开始前和结束后独立观测干净 checkout；版本 Worker 使用当前可信 Session/Assignment 的独立 Git 租约路径和私有授权回读，不使用原始 checkout。释放后仅在原分派已完成、停止与回收确认、当前登记仓库与任务分支提交仍一致时复核精确历史归档。交付复用已核验的正式步骤时只允许原记录中的 Run/AC 与相同需求版本，并保留来源 Assignment/Eval，不冒充本次重新执行；无版本的历史记录仍可查看，不能作当前版本验收证据；本地记录不证明远端部署版本。深度审视中明确标记的历史基线可以引用同项目同仓库的旧版归档，但不能替代当前候选证据。没有声明当前正式运行时，才接受当前隔离源码租约（非版本旧流程仍按项目）的 `workspace/` 内能解析出用例数、失败/错误数与 `exit=0` 的至少两份开发侧 pytest/junit 证据文件（来源「开发侧」）。不满足则不放行，由 `formal-test` 写明原因；显式依赖链的终末正式归档步骤不能跳过或由准备、审核、其他阶段 PASS 代替，验收时按照同一步骤的最新 Assignment/Eval 绑定再次核对当前源码与正式运行归档，任务修订变化或待审批时拒绝推进；不是「仅口头完成」；计划含审核步骤时需求审核必须通过并绑定本次交付的需求资产、代码审核必须通过且无 `BLOCKER/CRITICAL/MAJOR`、`commit` 等于当前候选 HEAD，版本审核的只读工作树必须干净且当前任务分支仍匹配（`code-review-commit`），交付阶段还要求汇总审核通过、Git 候选的 `commit` 等于 HEAD 且 AC 覆盖矩阵全为 `covered`。无 Git 汇总审核由 Host 在派发时固定登记源码目录与摘要，只读审核租约须看到相同内容；提交以 `artifactRevision` 匹配摘要且禁止 Commit，Eval 与验收重新核对同一目录及摘要，失效须重新审核（`integration-review` / `integration-coverage` / `integration-commit`）；交付阶段前序阶段必须全部 `PASSED/SKIPPED`（`stage-sequence`）；推送/合并前由 `promotionBlockers` 复核「当前 Commit 验收 PASS + 代码审核绑定同一 Commit」，旧结论不放行（见 6.7）。
 
 L1 静态、L2 单元、L3 集成与 L4 真实流程验收不能相互替代。任务完整记录的「证据」展示各级口径及最近的 L3 证据快照：未完成运行、受阻、失败、缺证、版本不匹配或当时通过。开发侧等效证据仍走原 Eval 路径，但不折算成正式 L3。记录保存验收时间与当时源码 SHA；独立审核、人工任务完成或一条正式 Run 都不会自动生成 L4 通过结论。
 
@@ -679,7 +679,7 @@ Tab：概览 / 执行 / 证据 / 权限 / 事件。
 
 - 概览：目标、AC 与证据、计划步骤（当前阶段，标角色/状态/当前步骤）、阶段进度、gate/decision、阻塞原因、上下文。执行：Assignment/Session 时间线（全部 Session，标 `stepId` 与角色）、打开原生会话、重试/暂停/取消。证据：Report、审核记录（结果/轮次/commit/findings 分级）、交付物（资产引用）、Workbench 运行链接（`archiveComplete/effectivePass` 醒目）。权限：Policy/Mandate/Approval 列表与批准拒绝。事件：倒序事件流；消息/汇报/审核/审批事件正文、运行中心事件和任务最近进展沿用证据展示脱敏，先脱敏再截断/展开，保留相对定位与原始台账。 任务详情会话交付物按已应用 Report 回执中的精确交付物 ID、Ticket、Assignment、版本与 Session 关联投影，重试共用 Assignment 时不得把另一会话的成果重复列入。旧记录、直接登记或冲突/缺失来源的交付物单独显示为来源会话未核实，不作为某次会话交付事实；只读投影不修改台账或验收门禁。 评测区区分当前 Eval 与已结算的历史 Eval，历史按分派、记录ID、时间与结果分页展示，保留失败原因；重试成功不覆盖旧评测，未完成回执不进入历史。
 - 头部动作只保留当前状态唯一主操作（`READY` 按 `nextAction.kind` 开始或启动独立审核、`REVIEW` 查看阶段验收或最终验收、`PAUSED` 恢复、`ASSIGNED`/`IN_PROGRESS` 暂停），文案统一由 `ctaLabelForKind()` 生成，不得把阶段验收写成最终验收；取消与终止只在概览底部危险区；请求未返回时按钮禁用并显示「启动中…」「恢复中…」「暂停中…」；取消必须二次确认（「取消任务」→「确认取消任务」，可用「保留任务」退出），请求期间禁用。
-- 验收决策四态：通过 / 需要人工复核 / 不完整退回 / 不通过；后两者必须填备注，备注为空时按钮禁用并说明原因。点下必须真的提交：请求期间按钮禁用并显示「验收中…」，host 拒绝（如「本阶段还有未完成的计划步骤」）在决策区内就地显示错误条，不得点了没反应。所有状态、按钮、错误用中文；空态说明当前情况与下一步。
+- 验收决策四态：通过 / 需要人工复核 / 不完整退回 / 不通过；后两者须填备注（存在拒绝或转阻塞的残余风险表态时可自动合成原因一键退回返工），无原因时按钮禁用并说明。证据页区分展示每份 Report 的残余风险清单、明确无风险与未声明三态；终验阶段存在待确认残余风险时，决策区逐条展示并要求全部选「接受」才启用「通过」。点下必须真的提交：请求期间按钮禁用并显示「验收中…」，host 拒绝（如「本阶段还有未完成的计划步骤」）在决策区内就地显示错误条，不得点了没反应。所有状态、按钮、错误用中文；空态说明当前情况与下一步。
 
 ### 11.8 只读任务服务（superagent.project）
 

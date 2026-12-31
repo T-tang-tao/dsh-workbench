@@ -2715,7 +2715,11 @@ export class SuperagentService {
     input: TicketDecisionInputV2 | undefined,
     requireAllAcceptedForFinalPass: boolean,
   ): HumanDecisionReceiptRecord['riskDecisions'] {
-    const pending = collectPendingResidualRisks(ticket, this.store.reports(ticket.ticketId), this.store.assignments(ticket.ticketId))
+    const pending = collectPendingResidualRisks(
+      ticket,
+      typeof this.store.reports === 'function' ? this.store.reports(ticket.ticketId) : [],
+      typeof this.store.assignments === 'function' ? this.store.assignments(ticket.ticketId) : [],
+    )
     const finalStage = isFinalStageAcceptance(ticket)
     if (requireAllAcceptedForFinalPass && finalStage && pending.length > 0 && !input) {
       throw new Error('存在未确认的残余风险，必须由人工在终验时逐条表态后再完成')
@@ -2969,7 +2973,11 @@ export class SuperagentService {
     if (kind === 'CONTINUE') {
       if (!next) {
         if (policy.requireFinalAcceptance) return '交付需人工验收：所有阶段已通过，等待人工确认后完成'
-        const pendingRisks = collectPendingResidualRisks(ticket, this.store.reports(ticket.ticketId), this.store.assignments(ticket.ticketId))
+        const pendingRisks = collectPendingResidualRisks(
+          ticket,
+          typeof this.store.reports === 'function' ? this.store.reports(ticket.ticketId) : [],
+          typeof this.store.assignments === 'function' ? this.store.assignments(ticket.ticketId) : [],
+        )
         if (pendingRisks.length > 0) return '存在未确认的残余风险，终验前须人工逐条表态'
         return undefined
       }

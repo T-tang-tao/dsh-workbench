@@ -19,7 +19,7 @@ export type WorkerEvidence = {
   status?: string
   availability: 'verified' | 'unverified'
   expectedOutput?: string
-  reports: Pick<ReportView, 'reportId' | 'summary' | 'state' | 'evidence' | 'unresolved' | 'createdAt' | 'receiptState'>[]
+  reports: Pick<ReportView, 'reportId' | 'summary' | 'state' | 'evidence' | 'unresolved' | 'residualRisks' | 'residualRiskDeclared' | 'createdAt' | 'receiptState'>[]
 }
 
 /** An evidence projection, not a native transcript or a grant to use the session. */
@@ -60,7 +60,10 @@ export function resolveWorkerEvidence(input: {
     expectedOutput: assignment.expectedOutput, availability: 'verified',
     reports: detail.reports.filter(item => item.ticketId === base.ticketId && item.assignmentId === assignment.assignmentId &&
       item.sessionId === targetSessionId).map(item => ({ reportId: item.reportId, summary: item.summary,
-        state: item.state, evidence: item.evidence, unresolved: item.unresolved, createdAt: item.createdAt, receiptState: item.receiptState })),
+        state: item.state, evidence: item.evidence, unresolved: item.unresolved,
+        ...(item.residualRisks !== undefined ? { residualRisks: item.residualRisks } : {}),
+        ...(item.residualRiskDeclared !== undefined ? { residualRiskDeclared: item.residualRiskDeclared } : {}),
+        createdAt: item.createdAt, receiptState: item.receiptState })),
   }
 }
 
