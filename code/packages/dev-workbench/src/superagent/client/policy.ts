@@ -9,10 +9,10 @@ import type { AgentView, Autonomy, ProjectPolicy } from '../shared/api.ts'
  */
 
 export type PolicyFlag = {
-  [K in keyof ProjectPolicy]: Exclude<ProjectPolicy[K], undefined> extends boolean ? K : never
+  [K in keyof ProjectPolicy]-?: Exclude<ProjectPolicy[K], undefined> extends boolean ? K : never
 }[keyof ProjectPolicy]
 export type PolicyNumber = {
-  [K in keyof ProjectPolicy]: Exclude<ProjectPolicy[K], undefined> extends number ? K : never
+  [K in keyof ProjectPolicy]-?: Exclude<ProjectPolicy[K], undefined> extends number ? K : never
 }[keyof ProjectPolicy]
 export type PolicyReviewModeKey = 'requirementReviewMode' | 'codeReviewMode'
 

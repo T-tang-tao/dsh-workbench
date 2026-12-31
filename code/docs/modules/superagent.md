@@ -185,7 +185,7 @@ gate                PASS|FAIL|INCOMPLETE
 checks[]            {code, ok, detail}
 policyVersion
 commit?             代码阶段评估时的 HEAD
-reviewIds?          本次评估采信的审核记录
+reviewIds?          本次评估采信的审核记录；可选 executorModelId / reviewerModelId 由 Host 采信
 createdAt
 ```
 **Review**
@@ -195,7 +195,7 @@ createdAt
 ```text
 reviewId, ticketId, assignmentId, sessionId
 stage
-reviewerAgentId
+reviewerAgentId     审核 Agent ID；可选 modelId 由 Host 单方采信（provider/model，不信任 Agent 自报）
 targetKind          requirement|code|integration
 result              PASS|NEEDS_FIX|BLOCKED
 summary
@@ -787,7 +787,7 @@ config key `project-policy:<projectId>`，默认值：
 autonomy=confirm
 requirementReviewMode=automatic  codeReviewMode=automatic  autoTesting=true  autoRetry=true  autoCommit=true
 autoPush=false  autoMerge=false
-requireRequirementConfirmation=true  requireFinalAcceptance=true
+requireRequirementConfirmation=true  requireFinalAcceptance=true  reviewerDistinctModel=false
 maxAttempts=3  maxReviewRetries=2  maxTestRetries=2  timeoutMinutes=120
 ```
 
@@ -813,7 +813,7 @@ maxAttempts=3  maxReviewRetries=2  maxTestRetries=2  timeoutMinutes=120
 
 ### 16.6 不变量
 
-- 执行方不能审自己：审核 Agent 与执行 Agent 必须是不同 agentId、不同 preset，且审核会话只读。
+- 执行方不能审自己：审核 Agent 与执行 Agent 必须是不同 agentId、不同 preset，且审核会话只读；当项目策略开启 `reviewerDistinctModel=true` 时，Eval 的 `reviewer-distinct` 额外要求 Host 采信的审核模型与执行模型异源（忽略 `reasoningEffort`，同源或模型未记录均判 `INCOMPLETE`；策略关闭时只记录不阻断，存量缺字段按未记录兼容）。
 - 测试结论只认真实产物（`run:` locator + `archiveComplete/effectivePass`，或可解析的开发侧 pytest/junit 证据 + `exit=0`），模型自述不算通过。
 - 审核记录绑定 commit 或资产版本；代码变更后旧审核失效，必须重新审核。
 - 人工启动审核只创建或恢复 Reviewer 派发，不写审核结论、不改变验收决定；审核结论仍只能由固定 Reviewer 通过 `dsh_superagent_review` 提交。
