@@ -222,10 +222,10 @@ export class Store {
       ) {
         throw new Error('Human decision event receipt mismatch')
       }
-      return
+    } else {
+      await this.eventsTable.put(eventId, record)
+      this.changed(receipt.ticketId)
     }
-    await this.eventsTable.put(eventId, record)
-    this.changed(receipt.ticketId)
     if (receipt.riskDecisions?.length) {
       const riskEventId = `evt-${receipt.ticketId}-risk-decision-${receipt.intentHash}`
       const riskRecord: EventRecord = {

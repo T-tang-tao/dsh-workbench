@@ -413,4 +413,40 @@ describe('SuperagentService residual risks & informed final acceptance (#300)', 
     })
     expect(res.ticket.status).toBe('COMPLETED')
   })
+
+  it('recovers missing ticket.residual-risk-decided event on replay when crash occurs after ticket.decided', async () => {
+    const { store, service, identities } = makeHarness(projectRoot)
+    const { ticketId, sessionId } = await seedRunningTicket(store, identities, projectRoot)
+
+    await service.report({
+      ticketId,
+      state: 'ready',
+      summary: 'done with risk',
+      evidence: [{ acId: 'AC-1', kind: 'file', locator: 'a.ts', note: 'ok' }],
+      residualRisks: [{ id: 'R-CRASH', statement: '模拟中断恢复', impact: '事件补齐', severity: 'low' }],
+      requestId: 'req-crash',
+    }, sessionId)
+
+    const detail = await service.ticketWithDelivery(ticketId)
+    const ctx = detail.decisionContext!
+    const riskKey = detail.pendingResidualRisks![0].riskKey
+    const passInput = {
+      ticketId,
+      requestId: 'dec-crash',
+      expectedRevision: ctx.revision,
+      contextHash: ctx.contextHash,
+      decision: 'PASS' as const,
+      riskDecisions: [{ riskKey, action: 'accept' as const }],
+    }
+    await service.decideTicketV2(passInput)
+    const receipt = store.ticket(ticketId)!.humanDecisionReceipts!.find(r => r.requestId === 'dec-crash')!
+    // Simulate a crash after ticket.decided was written but before ticket.residual-risk-decided was written
+    const riskEventId = `evt-${ticketId}-risk-decision-${receipt.intentHash}`
+    await (store as unknown as { eventsTable: { delete(k: string): Promise<boolean> } }).eventsTable.delete(riskEventId)
+    expect(store.events(ticketId).filter(e => e.type === 'ticket.residual-risk-decided')).toHaveLength(0)
+
+    // Replaying putHumanDecisionEventOnce / decideTicketV2 must recover the missing risk event
+    await service.decideTicketV2(passInput)
+    expect(store.events(ticketId).filter(e => e.type === 'ticket.residual-risk-decided')).toHaveLength(1)
+  })
 })
