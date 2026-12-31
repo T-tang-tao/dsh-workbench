@@ -93,6 +93,7 @@ export const CHECK_NAMES = {
   acceptanceEvidence: 'acceptance-evidence',
   deliverables: 'deliverables',
   unresolved: 'unresolved',
+  residualRiskDeclared: 'residual-risk-declared',
   stageSequence: 'stage-sequence',
   approvals: 'approvals',
   session: 'session',
@@ -116,7 +117,8 @@ export const CHECK_CONTRACTS: readonly CheckContract[] = [
   { name: CHECK_NAMES.assignmentMatch, rule: '汇报的 assignmentId 必须等于当前 Assignment 的 assignmentId。' },
   { name: CHECK_NAMES.acceptanceEvidence, rule: '每条验收标准都要在 evidence 里有同 acId 的条目；审核步骤改看审核结论。' },
   { name: CHECK_NAMES.deliverables, rule: 'requirements/design/development/testing/delivery 阶段 deliverables 不得为空；requirements 阶段还要有 kind="requirement"、design 阶段还要有 kind="proposal" 的 artifact。' },
-  { name: CHECK_NAMES.unresolved, rule: 'unresolved 必须是空数组；非阻塞说明写进 summary。' },
+  { name: CHECK_NAMES.unresolved, rule: 'unresolved 必须是空数组；非阻塞说明写进 summary 或 residualRisks。' },
+  { name: CHECK_NAMES.residualRiskDeclared, rule: '记录残余风险声明状态；非阻塞残余风险填入 residualRisks，明确无风险传空数组，不作为门禁失败项。' },
   { name: CHECK_NAMES.stageSequence, rule: 'delivery 阶段除 delivery 外所有阶段的 status 必须是 PASSED 或 SKIPPED。' },
   { name: CHECK_NAMES.approvals, rule: '不得存在待审批事项。' },
   { name: CHECK_NAMES.session, rule: 'Session 记录缺失时不判失败；存在时 status 必须是 RUNNING 或 SUCCEEDED。' },
@@ -196,6 +198,14 @@ export function evaluate(input: EvalInput): EvalResult {
 
   const blocking = report?.unresolved ?? []
   add('unresolved', blocking.length === 0, blocking.length === 0 ? '没有未解决问题' : `未解决：${blocking.join('；')}`)
+
+  const declaredRisks = report?.residualRisks ?? []
+  const residualDetail = report?.residualRiskDeclared
+    ? (declaredRisks.length > 0
+      ? `已声明 ${declaredRisks.length} 条非阻塞残余风险（终验前须人工逐条确认）`
+      : '已明确声明无残余风险')
+    : '未声明残余风险（按未声明兼容记录）'
+  add('residual-risk-declared', true, residualDetail)
 
   if (input.ticket.stage === 'delivery' && !isReview) {
     const open = input.ticket.stages.filter(item => item.name !== 'delivery' && !['PASSED', 'SKIPPED'].includes(item.status))

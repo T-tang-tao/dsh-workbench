@@ -441,3 +441,37 @@ describe('multi-step testing evidence', () => {
     expect(claimed.checks.find(check => check.name === 'formal-test')?.ok).toBe(false)
   })
 })
+
+describe('residual-risk-declared check', () => {
+  it('records declared non-empty residual risks without failing the eval gate', () => {
+    const result = evaluate(input({
+      report: report({
+        residualRiskDeclared: true,
+        residualRisks: [
+          { id: 'R-1', statement: '未压测 10k 并发', impact: '高负载可能延迟', severity: 'medium' },
+          { id: 'R-2', statement: '使用本地回退缓存', impact: '重启后缓存清空', mitigation: '下迭代接持久化' },
+        ],
+      }),
+    }))
+    expect(result.gate).toBe('PASS')
+    const check = result.checks.find(c => c.name === 'residual-risk-declared')
+    expect(check?.ok).toBe(true)
+    expect(check?.detail).toContain('2 条')
+  })
+
+  it('distinguishes explicit empty declaration from undeclared legacy reports', () => {
+    const explicitNone = evaluate(input({
+      report: report({ residualRiskDeclared: true, residualRisks: [] }),
+    }))
+    expect(explicitNone.gate).toBe('PASS')
+    const noneCheck = explicitNone.checks.find(c => c.name === 'residual-risk-declared')
+    expect(noneCheck?.ok).toBe(true)
+    expect(noneCheck?.detail).toContain('明确声明无残余风险')
+
+    const legacy = evaluate(input({ report: report() }))
+    expect(legacy.gate).toBe('PASS')
+    const legacyCheck = legacy.checks.find(c => c.name === 'residual-risk-declared')
+    expect(legacyCheck?.ok).toBe(true)
+    expect(legacyCheck?.detail).toContain('未声明')
+  })
+})

@@ -239,7 +239,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
 
   disposers.push(ctx.tools.register({
     name: 'dsh_superagent_report',
-    description: 'Worker 专用：提交执行汇报。state=progress 记录进度；ready 表示完成并进入验收；blocked/failed 表示无法继续。ready 必须为每个验收项提供证据，否则 Eval 判 INCOMPLETE。',
+    description: 'Worker 专用：提交执行汇报。state=progress 记录进度；ready 表示完成并进入验收；blocked/failed 表示无法继续。ready 必须为每个验收项提供证据，否则 Eval 判 INCOMPLETE。仅阻塞交付的问题放 unresolved；非阻塞残余风险（未验证假设、技术债、降级边界等）放 residualRisks，明确无残余风险可传空数组 []。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -287,6 +287,23 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
           },
         },
         unresolved: { type: 'array', items: { type: 'string' } },
+        residualRisks: {
+          type: 'array',
+          maxItems: 24,
+          description: '可选，非阻塞残余风险列表；与 unresolved 互斥。传入 [] 表示明确声明无残余风险；省略表示未声明。',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['id', 'statement', 'impact'],
+            properties: {
+              id: { type: 'string', minLength: 1, maxLength: 64 },
+              statement: { type: 'string', minLength: 1, maxLength: 500 },
+              impact: { type: 'string', minLength: 1, maxLength: 500 },
+              mitigation: { type: 'string', minLength: 1, maxLength: 500 },
+              severity: { type: 'string', enum: ['low', 'medium', 'high'] },
+            },
+          },
+        },
         humanAction: { type: 'string' },
         requestId: { type: 'string' },
       },
