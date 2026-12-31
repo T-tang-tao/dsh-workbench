@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 import { releasedExecutionCheckout } from './isolation.ts'
+import { normalizeModelId, type RawModelSelection } from './model-distinct.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { IsolationRecord, StopObservation, StopObservationState } from './schema.ts'
 
@@ -14,6 +15,14 @@ export interface SessionControllerPort {
   /** 可选的停止状态查询；缺失时退回 Agent 注册表观察。 */
   events?: NativeAuditReader
   inspect?(sessionId: string): Promise<{ state: StopObservationState; status?: string; epoch?: string }>
+  projections?(request: { sessionId: string }): Promise<{
+    values?: {
+      modelSelection?: {
+        lastUsed?: RawModelSelection | null
+        pending?: RawModelSelection | null
+      }
+    }
+  } | null>
 }
 
 export interface AgentInboxPort {
@@ -30,6 +39,8 @@ export interface AgentHandle {
   status?: string
   session?: unknown
   inbox?: AgentInboxPort
+  model?: { current(): RawModelSelection | undefined }
+  options?: RawModelSelection
   ctx?: { systemPrompt?: PromptSectionPort }
 }
 
@@ -211,6 +222,35 @@ export class Runtime {
     } catch {
       return undefined
     }
+  }
+
+  /**
+   * Host-trusted model observation for a Session. Prefers the durable
+   * `modelSelection.lastUsed` projection (recorded from the actual LLM request
+   * header), then falls back to the live Agent handle's `model.current()` and
+   * `options`. Never reads model claims from Agent tool arguments.
+   */
+  async resolveSessionModelId(sessionId: string): Promise<string | undefined> {
+    const controller = this.services.sessionController
+    if (controller?.projections) {
+      try {
+        const projection = await controller.projections({ sessionId })
+        const lastUsed = normalizeModelId(projection?.values?.modelSelection?.lastUsed)
+        if (lastUsed) return lastUsed
+      } catch {
+        // Older or mocked hosts may not expose projections; fall through safely.
+      }
+    }
+    try {
+      const agent = this.services.agents?.get(sessionId) ?? (await this.resolve(sessionId))
+      const fromModel = normalizeModelId(agent?.model?.current?.())
+      if (fromModel) return fromModel
+      const fromOptions = normalizeModelId(agent?.options)
+      if (fromOptions) return fromOptions
+    } catch {
+      // Unreachable live agent must never abort reporting or review.
+    }
+    return undefined
   }
 
   async ensureSession(options: EnsureSessionOptions): Promise<AgentHandle> {

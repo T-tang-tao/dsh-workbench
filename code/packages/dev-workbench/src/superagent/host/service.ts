@@ -73,6 +73,7 @@ import {
   synthesizeRiskDecisionNote,
   validateAndBuildRiskDecisions,
 } from './residual-risks.ts'
+import { normalizeModelId, resolveExecutionModelId, type RawModelSelection } from './model-distinct.ts'
 import type {
   ApprovalRecord, AssignmentRecord, DeliverableRecord, EvalRecord, HumanDecisionReceiptRecord, IsolationRecord, MandateRecord, ReportRecord, ReviewRecord,
   SessionRecord, TicketRecord,
@@ -106,6 +107,7 @@ export const DEFAULT_PROJECT_POLICY: Omit<ProjectPolicy, 'autonomy' | 'maxAttemp
   autoMerge: false,
   requireRequirementConfirmation: true,
   requireFinalAcceptance: true,
+  reviewerDistinctModel: false,
   maxReviewRetries: 2,
   maxTestRetries: 2,
   timeoutMinutes: 120,
@@ -288,6 +290,7 @@ export class SuperagentService {
   private queueTimer?: ReturnType<typeof setInterval>
   private changeBus?: ChangeBus
   private expiringAssignments: Promise<void> = Promise.resolve()
+  private readonly observedSessionModels = new Map<string, string>()
 
   private get effects(): EffectQueue {
     this.effectsQueue ??= new EffectQueue(this.store)
@@ -311,6 +314,41 @@ export class SuperagentService {
   /** Accumulates native session events into per-session metrics; flushed at most twice a second. */
   noteSessionEvent(sessionId: string, event: ObservedSessionEvent | undefined): void {
     this.monitor.noteSessionEvent(sessionId, event)
+  }
+
+  /** Records Host-observed model identity from DSH `agent/request-finish` events (never from Agent tool args). */
+  async noteAgentModel(sessionId: string, selection: RawModelSelection | string | undefined): Promise<void> {
+    const modelId = normalizeModelId(selection)
+    if (!sessionId || !modelId) return
+    this.observedSessionModels.set(sessionId, modelId)
+    const session = typeof this.store.session === 'function' ? this.store.session(sessionId) : undefined
+    if (!session || session.modelId === modelId) return
+    try {
+      await this.store.updateSession(sessionId, current => current.modelId === modelId ? current : { ...current, modelId })
+    } catch {
+      // Session persistence updates from background events must never fail the host loop.
+    }
+  }
+
+  private async observeSessionModel(sessionId: string): Promise<string | undefined> {
+    const cached = this.observedSessionModels.get(sessionId)
+    const resolved = cached
+      ?? (typeof this.runtime.resolveSessionModelId === 'function'
+        ? await this.runtime.resolveSessionModelId(sessionId).catch(() => undefined)
+        : undefined)
+    const session = typeof this.store.session === 'function' ? this.store.session(sessionId) : undefined
+    const modelId = normalizeModelId(resolved ?? session?.modelId)
+    if (modelId) {
+      this.observedSessionModels.set(sessionId, modelId)
+      if (session && session.modelId !== modelId) {
+        try {
+          await this.store.updateSession(sessionId, current => current.modelId === modelId ? current : { ...current, modelId })
+        } catch {
+          // Non-fatal; evaluation also carries the resolved value directly.
+        }
+      }
+    }
+    return modelId
   }
 
   private activationRecoveryTail: Promise<void> = Promise.resolve()
@@ -541,6 +579,7 @@ export class SuperagentService {
       autoMerge: bool('autoMerge'),
       requireRequirementConfirmation: bool('requireRequirementConfirmation'),
       requireFinalAcceptance: bool('requireFinalAcceptance'),
+      reviewerDistinctModel: bool('reviewerDistinctModel'),
       maxAttempts: integer('maxAttempts', this.config.maxAttempts),
       maxReviewRetries: integer('maxReviewRetries', DEFAULT_PROJECT_POLICY.maxReviewRetries),
       maxTestRetries: integer('maxTestRetries', DEFAULT_PROJECT_POLICY.maxTestRetries),
@@ -619,7 +658,7 @@ export class SuperagentService {
     }
     const allowed = new Set([
       'autonomy', 'requirementReviewMode', 'codeReviewMode', 'autoTesting', 'autoRetry', 'autoCommit', 'autoPush', 'autoMerge',
-      'requireRequirementConfirmation', 'requireFinalAcceptance', 'maxAttempts', 'maxReviewRetries', 'maxTestRetries', 'timeoutMinutes',
+      'requireRequirementConfirmation', 'requireFinalAcceptance', 'reviewerDistinctModel', 'maxAttempts', 'maxReviewRetries', 'maxTestRetries', 'timeoutMinutes',
     ])
     for (const key of Object.keys(patch)) if (!allowed.has(key)) throw new Error(`未知策略字段：${key}`)
     const next: ProjectPolicy = { ...previous, ...(patch as Partial<ProjectPolicy>), revision: previous.revision + 1 }
@@ -629,7 +668,7 @@ export class SuperagentService {
     }
     for (const key of [
       'autoTesting', 'autoRetry', 'autoCommit', 'autoPush', 'autoMerge',
-      'requireRequirementConfirmation', 'requireFinalAcceptance',
+      'requireRequirementConfirmation', 'requireFinalAcceptance', 'reviewerDistinctModel',
     ] as const) {
       if (typeof next[key] !== 'boolean') throw new Error(`${key} 必须是布尔值`)
     }
@@ -644,7 +683,7 @@ export class SuperagentService {
     }
     await this.store.putConfig(`project-policy:${project.id}`, JSON.stringify(next))
     await this.store.putConfig(`project:${project.id}:autonomy`, next.autonomy)
-    const permissionChanged = (['autoCommit', 'autoPush', 'autoMerge', 'requireRequirementConfirmation', 'requireFinalAcceptance'] as const)
+    const permissionChanged = (['autoCommit', 'autoPush', 'autoMerge', 'requireRequirementConfirmation', 'requireFinalAcceptance', 'reviewerDistinctModel'] as const)
       .some(key => previous[key] !== next[key])
     if (permissionChanged) {
       for (const ticket of this.store.tickets()) {
@@ -3467,11 +3506,21 @@ export class SuperagentService {
     // Prepare the evaluation before changing any terminal state. The report record is
     // the write-ahead receipt for its deterministic ledger mutations.
     {
+      await this.observeSessionModel(sessionId)
       const step = currentStep(ticketBefore)
       const testAssetReview = await this.resolveTestAssetReview(ticketBefore, step)
       const head = testAssetReview?.requiresCommit === false ? undefined : await this.versionTaskHead(ticketBefore)
       const reviews = this.store.reviews(input.ticketId)
       const requiredReviews: ReviewTarget[] = step?.role === 'review' ? [activeReviewTarget(ticketBefore)] : []
+      const reviewerDistinctModel = Boolean(this.projectPolicy(ticketBefore.projectId).reviewerDistinctModel)
+      const executorModelId = requiredReviews.length > 0
+        ? resolveExecutionModelId(
+          ticketBefore,
+          this.store.assignments(ticketBefore.ticketId),
+          this.store.sessions(ticketBefore.ticketId),
+          requiredReviews[0],
+        )
+        : undefined
       const runLocators = report.evidence.filter(item=>item.locator.startsWith('run:')).map(item=>item.locator)
       const candidates = runLocators.length>0
       const project = candidates ? await this.workbench.project(ticketBefore.projectId).catch(() => undefined) : undefined
@@ -3516,6 +3565,8 @@ export class SuperagentService {
         ...(priorFormal&&priorAssignment?{priorFormalEvidence:{evaluation:priorFormal,assignment:priorAssignment}}:{}),
         ...(engineeringEvidence ? { engineeringEvidence } : {}),
         ...(formalSource ? { formalSource } : {}),
+        reviewerDistinctModel,
+        ...(executorModelId ? { executorModelId } : {}),
       })
       const scopeStatus=assignment.requirementScope?requirementScopeStatus(assignment.requirementScope,await this.captureAssignmentRequirements(ticketBefore).catch(()=>undefined)):undefined
       const scopeBlocked=scopeStatus==='changed'||scopeStatus==='unavailable'
@@ -3536,6 +3587,8 @@ export class SuperagentService {
         stage: ticketBefore.stage,
         commit: head,
         reviewIds: reviews.filter(item => item.stage === ticketBefore.stage).map(item => item.reviewId),
+        ...(evalResult.executorModelId ? { executorModelId: evalResult.executorModelId } : {}),
+        ...(evalResult.reviewerModelId ? { reviewerModelId: evalResult.reviewerModelId } : {}),
         integrationDirectory: currentSession?.integrationDirectory,
         createdAt: now,
       }
@@ -3787,6 +3840,7 @@ export class SuperagentService {
       }
       coverage = items
     }
+    const reviewerModelId = await this.observeSessionModel(sessionId)
     this.assertLiveAuthority(sessionId, ticket.ticketId)
     const round = this.store.reviews(ticket.ticketId).filter(item => item.targetKind === target).length + 1
     const review: ReviewRecord = {
@@ -3796,6 +3850,7 @@ export class SuperagentService {
       sessionId,
       stage: step.stage,
       reviewerAgentId: identity.agentId,
+      ...(reviewerModelId ? { modelId: reviewerModelId } : {}),
       targetKind: target,
       result: input.result,
       summary: summary.slice(0, MAX_EVIDENCE_NOTE * 4),

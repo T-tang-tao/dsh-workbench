@@ -120,6 +120,11 @@ export class Superagent extends TypertRemoteService {
     ctx.effect(() => ctx.on('session/event', (session, event) => {
       this.service?.noteSessionEvent(String(session.id), event)
     }))
+    ctx.effect(() => (ctx as unknown as { on(event: string, listener: (payload: { agent?: { id?: unknown }; config?: { provider?: string; model?: string; reasoningEffort?: string } }) => void): () => void }).on('agent/request-finish', payload => {
+      if (payload?.agent?.id && payload.config) {
+        void this.service?.noteAgentModel(String(payload.agent.id), payload.config)
+      }
+    }))
   }
 
   private ready(): Promise<void> {
