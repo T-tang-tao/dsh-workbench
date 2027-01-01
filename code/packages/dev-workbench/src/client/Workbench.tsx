@@ -346,7 +346,7 @@ type WorkspaceRailProps = Pick<ModuleProps, 'store'|'state'> & {
   inProgress?: boolean
   go: (id:SectionId)=>void
 }
-const WorkspaceRail = React.memo(function WorkspaceRail({store,state,rail,visibleIds,activeSection,inProgress,go}:WorkspaceRailProps) {
+function WorkspaceRail({store,state,rail,visibleIds,activeSection,inProgress,go}:WorkspaceRailProps) {
   const projectScope = state.viewFilters?.['project-scope']?.query
   const openWorkspacePage = (section: SectionId, all=false) => {
     store.setViewFilter('project-scope',{query:all?'all':''})
@@ -407,12 +407,10 @@ const WorkspaceRail = React.memo(function WorkspaceRail({store,state,rail,visibl
       <div className="twb-rail-group">{link('home','发起目标')}</div>
     </div>
   }
-  return workspaceRail()
-}, (a,b) => a.store===b.store && a.rail===b.rail && a.go===b.go &&
-  a.activeSection===b.activeSection && a.inProgress===b.inProgress &&
-  a.state.workspace===b.state.workspace && a.state.filters.projectId===b.state.filters.projectId &&
-  a.state.viewFilters?.['project-scope']?.query===b.state.viewFilters?.['project-scope']?.query &&
-  a.visibleIds.length===b.visibleIds.length && a.visibleIds.every((id,i)=>id===b.visibleIds[i]))
+  return React.useMemo(workspaceRail, [
+    store, rail, go, activeSection, inProgress, state.workspace, state.filters.projectId, projectScope, visibleIds,
+  ])
+}
 
 /** Keep project navigation available when the native progress slot owns the centre. */
 export function LinkedWorkspaceRail(props:Pick<WorkspaceRailProps,'store'|'go'|'inProgress'|'rail'>) {
