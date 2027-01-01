@@ -25,7 +25,7 @@ it.skipIf(!existsSync(browser))('switches panes at the real project progress she
         api:{listWorkPage:async()=>({ok:true,value:{items:[work],total:1,hasMore:false}})},
         readWorkspace:async()=>({projects:[{id:'P',name:'订单中心'}],selectedProjectId:'P'}),
         readTickets:async()=>[{status:'REVIEW',links:[{kind:'work',id}]}],
-        preferredProject:()=> 'P', preferredWork:()=> id, rememberProject:()=>{}, rememberWork:()=>{},
+        initialWorkId:id, workspaceProjectId:'P', preferredProject:()=> 'old', preferredWork:()=> 'previous', rememberProject:()=>{}, rememberWork:()=>{},
         renderBoard:()=> <div>验收标准</div>, manageWork:()=>{}, sessions:{}
       }
       const host = document.querySelector('main')
@@ -37,10 +37,21 @@ it.skipIf(!existsSync(browser))('switches panes at the real project progress she
       const buttons = () => [...host.querySelectorAll('.twb-switcher button')].filter(visible)
       async function check(){
         for(let i=0;i<30 && !host.querySelector('.twb-progress-chat');i++) await wait()
+        if(!host.textContent.includes('返回项目总览'))throw Error('missing project return')
         const rows = []
         for(const width of [1440,1024,740,390]){
           host.style.width = width+'px'
           await wait()
+          if(width===1440){
+            const toggle=host.querySelector('.twb-expand-chat')
+            const chat=host.querySelector('.twb-progress-chat')
+            toggle.click()
+            await wait()
+            if(panes().join()!=='list,chat'||chat.clientWidth<900) throw Error('workspace did not expand')
+            toggle.click()
+            await wait()
+            if(host.querySelector('.twb-progress-chat')!==chat) throw Error('session remounted')
+          }
           const actions = buttons()
           const views = []
           for(const button of actions){

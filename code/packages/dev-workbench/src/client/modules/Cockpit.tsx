@@ -1,3 +1,5 @@
+import type { WorkPage } from '../../shared/api.js'
+import { ProjectHome } from './ProjectHome.js'
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ArrowRight, Bot, Bug, FileText, ListChecks, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
 import type { AssetSummary, CockpitProjectRow, CockpitSummary, CockpitTodo, TaskView } from '../../shared/api.js'
@@ -203,9 +205,9 @@ function distinctAttentionRows(rows:readonly AttentionTodo[]):AttentionTodo[]{
 }
 
 /** Both overview and My Work use one read/aggregation contract; only mounted page polls. */
-function useUnifiedAttention(store: ModuleProps['store'],state: ModuleProps['state'],services?: ModuleProps['services']) {
+function useUnifiedAttention(store: ModuleProps['store'],state: ModuleProps['state'],services?: ModuleProps['services'], focus?:{id:string;name:string;path:string}, firstPage?:()=>Promise<WorkPage>) {
   const cockpit=state.cockpit
-  const projects=cockpit?.projects??[]
+  const projects=focus?[{...focus,pending:cockpit?.projects.find(row=>row.id===focus.id)?.pending}]:cockpit?.projects??[]
   const [ticketRead, setTicketRead] = useState<ProjectReadState>()
   const [workRead,setWorkRead]=useState<{scope:string;generation:number;projects:Record<string,{status:'loading'|'ready';data?:WorkAttentionPage;lastKnown?:WorkAttentionPage}>}>()
   const [ticketRefresh, refreshTickets] = useState(0)
@@ -224,7 +226,7 @@ function useUnifiedAttention(store: ModuleProps['store'],state: ModuleProps['sta
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange',refresh) }
   }, [])
   const scope = JSON.stringify([state.workspace?.workspaceRoot ?? '', projects.map(project=>[project.id,project.path]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))])
-  const ticketReadKey = JSON.stringify([scope,cockpit?.generatedAt ?? '',ticketRefresh])
+  const ticketReadKey = JSON.stringify([scope,focus?'focused':cockpit?.generatedAt ?? '',ticketRefresh])
   const ticketAvailable = !!superagentProjects?.workflow
   const workAvailable = typeof store.api?.listWorkPage === 'function'
   const workProjects = workAvailable && workRead?.scope===scope ? workRead.projects : {}
@@ -239,7 +241,7 @@ function useUnifiedAttention(store: ModuleProps['store'],state: ModuleProps['sta
   const ticketError = ticketAvailable && projection.errors.length > 0
   const ticketLoading = !ticketReady && ticketAvailable && Object.values(read.projects).some(item=>item.status==='loading')
   useEffect(() => {
-    if ((!ticketAvailable && !workAvailable) || !cockpit || !projects.length) return
+    if ((!ticketAvailable && !workAvailable) || (!cockpit && !focus) || !projects.length) return
     const current = ++generation.current
     const ids = projects.map(project=>project.id)
     let cancelled = false
@@ -255,7 +257,7 @@ function useUnifiedAttention(store: ModuleProps['store'],state: ModuleProps['sta
       }, error=>{
         if (!cancelled) setTicketRead(previous=>previous ? settleProjectRead(previous,scope,current,projectId,{error:error instanceof Error ? error.message : String(error)}) : previous)
       }).finally(()=>{if(!cancelled) pendingReads.current=Math.max(0,pendingReads.current-1)})
-      if(workAvailable)void readWorkAttentionPages(projectId,request=>boundedAttentionRead(()=>value(store.api.listWorkPage(request)))).then(data=>{
+      if(workAvailable)void readWorkAttentionPages(projectId,request=>!request.cursor && firstPage ? firstPage() : boundedAttentionRead(()=>value(store.api.listWorkPage(request)))).then(data=>{
         if(!cancelled)setWorkRead(previous=>previous?.scope===scope&&previous.generation===current?
           {...previous,projects:{...previous.projects,[projectId]:{status:'ready',data,lastKnown:data.complete?data:previous.projects[projectId]?.lastKnown}}}:previous)
       }).finally(()=>{if(!cancelled)pendingReads.current=Math.max(0,pendingReads.current-1)})
@@ -456,19 +458,39 @@ function OverviewTaskPanel({ groups, loading, projectName, onOpen, onAll }: {
 }
 
 /** 项目总览：跨项目汇总。单项目细节从这一页下钻到项目档案。 */
-export function ProjectOverview({ store, state, navigate, services }: ModuleProps) {
+export function ProjectOverview({ store, state, navigate, services, singleProject, openGoal, testing = false, releaseEnabled = false }: ModuleProps & { releaseEnabled?:boolean; openGoal?: (projectId:string,workId:string)=>void; singleProject?: boolean; testing?: boolean }) {
+  const allProjects = singleProject && state.viewFilters?.['project-scope']?.query === 'all'
+  const setAllProjects = (all:boolean) => { if(singleProject) store.setViewFilter('project-scope',{query:all?'all':''}) }
   const [query, setQuery] = useState('')
   useEffect(() => { if (!store.getSnapshot().cockpit) void store.loadCockpit() }, [store])
   const agentService = services?.agentCenter
   const workspaceRoot = state.workspace?.workspaceRoot
-  const runtimeStore = useMemo(() => createAgentCenterStore(agentService), [agentService, workspaceRoot])
+  const focus = singleProject && !allProjects ? state.workspace?.projects.find(row=>row.id===state.filters.projectId) : undefined
+  const scopeKey = JSON.stringify([workspaceRoot,focus?.id,focus?.path])
+  // 只合并同时在途的首屏读取，刷新和重试仍取最新结果。
+  const firstPage = useMemo(()=>{
+    if (!focus) return undefined
+    let pending:Promise<WorkPage>|undefined
+    return () => pending ??= boundedAttentionRead(()=>value(store.api.listWorkPage({
+      projectId:focus.id,limit:100,includeArchived:false,
+    }))).finally(()=>{ pending=undefined })
+  },[scopeKey,store])
+  const runtimeStore = useMemo(() => createAgentCenterStore(focus && agentService?.board ? {
+    ...agentService,
+    boards:async()=>{
+      const board=await boundedAttentionRead(()=>agentService.board(focus.id,true))
+      return [{project:focus,board,tasks:board.tasks??[]}]
+    },
+  } : agentService), [agentService, scopeKey,focus?.name])
   const getRuntime = useCallback(() => runtimeStore.snapshot(), [runtimeStore])
   const runtime = useSyncExternalStore(runtimeStore.subscribe, getRuntime, getRuntime)
   useEffect(() => {
     if (!workspaceRoot || !agentService) return
     void runtimeStore.connect()
-    const interval = setInterval(() => { void runtimeStore.loadOverview() }, 15000)
-    return () => { clearInterval(interval); runtimeStore.dispose() }
+    const refresh=()=>{ if(document.visibilityState==='visible') void runtimeStore.loadOverview() }
+    const interval = setInterval(refresh, 15000)
+    document.addEventListener('visibilitychange',refresh)
+    return () => { clearInterval(interval); document.removeEventListener('visibilitychange',refresh); runtimeStore.dispose() }
   }, [workspaceRoot, agentService, runtimeStore])
   const cockpit = state.cockpit
   const projects = cockpit?.projects || []
@@ -476,12 +498,13 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
   const knownProjects = projects.filter(row => state.workspace?.projects.some(project => project.id === row.id))
   const readTasks = () => {
     const snapshot = runtimeStore.snapshot()
+    if(focus) return snapshot.overviewUpdatedAt && !snapshot.overviewError && !snapshot.overviewStale ? runtimeOverviewTasks(snapshot.summaries,[focus.id]) : null
     return cockpit && !cockpit.errors.length && !cockpit.ignoredProjectIds.length && knownProjects.length === projects.length &&
       (!projects.length || (snapshot.overviewUpdatedAt && !snapshot.overviewError && !snapshot.overviewStale))
       ? runtimeOverviewTasks(snapshot.summaries, knownProjects.map(row => row.id)) : null
   }
   const taskGroups = readTasks()
-  const attention=useUnifiedAttention(store,state,services)
+  const attention=useUnifiedAttention(store,state,services,focus,firstPage)
   const overviewTodos:AttentionTodo[] = useMemo(() => {
     return distinctAttentionRows([...(cockpit?.todos??[]),...attention.ticketTodos])
   },[cockpit,attention.ticketTodos])
@@ -489,6 +512,7 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
   const pending={byProject:pendingByProject,total:!attention.attentionReady||[...pendingByProject.values()].some(count=>count===null)?null:[...pendingByProject.values()].reduce<number>((sum,count)=>sum+(count??0),0)}
   const accessible = (projectId: string): boolean => !!state.workspace?.projects.some(project => project.id === projectId)
   const current = projects.find(project => project.id === state.filters.projectId && accessible(project.id))
+    ?? (focus ? {...focus,summary:null,pending:null,risks:[],errors:[],warnings:[]} : undefined)
   const runtimeRow = current && runtime.summaries.find(row => row.project.id === current.id)
   const currentReadError = Boolean(runtime.overviewError || runtime.overviewStale || runtimeRow?.error || runtimeRow?.stale)
   const filtered = useMemo(() => {
@@ -528,17 +552,26 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
     attention.refreshTickets(value=>value+1)
   }
 
+  if (singleProject && current && !allProjects) {
+    const running = taskGroups?.running.filter(row=>row.projectId===current.id)
+    return <ProjectHome key={scopeKey} firstPage={firstPage} store={store} state={state} navigate={navigate} project={current}
+      releaseEnabled={releaseEnabled} openGoal={openGoal} testing={testing} todos={overviewTodos.filter(t=>t.projectId===current.id)}
+      onTodo={todo=>openCockpitTodo(todo,{store,navigate,services})}
+      activity={running?.length ? running.map(row=><button className="v11-row" key={row.item.ticket.ticketId} onClick={()=>openOverviewTask(row)}>{row.item.ticket.title}</button>) : <p>{running?'暂无执行中任务':'动态暂不可用'}</p>}/>
+  }
   if (!cockpit) return <div className="twb-module twb-cockpit">{loading ? <Loading label="正在汇总可访问项目…" /> : <section className="twb-card"><Empty title="未能读取全局概览" action={<button onClick={() => { void store.loadCockpit() }}>重试汇总</button>}><p>{state.error ? '读取失败，请重试。' : '请先在项目配置中选择项目数据目录。'}</p></Empty></section>}</div>
 
   return <div className="twb-module twb-cockpit">
     <section className="twb-prototype-overview" aria-label="项目总览">
       <div className="twb-prototype-overview-toolbar" aria-label="项目总览操作">
+        {projects.length > 0 && <div className="twb-inline-actions"><button className="twb-primary" onClick={() => store.openProjectInit()}>新建项目</button><button onClick={() => store.openProjectAttach()}>接入已有项目</button></div>}
         <div className="twb-overview-refresh"><span className="twb-muted">数据更新 {formatTime(cockpit.generatedAt)}</span><button disabled={loading} aria-busy={loading || undefined} onClick={reload} aria-label="重新汇总"><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '刷新'}</button>
-          <details className="twb-more"><summary>更多</summary><div className="twb-more-menu"><button onClick={() => navigate('home')}>回工作入口</button>{projects.length > 0 && <><button onClick={() => store.openProjectInit()}>新建项目</button><button onClick={() => store.openProjectAttach()}>接入已有项目</button></>}</div></details>
+          <details className="twb-more"><summary>更多</summary><div className="twb-more-menu"><button onClick={() => navigate('home')}>回工作入口</button></div></details>
         </div>
       </div>
     </section>
 
+    <div className="twb-overview-focus">
     <section className="twb-card twb-prototype-overview-pending" aria-label="待我决定预览">
       <div className="twb-section-head"><h2>待我决定 <span className="twb-overview-count">{pending.total === null ? <Unknown title="工作或任务待处理状态暂不可用" /> : pending.total}</span></h2><button type="button" aria-label="查看待办" onClick={() => navigate('cockpit')}>查看全部待办</button></div>
       {pending.total === null && <p className="twb-muted" role="status">只显示已读取的事项，完整待办数量暂不可用。</p>}
@@ -546,6 +579,7 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
     </section>
 
     <OverviewTaskPanel groups={taskGroups} loading={runtime.overviewLoading} projectName={id => projects.find(project => project.id === id)?.name || id} onOpen={openOverviewTask} onAll={() => navigate('agent-center')} />
+    </div>
 
     {!!cockpit.errors.length && <div className="twb-alert" role="alert"><strong>部分项目无法读取</strong><span>{cockpit.errors.join('；')}</span></div>}
     {!!cockpit.warnings.length && <details className="twb-asset-warnings"><summary>概览提示 ({cockpit.warnings.length})</summary>{cockpit.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
@@ -566,7 +600,7 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
             <td><span className="twb-project-status-label" aria-hidden="true">风险提示</span>{riskCell(project.id === state.filters.projectId && state.assets?.warnings.length
               ? { ...project, warnings: [...new Set([...project.warnings, ...state.assets.warnings])] }
               : project)}</td>
-            <td><div className="twb-inline-actions"><button aria-label={`进入项目：${project.name || project.id}`} disabled={!accessible(project.id)} onClick={() => enterProject(project.id)}>进入项目</button></div></td>
+            <td><div className="twb-inline-actions"><button aria-label={`进入项目：${project.name || project.id}`} disabled={!accessible(project.id)} onClick={() => {setAllProjects(false);enterProject(project.id, singleProject ? 'projects' : 'overview')}}>进入项目</button></div></td>
           </tr>)}</tbody></table></div>}
     </section>
     {current && <details className="twb-acceptance" key={current.id}>

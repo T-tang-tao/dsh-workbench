@@ -63,11 +63,16 @@ const AC_STATUS = { met: '达标', unmet: '未达标', pending: '待核验' } as
 export function TaskResultSummary({ task, detail, onInspect }: { task: TaskWorkflow, detail?: TicketDetailView, onInspect?: (acId: string) => void }) {
   const result = buildTaskResultSummary(task, detail)
   const ready = result.availability === 'verified'
+  const met = result.acceptance.filter(item => item.status === 'met').length
   const nextActor = ['review','approve','provide-context'].includes(task.nextAction.kind) ? '你'
     : ['wait','none'].includes(task.nextAction.kind) ? undefined : result.owner ?? '待确认'
   return <section className="sa-result-summary" aria-label="当前成果与验收">
     <header className="sa-section-head"><h3>成果与验收</h3><span>{task.currentStageLabel} · 版本 {task.ticket.revision}</span></header>
     {!ready && <p role="status">详细证据尚未核实，正在等待同一版本的任务记录。</p>}
+    <div className="sa-result-progress">
+      {result.acceptance.length > 0 && <><progress aria-label="标准达标进度" max={result.acceptance.length} value={met} /><span>{met} / {result.acceptance.length} 项达标</span></>}
+      {nextActor && <strong>下一步处理人：{nextActor}</strong>}
+    </div>
     <div className="sa-result-columns">
       <section><h4>验收标准</h4>
         {result.acceptance.length ? <ul className="sa-result-list">{result.acceptance.map(item =>
@@ -85,6 +90,6 @@ export function TaskResultSummary({ task, detail, onInspect }: { task: TaskWorkf
         {result.blocker && <p className="sa-result-exception">{redactEvidenceText(result.blocker)}</p>}
       </section>
     </div>
-    <footer><span>当前执行者：{result.owner ?? '未确认'}</span>{nextActor && <span>下一步处理人：{nextActor}</span>}</footer>
+    <footer><span>当前执行者：{result.owner ?? '未确认'}</span></footer>
   </section>
 }

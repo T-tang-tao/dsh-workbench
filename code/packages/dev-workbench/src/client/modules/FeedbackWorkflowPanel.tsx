@@ -25,14 +25,18 @@ export function FeedbackWorkflowPanel({ api, store, services, sessionId }: { api
   useEffect(() => {
     if (!workspaceRoot || !sessionId) return
     let disposed = false
+    let reading = false
     const refresh = async () => {
+      if (reading || disposed) return
+      reading = true
       try {
         const next = await value(api.getFeedbackWorkflow({ workspaceRoot, sessionId }))
         if (!disposed) { setWorkflow(current => !current || !next || next.revision >= current.revision ? next : current); setLoading(false) }
       } catch (failure) { if (!disposed) { setError(errorText(failure)); setLoading(false) } }
+      finally { reading = false }
     }
     setWorkflow(null); setLoading(true); void refresh()
-    const timer = window.setInterval(() => { void refresh() }, 2000)
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh() }, 2000)
     return () => { disposed = true; window.clearInterval(timer) }
   }, [api, workspaceRoot, sessionId])
 

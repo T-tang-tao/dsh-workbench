@@ -79,7 +79,7 @@ Get-Content .\SHA256SUMS.txt
 
 ### 3. 创建专用 Profile 并安装
 
-以下示例使用名为 `test` 的独立 Profile 和本机 3094 端口。首次创建 Profile 时才使用 `--from-default-profile`；它会从默认 Web Profile 创建配置，不要在日常启动时重复执行。
+不预设部署目标。未指定时仅构建和校验。桌面端使用应用内插件入口。以下示例使用名为 `test` 的独立 Profile 和本机 3094 端口。首次创建 Profile 时才使用 `--from-default-profile`；它会从默认 Web Profile 创建配置，不要在日常启动时重复执行。
 
 ```powershell
 # 仅首次创建 Profile

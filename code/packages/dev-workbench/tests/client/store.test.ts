@@ -1359,3 +1359,36 @@ describe('project Git read model', () => {
     expect(store.getSnapshot().projectGit).toBeUndefined()
   })
 })
+
+it('reopening cached pages does not broadcast transient loading updates', async () => {
+  const { store, calls } = fixture()
+  await store.loadWorkspace()
+  await store.selectProject('a')
+  const read = () => Promise.all([store.loadAssets(),store.loadAutomation(),store.loadImpact(),
+    store.loadHistory(),store.loadTasks(false),store.loadReleases(),store.loadDocuments(),store.loadProductDocsBaseline()])
+  await read()
+  expect(store.getSnapshot().error).toBe('')
+  const before = {...calls}
+  const changed = vi.fn()
+  const unsubscribe = store.subscribe(changed)
+  await read()
+  expect(calls).toEqual(before)
+  expect(changed).not.toHaveBeenCalled()
+  await store.loadAssets(true)
+  expect(calls.assets).toBe(before.assets+1)
+  expect(changed).toHaveBeenCalled()
+  unsubscribe()
+})
+
+it('keeps page filter identity stable across unrelated updates and repeated choices', () => {
+  const {store} = fixture()
+  const empty = store.viewFilter('requirements')
+  store.notify('updated')
+  expect(store.viewFilter('requirements')).toBe(empty)
+  store.setViewFilter('requirements',{query:'abc'})
+  const snapshot = store.getSnapshot()
+  store.setViewFilter('requirements',{query:'abc'})
+  expect(store.getSnapshot()).toBe(snapshot)
+  store.setViewFilter('requirements',{lifecycle:'draft'})
+  expect(store.getSnapshot()).not.toBe(snapshot)
+})

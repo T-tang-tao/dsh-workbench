@@ -34,6 +34,7 @@ function writeProjectMemory(workspaceRoot: string, projectId: string): void {
   } catch { /* 隐私模式/禁用存储时忽略：只是少了一次记忆 */ }
 }
 /** lifecycle 是需求页的生命周期分桶（draft / active / other），只有需求页会读它。 */
+const emptyViewFilter: ViewFilter = Object.freeze({ query: '', module: '', status: '', priority: '' })
 export interface ViewFilter { query: string; module: string; status: string; priority: string; lifecycle?: string }
 export interface CollectionSnapshot { key: string; request: CollectRequest; value: CollectionView; elapsedMs: number; localCacheHit?: boolean }
 export interface CheckSnapshot { title: string; result: CheckView; env: string; at: string; probe: boolean }
@@ -199,6 +200,10 @@ export class WorkbenchStore {
     this.state = next
     for (const listener of this.listeners) listener()
   }
+  // 缓存命中仍走原来的代次和错误处理，但不广播两次全局 loading 变化。
+  private beginRead(section: string, cacheKey: string, force: boolean): void {
+    if (force || !this.cache.has(cacheKey)) this.loading(section, true)
+  }
   private loading(key: string, active: boolean): void {
     if (this.state.loading.includes(key) === active) return
     this.patch({ loading: active ? [...this.state.loading, key] : this.state.loading.filter(item => item !== key) })
@@ -208,8 +213,12 @@ export class WorkbenchStore {
   /** 提示是瞬态反馈：到点或用户手动关闭后清空，避免常驻遮挡页面底部。 */
   dismissNotice(): void { if (this.state.notice) this.patch({ notice: '' }) }
   fail(error: unknown): void { this.patch({ error: errorText(error) }) }
-  viewFilter(view: string): ViewFilter { return this.state.viewFilters[view] || { query: '', module: '', status: '', priority: '' } }
-  setViewFilter(view: string, patch: Partial<ViewFilter>): void { this.patch({ viewFilters: { ...this.state.viewFilters, [view]: { ...this.viewFilter(view), ...patch } } }) }
+  viewFilter(view: string): ViewFilter { return this.state.viewFilters[view] ?? emptyViewFilter }
+  setViewFilter(view: string, patch: Partial<ViewFilter>): void {
+    const current = this.viewFilter(view)
+    if (this.state.viewFilters[view] && (Object.keys(patch) as (keyof ViewFilter)[]).every(key => current[key] === patch[key])) return
+    this.patch({ viewFilters: { ...this.state.viewFilters, [view]: { ...current, ...patch } } })
+  }
   /** 记录一次“打开 Agent Center 项目画布/需求”的交接；不改变当前项目，由 Agent Center 页面消费。 */
   openAgentCenter(projectId: string, ticketId?: string): void {
     if (!projectId) return
@@ -753,7 +762,7 @@ export class WorkbenchStore {
   }
   async loadAutomation(force = false): Promise<void> {
     const { projectId } = this.state.filters; if (!projectId) return
-    const token = this.generation; this.loading('automation', true)
+    const token = this.generation; this.beginRead('automation', `automation:${projectId}`, force)
     try { const automation = await this.cached(`automation:${projectId}`, () => value(this.api.automation(projectId)), force); if (token === this.generation) this.patch({ automation }) }
     catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('automation', false) }
   }
@@ -769,14 +778,14 @@ export class WorkbenchStore {
   clearOpenApiPreview(): void { this.patch({ openApiPreview: undefined }) }
   async loadImpact(force = false): Promise<void> {
     const { projectId } = this.state.filters; if (!projectId) return
-    const token = this.generation; this.loading('impact', true)
+    const token = this.generation; this.beginRead('impact', `impact:${projectId}`, force)
     try { const impact = await this.cached(`impact:${projectId}`, () => value(this.api.impact(projectId)), force); if (token === this.generation) this.patch({ impact }) }
     catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('impact', false) }
   }
   /** 版本计划只读投影：Git 失败时后端返回待确认，不阻断页面。 */
   async loadReleases(force = false): Promise<void> {
     const { projectId } = this.state.filters; if (!projectId) return
-    const token = this.generation; this.loading('releases', true)
+    const token = this.generation; this.beginRead('releases', `releases:${projectId}`, force)
     try { const releases = await this.cached(`releases:${projectId}`, () => value(this.api.releases(projectId)), force); if (token === this.generation) this.patch({ releases }) }
     catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('releases', false) }
   }
@@ -821,7 +830,7 @@ export class WorkbenchStore {
     const epoch = this.cacheEpoch
     const request = load().then(result => {
       // stamp 是请求代次：晚到的旧请求（例如写前发起的轮询）不得覆盖缓存里的新快照。
-      if (this.disposed || epoch !== this.cacheEpoch) return result
+      if (this.disposed || epoch !== this.cacheEpoch || this.inflight.get(key) !== request) return result
       if (stamp !== undefined && stamp < (this.cacheStamps.get(key) ?? 0)) return result
       this.cache.set(key, result)
       if (stamp !== undefined) this.cacheStamps.set(key, stamp)
@@ -1002,7 +1011,7 @@ export class WorkbenchStore {
   async loadEnvironments(force = false): Promise<EnvironmentView | undefined> {
     const { projectId } = this.state.filters; if (!projectId) return
     const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot; const token = ++this.environmentsGeneration
-    this.loading('environments', true)
+    this.beginRead('environments', `environments:${projectId}`, force)
     try {
       const environments = await this.cached(`environments:${projectId}`, () => value(this.api.environments(projectId, workspace)), force)
       if (token !== this.environmentsGeneration || !this.contextCurrent(projectId, generation, workspace)) return
@@ -1061,7 +1070,7 @@ export class WorkbenchStore {
     const projectToken = this.generation
     const token = ++this.assetsGeneration
     const current = () => token === this.assetsGeneration && projectToken === this.generation && projectId === this.state.filters.projectId
-    if (!quiet) this.loading('assets', true)
+    if (!quiet) this.beginRead('assets', `assets:${projectId}`, force)
     try {
       const assets = await this.cached(`assets:${projectId}`, () => value(this.api.assets(projectId)), force, token)
       if (current()) {
@@ -1077,7 +1086,7 @@ export class WorkbenchStore {
     const token = this.generation
     const request = ++this.documentsGeneration
     const current = () => token === this.generation && request === this.documentsGeneration
-    this.loading('documents', true)
+    this.beginRead('documents', `documents:${projectId}`, force)
     try { const documents = await this.cached(`documents:${projectId}`, () => value(this.api.documents(projectId)), force); if (current()) this.patch({ documents, documentsError: undefined }) }
     catch (error) { if (current()) this.patch({ documentsError: errorText(error) }) }
     finally { if (current()) this.loading('documents', false) }
@@ -1085,7 +1094,7 @@ export class WorkbenchStore {
   /** 基线分支产品文档覆盖：只读投影，Git 失败时后端逐模块降级。 */
   async loadProductDocsBaseline(force = false): Promise<void> {
     const { projectId } = this.state.filters; if (!projectId) return
-    const token = this.generation; this.loading('product-docs-baseline', true)
+    const token = this.generation; this.beginRead('product-docs-baseline', `product-docs-baseline:${projectId}`, force)
     try { const productDocsBaseline = await this.cached(`product-docs-baseline:${projectId}`, () => value(this.api.productDocsBaseline(projectId)), force); if (token === this.generation) this.patch({ productDocsBaseline }) }
     catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('product-docs-baseline', false) }
   }
@@ -1220,13 +1229,13 @@ export class WorkbenchStore {
   }
   /** 任务账跨项目列出：刷新与执行任一项目都能看到本工作区最近任务。 */
   async loadTasks(force = true): Promise<void> {
-    const token = ++this.tasksGeneration; this.loading('tasks', true)
+    const token = ++this.tasksGeneration; this.beginRead('tasks', 'tasks', force)
     try { const tasks = await this.cached('tasks', () => value(this.api.tasks()), force); if (token === this.tasksGeneration) this.patch({ tasks }) }
     catch (error) { if (token === this.tasksGeneration) this.fail(error) } finally { if (token === this.tasksGeneration) this.loading('tasks', false) }
   }
   async loadHistory(offset = 0, force = false): Promise<void> {
     const { projectId } = this.state.filters; if (!projectId) return
-    const token = this.generation; const pageToken = ++this.historyGeneration; this.loading('history', true)
+    const token = this.generation; const pageToken = ++this.historyGeneration; this.beginRead('history', `history:${projectId}:${offset}`, force)
     try { const history = await this.cached(`history:${projectId}:${offset}`, () => value(this.api.historyPage({ projectId, offset, limit: 20 })), force); if (token === this.generation && pageToken === this.historyGeneration) this.patch({ history, historyError: undefined }) }
     catch (error) { if (token === this.generation && pageToken === this.historyGeneration) this.patch({ historyError: errorText(error) }) } finally { if (token === this.generation && pageToken === this.historyGeneration) this.loading('history', false) }
   }

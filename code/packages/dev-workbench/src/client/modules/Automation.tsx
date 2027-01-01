@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Bot, Check, FileUp, Plus, Save, Search, Trash2, X } from 'lucide-react'
 import type { ApiCase, ApiDefinition, BusinessScenario, ScenarioStep } from '../../shared/api.js'
 import { Badge, Method, Priority, distinct, Empty, Field, Filters, Hint, IdListField, Loading, type ModuleProps } from '../ui.js'
@@ -36,6 +36,26 @@ export function Automation(props: ModuleProps) {
   const keepDraft = useRef<HTMLButtonElement>(null)
   useEffect(() => { if (replacement) keepDraft.current?.focus() }, [replacement])
   const [importing, setImporting] = useState(false)
+  const [fileError, setFileError] = useState('')
+  const [reading, setReading] = useState(false)
+  const readToken = useRef(0)
+  useEffect(() => () => { readToken.current++ }, [state.filters.projectId])
+  const pickFile = async (file: File) => {
+    const token = ++readToken.current
+    setReading(true)
+    setFileError('')
+    try {
+      const text = await file.text()
+      if (token !== readToken.current) return
+      setContent(text)
+      store.saveEditorDraft('openapi-content', text)
+      store.clearOpenApiPreview()
+    } catch {
+      if (token === readToken.current) setFileError('文件读取失败，请重选或粘贴接口定义。')
+    } finally {
+      if (token === readToken.current) setReading(false)
+    }
+  }
   const [chosenApi, setChosenApi] = useState('')
   useEffect(() => { setChosenApi('') }, [state.filters.projectId])
   // 编号冲突要显示在编号输入框旁：只弹全局提示的话，用户不知道是哪个字段让保存没生效。
@@ -48,7 +68,20 @@ export function Automation(props: ModuleProps) {
   const [apiModule, setApiModule] = useState('')
   const [enabledFilters, setEnabledFilters] = useState<Record<string, string>>({})
   const enabledFilter = enabledFilters[tab] || ''
-  const apiRows = (data?.apis || []).filter(api => matchesQuery([api.name, api.id, api.path, api.module], apiQuery) && (!apiModule || matchesModule(api.module, apiModule)))
+  const references = useMemo(() => {
+    const cases = new Map<string,number>()
+    const scenarios = new Map<string,number>()
+    if (tab === 'api' && data) {
+      for (const item of data.apiCases) cases.set(item.apiId, (cases.get(item.apiId) ?? 0) + 1)
+      for (const item of data.scenarios) {
+        // 同一场景的多次调用和清理步骤只计一次。
+        const ids = new Set([...item.steps, ...item.cleanupSteps].map(step => step.apiId))
+        for (const id of ids) scenarios.set(id, (scenarios.get(id) ?? 0) + 1)
+      }
+    }
+    return { cases, scenarios }
+  }, [data,tab])
+  const apiRows = useMemo(() => (data?.apis || []).filter(api => matchesQuery([api.name, api.id, api.path, api.module], apiQuery) && (!apiModule || matchesModule(api.module, apiModule))), [data,apiQuery,apiModule])
   const savedAsset = editor?.kind === 'api' ? data?.apis.find(asset => asset.id === editor.existingId) : editor?.kind === 'api-case' ? data?.apiCases.find(asset => asset.caseId === editor.existingId) : editor ? data?.scenarios.find(asset => asset.caseId === editor.existingId) : undefined
   const editorSaved = !!savedAsset && JSON.stringify(savedAsset) === JSON.stringify(editor?.asset)
   const editorPanel = useRef<HTMLElement>(null)
@@ -80,7 +113,8 @@ export function Automation(props: ModuleProps) {
     revealEditorPanel(editorPanel.current, reduce)
   }, [revealTick])
   const related = tab === 'api' && apiRows.find(api => api.id === chosenApi)
-  const rows = (tab === 'api' ? data?.apiCases || [] : data?.scenarios || []).filter(item => (!related || ('apiId' in item && item.apiId === related.id)) && matchesQuery([item.caseId, item.title, item.module], filter.query) && (!filter.module || matchesModule(item.module, filter.module)) && (!filter.status || (filter.status === 'reviewed' ? item.reviewed : !item.reviewed)) && (!enabledFilter || (enabledFilter === 'enabled' ? item.enabled : !item.enabled)))
+  const rows = useMemo(() => (tab === 'api' ? data?.apiCases || [] : data?.scenarios || []).filter(item => (!related || ('apiId' in item && item.apiId === related.id)) && matchesQuery([item.caseId, item.title, item.module], filter.query) && (!filter.module || matchesModule(item.module, filter.module)) && (!filter.status || (filter.status === 'reviewed' ? item.reviewed : !item.reviewed)) && (!enabledFilter || (enabledFilter === 'enabled' ? item.enabled : !item.enabled))), [tab,data,related,filter,enabledFilter])
+  const readyIds = useMemo(() => rows.filter(item => item.enabled && item.reviewed).map(item => item.caseId), [rows])
   const save = async () => {
     if (!editor || replacement || saving.current) return
     // 编号冲突在写盘前拦下：静默覆盖已有接口定义比报错更糟（F611）。
@@ -102,6 +136,22 @@ export function Automation(props: ModuleProps) {
   }
   return <div className="twb-module">
     <div className="twb-module-tabs" role="tablist" aria-label="接口与业务测试分区">{partitions.map((partition, index) => <button id={`twb-automation-tab-${partition.id}`} key={partition.id} role="tab" tabIndex={active === partition.id ? 0 : -1} aria-selected={active === partition.id} aria-controls="twb-automation-content" onKeyDown={event => { const next = event.key === 'ArrowRight' ? (index + 1) % partitions.length : event.key === 'ArrowLeft' ? (index + partitions.length - 1) % partitions.length : event.key === 'Home' ? 0 : event.key === 'End' ? partitions.length - 1 : -1; if (next >= 0) { event.preventDefault(); store.setAutomationTab(partitions[next].id); document.getElementById(`twb-automation-tab-${partitions[next].id}`)?.focus() } }} onClick={() => store.setAutomationTab(partition.id)}>{partition.label}</button>)}</div>
+    {data && !editor && !importing && <aside className="twb-test-plan" aria-label="专项准备">
+      <div><strong>{!data.apis.length ? '先接入接口定义' : !data.apiCases.length ? '准备接口用例' : !data.scenarios.length ? '串联业务场景' : '核对测试范围'}</strong>
+        <p className="twb-muted">{data.apis.length} 个接口 · {data.apiCases.length} 条接口用例 · {data.scenarios.length} 个场景</p></div>
+      <div className="twb-inline-actions">
+      {!data.apis.length ? <button className="twb-primary" onClick={() => { store.setAutomationTab('api'); setImporting(true); store.clearOpenApiPreview() }}><FileUp size={14}/>选择接口资料</button>
+        : <button className={readyIds.length ? undefined : 'twb-primary'} onClick={() => onAgent({
+          objective: related ? `为接口 ${related.id} 核对并补齐测试方案` : '核对本项目的接口与业务场景，起草缺失的测试方案',
+          caseIds: rows.map(item => item.caseId),
+          expected: ['读取当前项目已有接口定义、用例与场景，说明覆盖缺口并复用已有编号', '提出正常和异常断言、测试数据、跨步骤变量及清理方案，缺少依据时列出待确认项', '只提供草案与预期结果，等待人工确认，不执行请求或修改评审状态'],
+        })}><Bot size={14}/>让 Agent 补齐方案</button>}
+      {readyIds.length > 0 && <button type="button" className="twb-primary" disabled={state.loading.includes('collect')}
+        onClick={() => { void store.selectCaseIds(readyIds).then(accepted => { if (accepted) navigate('execution') }) }}>
+        准备执行已评审{tab === 'api' ? '用例' : '场景'} ({readyIds.length})
+      </button>}
+      </div>
+    </aside>}
     <div id="twb-automation-content" role="tabpanel" aria-labelledby={`twb-automation-tab-${active}`}>
       {editor && <section className="twb-editor-panel" ref={editorPanel} aria-label="编辑中的资产">
         <div className="twb-editor-toolbar">
@@ -123,11 +173,13 @@ export function Automation(props: ModuleProps) {
           <AutomationEditor editor={editor} apis={data?.apis || []} onChange={edit} idError={idError} onClearIdError={() => setIdError('')} />
         </fieldset>
       </section>}
-      {tab === 'api' && <section className="twb-asset-section"><div className="twb-section-head"><div><h2>接口定义<Hint text="管理接口定义，供单接口用例与业务场景引用。" /></h2></div><div className="twb-inline-actions"><button aria-expanded={importing} disabled={state.loading.includes('import-openapi')} onClick={() => { setImporting(!importing); store.clearOpenApiPreview() }}><FileUp size={14} />导入 OpenAPI</button><button onClick={() => open({ kind: 'api', asset: apiDefault() })}><Plus size={14} />新建接口</button></div></div>
+      {tab === 'api' && <section className="twb-asset-section"><div className="twb-section-head"><div><h2>接口定义<Hint text="管理接口定义，供单接口用例与业务场景引用。" /></h2></div><div className="twb-inline-actions"><button aria-expanded={importing} disabled={state.loading.includes('import-openapi')} onClick={() => { readToken.current++; setReading(false); setFileError(''); setImporting(!importing); store.clearOpenApiPreview() }}><FileUp size={14} />导入 OpenAPI</button><button onClick={() => open({ kind: 'api', asset: apiDefault() })}><Plus size={14} />新建接口</button></div></div>
         <div className="twb-asset-filters"><label className="twb-search"><Search size={15} /><input aria-label="搜索接口定义" value={apiQuery} placeholder="按名称、编号或路径搜索接口" onChange={event => setApiQuery(event.target.value)} /></label><select aria-label="按模块筛选接口定义" value={apiModule} onChange={event => setApiModule(event.target.value)}><option value="">全部模块</option>{distinct((data?.apis || []).map(api => api.module)).map(module => <option key={module} value={module}>{module}</option>)}</select></div>
-        {importing && <div className="twb-editor"><Field title="OpenAPI JSON / YAML"><textarea rows={7} disabled={state.loading.includes('import-openapi')} value={content} onChange={event => { setContent(event.target.value); store.saveEditorDraft('openapi-content', event.target.value); store.clearOpenApiPreview() }} placeholder="粘贴 OpenAPI 3.x 或 Swagger 2.0 定义" /></Field><div className="twb-inline-actions"><button disabled={!content.trim() || state.loading.includes('import-openapi')} onClick={() => { void store.importOpenApi(content, false) }}><FileUp size={14} />预览变更</button>{state.openApiPreview && <button className="twb-primary" disabled={state.openApiPreview.applied || !!state.openApiPreview.conflicts.length || !!state.openApiPreview.errors.length || state.loading.includes('import-openapi')} onClick={() => { void store.importOpenApi(content, true) }}><Check size={14} />确认应用</button>}</div>{state.openApiPreview && <div className="twb-import-preview" role="status"><p>冲突 {state.openApiPreview.conflicts.length} · 错误 {state.openApiPreview.errors.length} · 新增 {state.openApiPreview.added.length} · 更新 {state.openApiPreview.changed.length} · 移除 {state.openApiPreview.removed.length}</p>{(['added', 'changed', 'removed'] as const).map(kind => !!state.openApiPreview?.[kind].length && <p key={kind}>{({ added: '新增', changed: '更新', removed: '移除' })[kind]}：{state.openApiPreview[kind].join('、')}</p>)}{[...state.openApiPreview.errors, ...state.openApiPreview.conflicts].map((message, index) => <p className="twb-tone-amber" key={index}>{message}</p>)}</div>}</div>}
+        {importing && <div className="twb-editor"><label>选择 OpenAPI 文件 <input type="file" accept=".json,.yaml,.yml" disabled={state.loading.includes('import-openapi')} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void pickFile(file) }} /></label>
+          {fileError && <p role="alert">{fileError}</p>}
+          <Field title="OpenAPI JSON / YAML"><textarea rows={7} disabled={state.loading.includes('import-openapi')} value={content} onChange={event => { readToken.current++; setReading(false); setFileError(''); setContent(event.target.value); store.saveEditorDraft('openapi-content', event.target.value); store.clearOpenApiPreview() }} placeholder="粘贴 OpenAPI 3.x 定义" /></Field><div className="twb-inline-actions"><button disabled={reading || !content.trim() || state.loading.includes('import-openapi')} onClick={() => { void store.importOpenApi(content, false) }}><FileUp size={14} />预览变更</button>{state.openApiPreview && <button className="twb-primary" disabled={reading || state.openApiPreview.applied || !!state.openApiPreview.conflicts.length || !!state.openApiPreview.errors.length || state.loading.includes('import-openapi')} onClick={() => { void store.importOpenApi(content, true) }}><Check size={14} />确认应用</button>}</div>{state.openApiPreview && <div className="twb-import-preview" role="status"><p>冲突 {state.openApiPreview.conflicts.length} · 错误 {state.openApiPreview.errors.length} · 新增 {state.openApiPreview.added.length} · 更新 {state.openApiPreview.changed.length} · 移除 {state.openApiPreview.removed.length}</p>{(['added', 'changed', 'removed'] as const).map(kind => !!state.openApiPreview?.[kind].length && <p key={kind}>{({ added: '新增', changed: '更新', removed: '移除' })[kind]}：{state.openApiPreview[kind].join('、')}</p>)}{[...state.openApiPreview.errors, ...state.openApiPreview.conflicts].map((message, index) => <p className="twb-tone-amber" key={index}>{message}</p>)}</div>}</div>}
         {data?.apis.length ? (apiRows.length ? <div className="twb-table-scroll"><table><thead><tr><th>接口</th><th>请求</th><th>功能模块</th><th>引用</th><th /></tr></thead><tbody>{apiRows.map(api => <tr key={api.id} className={related && related.id === api.id ? 'twb-selected' : undefined}><td><strong>{api.name || api.id}</strong><code>{api.id}</code>{api.deprecated && <small><Badge>已停用</Badge></small>}</td><td><Method value={api.method} /><code>{api.path}</code></td><td>{api.module || '未分组'}</td><td><button type="button" aria-pressed={chosenApi === api.id} aria-label={'查看关联用例：' + (api.name || api.id)}
-          onClick={() => setChosenApi(chosenApi === api.id ? '' : api.id)}>{data.apiCases.filter(item => item.apiId === api.id).length} 个用例</button> · {data.scenarios.filter(item => [...item.steps, ...item.cleanupSteps].some(step => step.apiId === api.id)).length} 场景</td><td><button className="twb-link" onClick={() => open({ kind: 'api', asset: { ...api }, existingId: api.id })}>编辑</button></td></tr>)}</tbody></table></div> : <Empty title="没有匹配的接口"><p>换个关键词或模块试试。</p></Empty>) : <Empty title="尚无接口定义"><p>新建接口或导入项目 OpenAPI 定义。</p></Empty>}
+          onClick={() => setChosenApi(chosenApi === api.id ? '' : api.id)}>{references.cases.get(api.id) ?? 0} 个用例</button> · {references.scenarios.get(api.id) ?? 0} 场景</td><td><button className="twb-link" onClick={() => open({ kind: 'api', asset: { ...api }, existingId: api.id })}>编辑</button></td></tr>)}</tbody></table></div> : <Empty title="没有匹配的接口"><p>换个关键词或模块试试。</p></Empty>) : <Empty title="尚无接口定义"><p>新建接口或导入项目 OpenAPI 定义。</p></Empty>}
       </section>}
       <section className="twb-asset-section"><div className="twb-section-head"><div><h2>{tab === 'api' ? '单接口用例' : '业务场景'}<Hint text={tab === 'api' ? '为一个接口配置请求、断言与需求关联。' : '按顺序选择接口，配置响应变量和后续请求。'} /></h2></div><button className="twb-primary" onClick={() => open(tab === 'api' ? { kind: 'api-case', asset: { ...caseDefault(), apiId: related ? related.id : '' } } : { kind: 'scenario', asset: scenarioDefault() })}><Plus size={14} />{tab === 'api' ? '新建用例' : '新建场景'}</button></div>
         <Filters filter={filter} onChange={patch => store.setViewFilter(`automation-${tab}`, patch)} modules={distinct(rows.map(item => item.module))} statuses={[{ value: 'reviewed', label: '已评审' }, { value: 'pending-review', label: '待评审' }]} statusLabel="评审状态" extra={<select aria-label="按启用状态筛选" value={enabledFilter} onChange={event => setEnabledFilters(prev => ({ ...prev, [tab]: event.target.value }))}><option value="">全部启用状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option></select>} />

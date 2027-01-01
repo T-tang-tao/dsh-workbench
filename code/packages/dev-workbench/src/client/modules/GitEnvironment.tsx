@@ -251,13 +251,16 @@ export function GitEnvironment({ store }: ModuleProps) {
   useEffect(() => {
     if (login?.status !== 'waiting') return
     let cancelled = false
+    let reading = false
     const timer = window.setInterval(() => {
+      if (reading || document.visibilityState !== 'visible') return
+      reading = true
       void value(api.gitEnvLogin('status')).then(state => {
         if (cancelled) return
         setLogin(state)
         if (state.status === 'logged-in') { window.clearInterval(timer); void runCheck(true) }
         if (state.status === 'idle' || state.status === 'failed') window.clearInterval(timer)
-      }).catch(() => { /* 轮询失败不改变页面，下一轮继续 */ })
+      }).catch(() => { /* 轮询失败不改变页面，下一轮继续 */ }).finally(() => { reading = false })
     }, 2500)
     return () => { cancelled = true; window.clearInterval(timer) }
   }, [login?.status, api, runCheck])

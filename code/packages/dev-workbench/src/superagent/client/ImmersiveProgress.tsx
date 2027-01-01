@@ -20,7 +20,7 @@ const noBoardSnapshot = (): SuperagentSnapshot | undefined => undefined
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotScopeTargetMap { session: SessionReference }
   interface SlotMap {
-    'workbench.mode.progress': { kind: 'single'; scope: 'root'; owner: { manageWork: (workId?: string, projectId?: string) => void; openProjects: () => void; openWorkEntry: (projectId: string) => void; initialProjectId?: string; workspaceProjectId?: string; rememberWorkspaceProject?: (id: string) => void; consumeInitialProject: (id: string) => void; initializations: ReactNode } }
+    'workbench.mode.progress': { kind: 'single'; scope: 'root'; owner: { manageWork: (workId?: string, projectId?: string) => void; openProjects: () => void; openWorkEntry: (projectId: string) => void; initialProjectId?: string; initialWorkId?: string; workspaceProjectId?: string; rememberWorkspaceProject?: (id: string) => void; consumeInitialProject: (id: string) => void; initializations: ReactNode } }
     'workbench.mode.session': { kind: 'single'; scope: 'session' }
   }
 }
@@ -46,6 +46,7 @@ type Props = {
   openProjects: () => void
   openWorkEntry: (projectId: string) => void
   initialProjectId?: string
+  initialWorkId?: string
   workspaceProjectId?: string
   rememberWorkspaceProject?: (id: string) => void
   consumeInitialProject?: (id: string) => void
@@ -168,7 +169,11 @@ function AcceptanceRecord({ source, controllerSessionId, acId }: { source: Worke
 }
 
 export function ImmersiveProgress(props: Props) {
-  const [workId, setWorkId] = useState(() => props.initialProjectId || (props.workspaceProjectId && props.workspaceProjectId !== props.preferredProject()) ? '' : props.preferredWork())
+  const [workId, setWorkId] = useState(() => {
+    if (props.initialProjectId) return ''
+    if (props.initialWorkId && props.workspaceProjectId) return props.initialWorkId
+    return props.workspaceProjectId && props.workspaceProjectId !== props.preferredProject() ? '' : props.preferredWork()
+  })
   const [mobileList, setMobileList] = useState(() => !workId)
   const [workspace, setWorkspace] = useState<{ projects: ProjectOption[]; selected?: string }>()
   const [requestedProject, setRequestedProject] = useState(() => props.initialProjectId || props.workspaceProjectId || props.preferredProject())
@@ -332,6 +337,8 @@ export function ImmersiveProgress(props: Props) {
     setWorkId(id)
     props.rememberWork(id)
   }
+  const [expanded, setExpanded] = useState(false)
+  useEffect(() => { setExpanded(false) }, [projectId, selected, controller])
   const [mobileChat, setMobileChat] = useState(false)
   useEffect(() => { if (!controller) setMobileChat(false) }, [controller])
   const changeProject = (id: string) => {
@@ -361,10 +368,15 @@ export function ImmersiveProgress(props: Props) {
       <aside className="twb-progress-list" aria-label="初始化历史">{props.initializations}</aside>
     </section>
   }
-  return <section ref={surfaceRef} className="twb-progress" aria-label="项目推进" data-pane={mobileList ? 'list' : mobileChat && controller ? 'chat' : 'board'}>
+  return <section ref={surfaceRef} className="twb-progress" aria-label="项目推进" data-expanded={expanded && !!controller} data-pane={mobileList ? 'list' : mobileChat && controller ? 'chat' : 'board'}>
     <div className="twb-progress-context">
+      {props.initialWorkId && <button type="button" onClick={props.openProjects}>← 返回项目总览</button>}
       <strong>{workspace?.projects.find(project => project.id === projectId)?.name || projectId || '未选择项目'}</strong>
       {selected && <span title={current?.work?.title || selected}>{current?.work ? workDisplayHeading(current.work.title, current.work.goal || current.work.title).title : rows.find(item => item.workId === selected)?.title || selected}</span>}
+      {controller && <button type="button" className="twb-expand-chat" aria-pressed={expanded}
+        onClick={() => setExpanded(value => !value)}>
+        {expanded ? '恢复分栏' : viewingWorker ? '展开执行记录' : '展开证据与会话'}
+      </button>}
       <div className="twb-switcher" role="group" aria-label="推进视图">
         <button type="button" className="twb-progress-list-switch" aria-pressed={mobileList} onClick={() => { setMobileList(true); setMobileChat(false) }}>工作列表</button>
         <button type="button" aria-pressed={!mobileList && !mobileChat} disabled={!workId} onClick={() => { setMobileList(false); setMobileChat(false) }}>流程看板</button>
@@ -377,6 +389,8 @@ export function ImmersiveProgress(props: Props) {
         {!workspace.projects.length && <option value="">暂无项目</option>}
         {workspace.projects.map(project => <option value={project.id} key={project.id}>{project.name}</option>)}
       </select>}
+      {projectId && workspace?.projects.some(project => project.id === projectId) &&
+        <button className="twb-progress-new-goal" type="button" onClick={() => props.openWorkEntry(projectId)}>＋ 提出工作目标</button>}
       {projectId && <input type="search" className="twb-progress-search" aria-label="搜索工作" placeholder="按标题或编号搜索" value={query} onChange={event => { setQuery(event.target.value); setRequest({}) }} />}
       {workspaceError ? <p role="alert">无法读取项目列表。</p> : visibleList?.error ? <div role="alert">工作列表读取失败。<button type="button" onClick={() => setRequest({ cursor: request.cursor })}>重试</button></div>
         : !workspace || (projectId && (!visibleList || visibleList.loading && !rows.length)) ? <p role="status">正在读取项目工作。</p>

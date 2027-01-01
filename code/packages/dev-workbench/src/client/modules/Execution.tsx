@@ -87,17 +87,19 @@ function RunLive({ store, state, onAgent }: ModuleProps) {
   const task = state.task
   const runId = task?.archiveComplete && terminal(task.status) ? task.runId : ''
   const projectId = task?.projectId ?? ''
-  const [last, setLast] = useState<{ runId: string; projectId: string; summary?: Record<string, unknown> }>()
+  const [last, setLast] = useState<{ runId: string; projectId: string; evidence?: ReturnType<typeof resultEvidence> }>()
   useEffect(() => {
     if (!runId || !projectId) return
     let current = true
     void value(store.api.artifact(projectId, runId, 'result.json')).then(artifact => {
       const evidence = resultEvidence(artifact.content)
-      if (current) setLast({ runId, projectId, summary: evidence.error ? undefined : evidence.summary })
+      if (current) setLast({ runId, projectId, evidence: evidence.error ? undefined : evidence })
     }).catch(() => { if (current) setLast({ runId, projectId }) })
     return () => { current = false }
   }, [store, runId, projectId])
-  const summary = last?.runId === runId && last.projectId === projectId ? last.summary : undefined
+  const evidence = last?.runId === runId && last.projectId === projectId ? last.evidence : undefined
+  const summary = evidence?.summary
+  const failures = evidence?.cases.filter(item => item.executed && !item.outOfScope && ['fail', 'error'].includes(item.status)) ?? []
   if (!task) return null
   const active = !terminal(task.status); const reportIndex = task.command.argv.indexOf('--report'); const html = reportIndex >= 0 && task.command.argv[reportIndex + 1] === 'html'
   const stopped = !active && ['cancelled', 'interrupted', 'orphaned'].includes(task.status)
@@ -107,5 +109,26 @@ function RunLive({ store, state, onAgent }: ModuleProps) {
   const percent = progress.total > 0 ? Math.min(100, Math.round(progress.completed / progress.total * 100)) : 0
   return <section ref={section} className="twb-card twb-runtime" aria-label="运行现场"><div className="twb-section-head"><div><h2>运行详情 <Status value={task.status} namespace="execution" /></h2><details className="twb-identity"><summary>运行信息</summary><code>{task.runId || task.taskId}</code></details></div><div className="twb-flags"><button disabled={active || !task.runId} title={active ? '运行尚未结束，结束后才能分析结果。' : !task.runId ? '本次运行尚未生成 run ID。' : undefined} onClick={() => onAgent({ objective: `分析本次测试运行 ${task.runId}，定位失败原因与下一步`, runId: task.runId, env: task.env, sources: [task.outputDir], expected: ['从该 run ID 的 run-manifest.json 与 result.json 提取实际执行目标', '读取完整归档与环境结论，定位失败原因并引用证据', '保留首次失败，不以跳过或中断代替通过', '需要修改或回归时给出精确目标并写入新的独立证据'] })}><Bot size={15} />分析结果</button><button className="twb-danger" disabled={!active || state.loading.includes('stop')} onClick={() => { void store.stop(task.taskId) }}><Square size={13} />{state.loading.includes('stop') ? '停止中…' : task.status === 'cleanup-failed' ? '重试清理' : '停止运行'}</button></div></div><div className="twb-runtime-outcome"><div><strong>{active ? '运行尚未完成' : task.status === 'cancelled' ? '运行已取消' : stopped ? '运行已中断' : task.effectivePass ? '本次测试有效通过' : '本次运行未有效通过'}</strong><p>{description}</p>{task.environmentOverride && <div className="twb-alert twb-env-override" role="note"><strong>环境异常下人工放行</strong><p>{`原因：${task.environmentOverride.reason} · ${task.environmentOverride.at}`}</p><p className="twb-muted">本次运行不计为环境已验证；有效通过仍为否。</p></div>}{stopped && task.message && <details className="twb-runtime-diagnostic"><summary>运行诊断</summary><pre>{localize(task.message)}</pre></details>}</div><div className="twb-flags"><Flag label="证据完整" ok={task.archiveComplete} pending={active} /><Flag label="有效通过" ok={task.effectivePass && !stopped} pending={active} quality /></div></div>{summary && <dl className="twb-run-summary" aria-label="本次归档结果">
     {([['实际执行', 'executed'], ['通过', 'success'], ['失败', 'fail'], ['错误', 'error'], ['跳过', 'skipped']] as const).map(([label, key]) => <div key={key}><dt>{label}</dt><dd>{typeof summary[key] === 'number' ? summary[key] : '—'}</dd></div>)}
-  </dl>}{active && totalCases > 0 && <div className="twb-run-progress" role="progressregion" aria-label="测试执行进度" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.completed}><div className="twb-run-progress-bar"><div className="twb-run-progress-fill" style={{ width: `${percent}%` }} /></div><div className="twb-run-progress-numbers"><span><strong>{progress.completed}</strong>/<strong>{progress.total}</strong> 已完成</span><span>{percent}%</span><span className="twb-tone-green">通过 {progress.success}</span><span className="twb-tone-red">失败 {progress.fail}</span>{progress.error > 0 && <span className="twb-tone-red">错误 {progress.error}</span>}{progress.skipped > 0 && <span className="twb-muted">跳过 {progress.skipped}</span>}</div></div>}<div className="twb-runtime-meta"><span>环境 <strong>{task.env}</strong></span><span>套件 <strong>{task.suite}</strong></span><span>退出码 <strong>{task.exitCode ?? '—'}</strong></span><div>{html && <button className="twb-link" disabled={active || !task.runId} onClick={() => { void store.openArtifact(task.runId, 'report.html') }}>HTML 报告</button>}<button className="twb-link" disabled={active || !task.runId} onClick={() => { void store.openArtifact(task.runId) }}>用例结果与原始证据</button></div></div><details className="twb-run-log"><summary><Terminal size={14} />运行日志{active ? ' · 实时' : ''}</summary><div className="twb-log-toolbar"><label><input type="checkbox" checked={follow} onChange={event => setFollow(event.target.checked)} />跟随最新输出</label></div><pre className="twb-log" aria-label="运行日志" ref={log} tabIndex={0}>{state.logs.text || '等待运行日志…'}</pre><div className="twb-log-foot"><span>{state.logs.done ? '日志已结束' : active ? '正在接收日志' : '等待日志收尾'}</span><span>{task.createdAt}</span></div></details></section>
+  </dl>}
+  {!stopped && failures.length > 0 && <section className="twb-run-failures" aria-label="失败交接">
+    <h3>需要排查 · {failures.length}</h3>
+    {failures.map((item, index) => <div key={index}>
+      <details>
+        <summary>{item.caseId} {item.name || item.nodeid || '执行异常'} · {item.steps.length} 条步骤记录</summary>
+        {item.nodeid && <code>{item.nodeid}</code>}
+        <pre>{item.error || '请核对原始证据'}</pre>
+      </details>
+      <button type="button" onClick={() => onAgent({
+        objective: '排查本次失败，提出修复和原步骤复验方案',
+        runId, env: task.env, sources: [task.outputDir],
+        caseIds: item.caseId ? [item.caseId] : [], nodeids: item.nodeid ? [item.nodeid] : [],
+        expected: [
+          `核对 result.json 的 cases[${evidence?.cases.indexOf(item)}] 与运行清单，以原始证据为准`,
+          '定位首个失败步骤，核对脱敏请求、响应、预期值和实际值，标出缺失证据',
+          '保留首次失败，修复经授权后按原环境与依赖复验，单独归档并交 QA 确认',
+        ],
+      })}>交 Agent 排查</button>
+    </div>)}
+  </section>}
+  {active && totalCases > 0 && <div className="twb-run-progress" role="progressregion" aria-label="测试执行进度" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.completed}><div className="twb-run-progress-bar"><div className="twb-run-progress-fill" style={{ width: `${percent}%` }} /></div><div className="twb-run-progress-numbers"><span><strong>{progress.completed}</strong>/<strong>{progress.total}</strong> 已完成</span><span>{percent}%</span><span className="twb-tone-green">通过 {progress.success}</span><span className="twb-tone-red">失败 {progress.fail}</span>{progress.error > 0 && <span className="twb-tone-red">错误 {progress.error}</span>}{progress.skipped > 0 && <span className="twb-muted">跳过 {progress.skipped}</span>}</div></div>}<div className="twb-runtime-meta"><span>环境 <strong>{task.env}</strong></span><span>套件 <strong>{task.suite}</strong></span><span>退出码 <strong>{task.exitCode ?? '—'}</strong></span><div>{html && <button className="twb-link" disabled={active || !task.runId} onClick={() => { void store.openArtifact(task.runId, 'report.html') }}>HTML 报告</button>}<button className="twb-link" disabled={active || !task.runId} onClick={() => { void store.openArtifact(task.runId) }}>用例结果与原始证据</button></div></div><details className="twb-run-log"><summary><Terminal size={14} />运行日志{active ? ' · 实时' : ''}</summary><div className="twb-log-toolbar"><label><input type="checkbox" checked={follow} onChange={event => setFollow(event.target.checked)} />跟随最新输出</label></div><pre className="twb-log" aria-label="运行日志" ref={log} tabIndex={0}>{state.logs.text || '等待运行日志…'}</pre><div className="twb-log-foot"><span>{state.logs.done ? '日志已结束' : active ? '正在接收日志' : '等待日志收尾'}</span><span>{task.createdAt}</span></div></details></section>
 }

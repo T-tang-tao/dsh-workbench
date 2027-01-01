@@ -16,7 +16,7 @@ import contribution from 'dsh-dev-workbench/remote'
 import { apply as applySuperagent } from '../superagent/client/index.js'
 import { createWorkbenchMode } from './workbenchMode.js'
 import { WorkbenchModeShell, workbenchModePanel } from './WorkbenchModeShell.js'
-import { Workbench } from './Workbench.js'
+import { Workbench, LinkedWorkspaceRail } from './Workbench.js'
 import { openAllWorks, openWorkDetail } from './modules/Home.js'
 import { WorkbenchStore, canComposeProjectInitialization } from './store.js'
 import { domains, domainDefinition, domainOf, firstSection, legacyTarget, registeredLegacyPanels, resolveSectionId, type DomainId, type SectionId } from './navigation.js'
@@ -232,19 +232,30 @@ export function apply(ctx: Context): void {
       name: 'workbench.mode.init.history',
       inject: sessionId => ({ sessionId: String(sessionId), historyBinding: scoped.sessions.binding(sessionId as Parameters<typeof scoped.sessions.binding>[0]) }),
     }, props => React.createElement(ConversationSlotPanel, { ...props, readOnly: true })))
+    let goalTarget: {root: string; projectId: string; workId: string} | undefined
     const mode = createWorkbenchMode(() => scoped.slots.register({
       name: 'root', priority: -15, children: { 'workbench.mode.progress': { kind: 'single', scope: 'root' }, 'workbench.mode.init': { kind: 'single', scope: 'root' } },
     }, ({ renderSlot }) => React.createElement(WorkbenchModeShell, {
       mode,
-      exit: () => { scoped.layout.selectPanel(null); mode.exit() },
-      renderDomain: (domain, rail) => React.createElement(Workbench, { key: domain, store, domain, navigate, form, agentServices, immersive: true, rail }),
+      exit: () => { goalTarget = undefined; scoped.layout.selectPanel(null); mode.exit() },
+      renderWorkspaceRail: (rail, inProgress) => React.createElement(LinkedWorkspaceRail, { store, rail, inProgress, go: navigate }),
+      renderDomain: (domain, rail) => React.createElement(Workbench, { key: domain, store, domain, navigate, form, agentServices, immersive: true, rail: {
+        ...rail, openGoal: (projectId: string, workId: string) => {
+          const state = store.getSnapshot()
+          if (!state.workspace || state.filters.projectId !== projectId || !state.workspace.projects.some(row=>row.id===projectId)) return
+          goalTarget = {root:state.workspace.workspaceRoot, projectId, workId}
+          mode.enter('progress')
+        },
+      } }),
       renderProgress: () => {
         // The project transition belongs to the registered result, not a particular return button:
         // the sidebar and the header both open the same pending destination.
         const init = store.getSnapshot().projectInit
         const status = init?.status
         const target = init?.registeredDuringSession && status?.state === 'completed' && status.result?.registered ? status.result.projectId : undefined
-        return renderSlot('workbench.mode.progress', { initialProjectId: target, workspaceProjectId: store.getSnapshot().filters.projectId, rememberWorkspaceProject: (id: string) => { if (store.getSnapshot().workspace?.projects.some(project => project.id === id) && store.getSnapshot().filters.projectId !== id) void store.selectProject(id) }, consumeInitialProject: (id: string) => store.consumeRegisteredProjectNavigation(init?.initId || '', id), manageWork: (workId?: string, projectId?: string) => { void (async () => {
+        const snapshot = store.getSnapshot()
+        const initialWorkId = !target && goalTarget && goalTarget.root===snapshot.workspace?.workspaceRoot && goalTarget.projectId===snapshot.filters.projectId ? goalTarget.workId : undefined
+        return renderSlot('workbench.mode.progress', { initialWorkId, initialProjectId: target, workspaceProjectId: store.getSnapshot().filters.projectId, rememberWorkspaceProject: (id: string) => { if (store.getSnapshot().workspace?.projects.some(project => project.id === id) && store.getSnapshot().filters.projectId !== id) void store.selectProject(id) }, consumeInitialProject: (id: string) => store.consumeRegisteredProjectNavigation(init?.initId || '', id), manageWork: (workId?: string, projectId?: string) => { void (async () => {
         if (projectId) {
           if (!store.getSnapshot().workspace) await store.loadWorkspace()
           if (mode.route() !== 'progress' || !store.getSnapshot().workspace?.projects.some(project => project.id === projectId)) return
@@ -271,6 +282,7 @@ export function apply(ctx: Context): void {
       scoped.uiWorkspace.openSession(sessionId as Parameters<typeof scoped.uiWorkspace.openSession>[0])
       openProjectInitRightTab?.(sessionId)
     })
+    scoped.effect(() => mode.subscribe(() => { if (mode.route() !== 'progress') goalTarget = undefined }), 'dev-workbench: clear goal target')
     scoped.effect(() => () => mode.exit(), 'dev-workbench: immersive shell ownership')
     scoped.effect(() => scoped.provide('workbench.mode.openProgress', (projectId?: string) => {
       if (!mode.active()) return false

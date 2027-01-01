@@ -610,8 +610,8 @@ export function apply(ctx: Context): void {
       progress.slots.inject('workbench.mode.progress', () => progress.slots.register({
         name: 'workbench.mode.progress',
         children: { 'workbench.mode.session': { kind: 'single', scope: 'session' } },
-      }, ({ SessionProvider, renderSlot, manageWork, openProjects, openWorkEntry, initializations, initialProjectId, workspaceProjectId, rememberWorkspaceProject, consumeInitialProject }) => React.createElement(ImmersiveProgress, {
-        api: progress.remote.testWorkbench, sessions: progress.sessions, SessionProvider, manageWork, openProjects, openWorkEntry, initializations, initialProjectId, workspaceProjectId, rememberWorkspaceProject, consumeInitialProject,
+      }, ({ SessionProvider, renderSlot, manageWork, openProjects, openWorkEntry, initializations, initialProjectId, initialWorkId, workspaceProjectId, rememberWorkspaceProject, consumeInitialProject }) => React.createElement(ImmersiveProgress, {
+        api: progress.remote.testWorkbench, sessions: progress.sessions, SessionProvider, manageWork, openProjects, openWorkEntry, initializations, initialProjectId, initialWorkId, workspaceProjectId, rememberWorkspaceProject, consumeInitialProject,
         readWorkspace, readTickets, bindController,
         preferredProject: () => preferredProject, rememberProject: projectId => { preferredProject = projectId },
         preferredWork: () => preferredWork, rememberWork: workId => { preferredWork = workId },

@@ -72,7 +72,7 @@ it('shows first-level workspace actions without repeating the Workbench name', (
   expect(markup).toContain('>Agent 中心</button>')
   expect(markup).toContain('>工作台配置</button>')
   expect(markup).toMatch(/<button[^>]+class="twb-mode-return"/u)
-  expect(markup).toContain('aria-current="page">项目推进')
+  expect(markup).toMatch(/aria-current="page"><svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>项目推进<\/button>/u)
   expect(markup).toContain('返回原生界面')
 })
 
@@ -88,7 +88,7 @@ it('renders project initialization inside the shell without adding a main naviga
   expect(restore).not.toHaveBeenCalled()
   expect(markup).toContain('bound initialization draft')
   expect(markup).not.toContain('regular page')
-  expect(markup).toContain('aria-current="page">项目推进')
+  expect(markup).toMatch(/aria-current="page"><svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>项目推进<\/button>/u)
 })
 
 it('bounds the initialization chat independently of the later-loaded generic chat rules', () => {

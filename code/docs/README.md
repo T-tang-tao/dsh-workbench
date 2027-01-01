@@ -51,7 +51,7 @@ audience: 维护者与 AI coding agents
 | 需求写作、产品文档及资产操作规则 | [仓库规则](../../AGENTS.md)、[工程规则](../AGENTS.md)、[资产规则](../../workspace/AGENTS.md) | 按作用域维护，不在其他文档复制整套规则 |
 
 ## 进行中设计
-
+- [V11 桌面重构评审稿](design/workbench-v11.md) · 原型对照、Client 与 Host 分工、实施和验收。
 - [软件研发工作流基准](design/workflow-benchmark.md)：#128 的合成任务集、统计口径和只读比较工具；不代表已经运行真实基线。
 - [SuperAgent 工作流现状审计](design/superagent-workflow-audit.md)：#121 的静态证据与差距，不代表真实环境已验收。 同时参见[研发场景包设计](design/scenario-packages.md)与[场景包审计](design/scenario-packages-audit.md)与[场景包统一验收](design/scenario-packages-acceptance.md)（#170–182、#193–202，产品验收未执行）。
 

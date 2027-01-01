@@ -2509,3 +2509,7 @@ div.sa-run-center-overlay[role="dialog"], .sa-run-center-overlay::backdrop { bac
 .sa-global-slots li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; overflow-wrap: anywhere; padding: 6px 0; border-top: 1px solid var(--sa-line, #a2a2a255); }
 .sa-global-slots li small { font-size: 11px; }
 .sa-global-slots li button { padding: 4px 8px; border: 1px solid var(--sa-line, #a2a2a255); border-radius: 5px; color: inherit; background: transparent; }
+
+.sa-result-progress { display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:12px; color:var(--sa-sub); }
+.sa-result-progress progress { height:8px; flex:1 1 100px; max-width:240px; min-width:0; accent-color:var(--sa-accent); }
+.sa-result-progress strong { margin-inline-start:auto; color:var(--sa-accent); }

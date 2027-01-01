@@ -298,7 +298,7 @@ export function SuperagentBoard({ store, services, sessionId, workId, readWorkPr
       } finally { reading = false }
     }
     void load()
-    const timer = window.setInterval(() => { void load() }, 2000)
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void load() }, 2000)
     return () => { live = false; window.clearInterval(timer) }
   }, [draftScope])
   const visibleDraft = draft?.scope === draftScope && draft.item.projectId === boundProject ? draft.item : null

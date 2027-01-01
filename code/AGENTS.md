@@ -64,9 +64,9 @@ audience: AI coding agents (维护开发工作台本工程时生效)
 
 ## 四、交付形态
 
-- 构建包输出到仓库根 `tmp/<task-id>/artifacts/dsh-dev-workbench.tgz`（默认 `tmp/dev-workbench/artifacts/`），安装到专用 `test` Profile（端口 3094），不部署 desktop。
+- 构建包输出到仓库根 `tmp/<task-id>/artifacts/dsh-dev-workbench.tgz`（默认 `tmp/dev-workbench/artifacts/`）。不预设部署目标，未指定时只构建和校验，不安装、不重启。
 - 安装命令见 [README.md](README.md) 的「安装与回滚」段。
-- **经本轮授权才更新本地 test Profile。** 仅在允许验证、打包和重启时执行 `cd code && pnpm dev:sync`，流程见[本地构建与发布](docs/ci-cd.md)。只做静态审核或文档治理时不运行同步；不要安装、触发本地自动同步钩子。
+- **仅更新本轮明确指定的实例。** 桌面端通过应用管理的插件入口安装。仅当明确指定 test Profile 且允许验证、打包和重启时执行 `cd code && pnpm dev:sync`，流程见[本地构建与发布](docs/ci-cd.md)。只做静态审核或文档治理时不运行同步；不要安装、触发本地自动同步钩子。
 - 构建缓存、日志、截图、隔离 Profile 和中间副本同样写入根部 `tmp/<task-id>/{cache,logs,profiles,scratch}/`，不得写在 `artifacts/`、源码目录或全局 Profile 根部。收尾只删除自己的 `tmp/<task-id>/` 精确目录；复用的 `test`、`desktop`、`web` Profile 和其它任务目录必须保留。
 - **构建与发布**：`dev` push 和版本 tag 不会启动 GitHub Actions。按交付范围手动执行 `pnpm verify`、`pnpm pack:plugin` 和 `node tools/check-package.mjs`，发布另需授权；tag 必须匹配 package.json 版本。`.tgz` 不提交进仓库（旧 `release/` 目录已废弃）。日期测试不得依赖本机时区。
 
@@ -74,4 +74,4 @@ audience: AI coding agents (维护开发工作台本工程时生效)
 
 - 改动后跑本目录 `pnpm verify`（typecheck + test + build + check-client + check-theme-tokens + check-docs + check-content + lint:content），全绿才算完成。
 - 交付前跑本目录 `pnpm verify:full`（= `pnpm verify` + `python -m pytest tests/python -q`）；需要 Python 3.12+ 与 `runtime/pyproject.toml` 声明的依赖（pytest、pyyaml、responses 等，`pip install -e "packages/dev-workbench/runtime[test]"` 可一次装齐）。Python runtime 用例红同样算未交付。
-- UI 与 Agent 真实场景需在 test Profile 验收，离线验证不等于在线通过。
+- UI 与 Agent 真实场景需在用户指定的目标实例验收，离线验证不等于在线通过。

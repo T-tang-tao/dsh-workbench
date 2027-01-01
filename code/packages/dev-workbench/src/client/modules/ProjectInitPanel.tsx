@@ -267,12 +267,14 @@ export function ProjectInitPanel({ store, services, sessionId, immersive = false
   useEffect(() => {
     if (!initId || terminal(status?.state)) return
     let disposed = false
+    let reading = false
     const refresh = async () => {
-      const next = await store.refreshProjectInit(initId)
-      if (!disposed && terminal(next?.state)) return
+      if (reading || disposed) return
+      reading = true
+      try { await store.refreshProjectInit(initId) } finally { reading = false }
     }
     void refresh()
-    const timer = window.setInterval(() => { void refresh() }, 1800)
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh() }, 1800)
     return () => { disposed = true; window.clearInterval(timer) }
   }, [store, initId, status?.state])
 

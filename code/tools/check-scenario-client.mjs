@@ -96,6 +96,7 @@ const byOwner = {
     "modules/CapabilityCenter.tsx",
     "modules/Cockpit.tsx",
     "modules/CurrentProjectOverview.tsx",
+    "modules/ProjectHome.tsx",
     "modules/project-overview-metrics.ts",
     "modules/ConnectionSettings.tsx",
     "modules/ContinueWorkButton.tsx",

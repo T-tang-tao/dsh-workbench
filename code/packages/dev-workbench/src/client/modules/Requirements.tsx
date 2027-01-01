@@ -27,8 +27,8 @@ export function Requirements(props: ModuleProps) {
   // 模块导航包含已声明但尚无需求的模块。
   const declared = state.assets?.modules || []
   // 只出现在用例 module 字段里、台账未声明且无任何需求/功能用例/实现用例的模块不是治理模块，不进导航与筛选（见 governanceModules）。
-  const treeModules = governanceModules(declared)
-  const modules = treeModules.length ? treeModules.map(row => row.id) : distinct([...items.map(item => item.module), ...(state.assets?.functionalCases.map(item => item.module) || []), ...(state.project?.cases.map(item => item.module) || [])])
+  const treeModules = useMemo(() => governanceModules(declared), [declared])
+  const modules = useMemo(() => treeModules.length ? treeModules.map(row => row.id) : distinct([...items.map(item => item.module), ...(state.assets?.functionalCases.map(item => item.module) || []), ...(state.project?.cases.map(item => item.module) || [])]), [treeModules, items, state.assets?.functionalCases, state.project?.cases])
   // 模块树显示模块内的全部需求数量。
   const moduleCounts = useMemo(() => items.reduce<Record<string, number>>((counts, item) => { if (item.module) counts[item.module] = (counts[item.module] || 0) + 1; return counts }, {}), [items])
   // 依赖整个 filter 对象：setViewFilter 每次都换新对象，新增筛选维度（如 lifecycle）不必再改这里，也不会漏依赖。

@@ -32,6 +32,7 @@ const store = new WorkbenchStore({
   workspace: () => ok(workspace),
   project: () => ok({ project, environments: [], cases: [], defaultEnv: '', defaultSuite: 'all', defaultLevel: 'all', defaultReport: 'json' }),
   cockpit: () => ok(cockpit), tasks: () => ok([]),
+  listWorkPage: () => ok({ items: [], total: 0, hasMore: false }), historyPage: () => ok({ items: [], total: 0, offset: 0, limit: 5 }),
   assets: () => ok({ projectId: project.id, generatedAt: '', requirements: [], functionalCases: [],
     defects: [], proposals: [], modules: [], summary: counts, errors: [], warnings: [] }),
   getScenarioComposition: () => ok(config()),
