@@ -314,7 +314,7 @@ export function evaluate(input: EvalInput): EvalResult {
   const requiredReviews = input.requiredReviews ?? []
   const reviews = input.reviews ?? []
   const latestReview = (target: ReviewTarget): ReviewRecord | undefined =>
-    reviews.filter(review => review.targetKind === target).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+    reviews.filter(review => review.targetKind === target).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.round - a.round)[0]
 
   if (requiredReviews.includes('requirement')) {
     const review = latestReview('requirement')
@@ -400,7 +400,12 @@ export function evaluate(input: EvalInput): EvalResult {
   const executorModelId = normalizeModelId(input.executorModelId)
   let reviewerModelId: string | undefined
   if (requiredReviews.length > 0) {
-    const matchedReviews = requiredReviews.map(target => ({ target, review: latestReview(target) }))
+    const matchedReviews = requiredReviews.map(target => {
+      const review = latestReview(target)
+      const belongsToCurrent = review?.assignmentId === input.assignment?.assignmentId
+        && review?.sessionId === input.session?.sessionId
+      return { target, review: belongsToCurrent ? review : undefined }
+    })
     reviewerModelId = normalizeModelId(matchedReviews.map(item => item.review?.modelId).find(Boolean))
     if (!input.reviewerDistinctModel) {
       add('reviewer-distinct', true, `未开启去同源策略；执行模型 ${executorModelId ?? '未记录'}，审核模型 ${reviewerModelId ?? '未记录'}`)

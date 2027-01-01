@@ -91,7 +91,44 @@ describe('resolveExecutionModelId', () => {
       .toBe('deepseek/deepseek-reasoner')
   })
 
-  it('falls back to the latest prior execution stage for integration review when delivery has no execute model', () => {
+  it('does not use stale assignment or session models when the latest execution is unrecorded', () => {
+    const assignments = [
+      makeAssignment({ assignmentId: 'asg-1', sessionIds: ['s1'], currentSessionId: 's1', attempt: 1 }),
+      makeAssignment({ assignmentId: 'asg-2', sessionIds: ['old', 'current'], currentSessionId: 'current', attempt: 2 }),
+    ]
+    const sessions = [
+      makeSession({ sessionId: 's1', assignmentId: 'asg-1', modelId: 'openai/gpt-4o' }),
+      makeSession({ sessionId: 'old', assignmentId: 'asg-2', modelId: 'deepseek/reasoner' }),
+      makeSession({ sessionId: 'current', assignmentId: 'asg-2' }),
+    ]
+    expect(resolveExecutionModelId({ stage: 'development' }, assignments, sessions, 'code')).toBeUndefined()
+  })
+
+  it('does not substitute prior stage model for an unrecorded delivery executor', () => {
+    const assignments = [
+      makeAssignment({ assignmentId: 'asg-dev', stage: 'development', sessionIds: ['dev'], currentSessionId: 'dev' }),
+      makeAssignment({ assignmentId: 'asg-del', stage: 'delivery', sessionIds: ['del'], currentSessionId: 'del' }),
+    ]
+    const sessions = [
+      makeSession({ sessionId: 'dev', assignmentId: 'asg-dev', modelId: 'openai/gpt-4o' }),
+      makeSession({ sessionId: 'del', assignmentId: 'asg-del' }),
+    ]
+    expect(resolveExecutionModelId({ stage: 'delivery' }, assignments, sessions, 'integration')).toBeUndefined()
+  })
+
+  it('uses chronological latest prior executor instead of a higher attempt number from an earlier stage', () => {
+    const assignments = [
+      makeAssignment({ assignmentId: 'dev', stage: 'development', attempt: 3, createdAt: '2026-12-31T00:01:00.000Z', sessionIds: ['s-dev'], currentSessionId: 's-dev' }),
+      makeAssignment({ assignmentId: 'test', stage: 'testing', attempt: 1, createdAt: '2026-12-31T00:02:00.000Z', sessionIds: ['s-test'], currentSessionId: 's-test' }),
+    ]
+    const sessions = [
+      makeSession({ sessionId: 's-dev', assignmentId: 'dev', modelId: 'openai/gpt-4o' }),
+      makeSession({ sessionId: 's-test', assignmentId: 'test', modelId: 'deepseek/reasoner' }),
+    ]
+    expect(resolveExecutionModelId({ stage: 'delivery' }, assignments, sessions, 'integration')).toBe('deepseek/reasoner')
+  })
+
+  it('falls back to the latest prior execution stage for integration review when delivery has no execute assignment', () => {
     const assignments = [
       makeAssignment({ assignmentId: 'asg-dev', stage: 'development', role: 'execute', attempt: 1, sessionIds: ['s-dev'], currentSessionId: 's-dev' }),
       makeAssignment({ assignmentId: 'asg-int', stage: 'delivery', role: 'review', attempt: 2, sessionIds: ['s-int'], currentSessionId: 's-int', agentId: 'agent-code-reviewer' }),

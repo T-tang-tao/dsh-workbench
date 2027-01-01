@@ -302,7 +302,7 @@ Stage: PENDING → READY → RUNNING → REVIEW → PASSED
 | FAIL | 不变 | BLOCKED，须提供理由 |
 | INCOMPLETE | 不变 | BLOCKED，须提供理由 |
 
-通过前须核对当前分派的 Eval、独审、审批和本阶段必需证据；终验进入 `COMPLETED` 前，凡跨阶段存在未表态残余风险（按阶段+步骤取最新有效 `ready` 汇报，仅 `PASS` 回执中的 `accept` 结算），即使关闭 `requireFinalAcceptance` 也须停在 `REVIEW`，由 owner 通过 `decideTicketV2` 提交 `riskDecisions[]`（`accept`/`reject`/`escalate-unresolved`，纳入 `contextHash`、`decisionIntentHash` 与回执，并幂等落库 `ticket.residual-risk-decided` 事件）；仅全部 `accept` 允许 `PASS`，存在 `reject`/`escalate-unresolved` 可直接退回 `BLOCKED` 并写入阻塞原因。退回不重派。工具审批由 owner 按申请原子决定，Git 限单次。写入中断时原请求只补授权和审计，不重复派发或恢复已消费的授权。
+通过前须核对当前分派的 Eval、独审、审批和本阶段必需证据；终验进入 `COMPLETED` 前，凡跨阶段存在未表态残余风险（按阶段+步骤取最新有效且明确声明风险的 `ready` 汇报，新汇报未声明时不清除已知风险，仅 `PASS` 回执中的 `accept` 结算），即使关闭 `requireFinalAcceptance` 也须停在 `REVIEW`，由 owner 通过 `decideTicketV2` 提交 `riskDecisions[]`（`accept`/`reject`/`escalate-unresolved`，纳入 `contextHash`、`decisionIntentHash` 与回执，并幂等落库 `ticket.residual-risk-decided` 事件）；仅全部 `accept` 允许 `PASS`，存在 `reject`/`escalate-unresolved` 可直接退回 `BLOCKED` 并写入阻塞原因。退回不重派。工具审批由 owner 按申请原子决定，Git 限单次。写入中断时原请求只补授权和审计，不重复派发或恢复已消费的授权。
 
 ### 4.4 重试
 
@@ -813,7 +813,7 @@ maxAttempts=3  maxReviewRetries=2  maxTestRetries=2  timeoutMinutes=120
 
 ### 16.6 不变量
 
-- 执行方不能审自己：审核 Agent 与执行 Agent 必须是不同 agentId、不同 preset，且审核会话只读；当项目策略开启 `reviewerDistinctModel=true` 时，Eval 的 `reviewer-distinct` 额外要求 Host 采信的审核模型与执行模型异源（忽略 `reasoningEffort`，同源或模型未记录均判 `INCOMPLETE`；策略关闭时只记录不阻断，存量缺字段按未记录兼容）。
+- 执行方不能审自己：审核 Agent 与执行 Agent 必须是不同 agentId、不同 preset，且审核会话只读；当项目策略开启 `reviewerDistinctModel=true` 时，Eval 的 `reviewer-distinct` 额外要求 Host 采信的审核模型与执行模型异源（忽略 `reasoningEffort`，同源或模型未记录均判 `INCOMPLETE`；策略关闭时只记录不阻断，存量缺字段按未记录兼容）。 Host 只在已授权的 Worker 汇报与审核工具调用时读取 `sessionController.projections` 的 `sequenced` 同一 Session 请求头 `modelSelection.lastUsed`；待选模型、配置、迁移缓存、历史尝试均不能替代本次观测。人工或自动通过前重查当前阶段审核在最新策略下的模型证据，不追认或回溯已完成阶段。
 - 测试结论只认真实产物（`run:` locator + `archiveComplete/effectivePass`，或可解析的开发侧 pytest/junit 证据 + `exit=0`），模型自述不算通过。
 - 审核记录绑定 commit 或资产版本；代码变更后旧审核失效，必须重新审核。
 - 人工启动审核只创建或恢复 Reviewer 派发，不写审核结论、不改变验收决定；审核结论仍只能由固定 Reviewer 通过 `dsh_superagent_review` 提交。

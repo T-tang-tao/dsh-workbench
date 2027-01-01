@@ -159,6 +159,19 @@ describe('collectPendingResidualRisks', () => {
     expect(collectPendingResidualRisks(baseTicket(), reports, assignments)).toEqual([])
   })
 
+  it('retains declared risks when a later ready rework report omits its risk declaration', () => {
+    const assignments = [
+      makeAssignment({ assignmentId: 'asg-dev-1', stage: 'development', stepId: 'step-dev', attempt: 1 }),
+      makeAssignment({ assignmentId: 'asg-dev-2', stage: 'development', stepId: 'step-dev', attempt: 2 }),
+    ]
+    const reports = [
+      makeReport({ reportId: 'rep-1', assignmentId: 'asg-dev-1', residualRiskDeclared: true,
+        residualRisks: [{ id: 'R-1', statement: 'risk', impact: 'impact' }] }),
+      makeReport({ reportId: 'rep-2', assignmentId: 'asg-dev-2' }),
+    ]
+    expect(collectPendingResidualRisks(baseTicket(), reports, assignments).map(item => item.riskKey)).toEqual(['rep-1:R-1'])
+  })
+
   it('ignores skipped stages, non-ready reports, incomplete/conflicted receipts, and legacy undeclared reports', () => {
     const ticket = baseTicket({
       stages: [

@@ -51,40 +51,27 @@ function sessionModelForAssignment(
   sessionsById: ReadonlyMap<string, SessionRecord>,
   sessions: readonly SessionRecord[],
 ): string | undefined {
-  if (assignment.currentSessionId) {
-    const current = normalizeModelId(sessionsById.get(assignment.currentSessionId)?.modelId)
-    if (current) return current
-  }
-  for (let i = assignment.sessionIds.length - 1; i >= 0; i -= 1) {
-    const candidate = normalizeModelId(sessionsById.get(assignment.sessionIds[i])?.modelId)
-    if (candidate) return candidate
-  }
-  const matching = sessions
-    .filter(item => item.assignmentId === assignment.assignmentId && normalizeModelId(item.modelId))
-    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-  return normalizeModelId(matching[0]?.modelId)
+  if (assignment.status !== 'ENDED' || assignment.endReason !== 'COMPLETED') return undefined
+  const sessionId = assignment.currentSessionId ?? assignment.sessionIds.at(-1)
+  const session = sessionId
+    ? sessionsById.get(sessionId)
+    : sessions.filter(item => item.assignmentId === assignment.assignmentId)
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]
+  if (session?.assignmentId !== assignment.assignmentId || session.status !== 'SUCCEEDED') return undefined
+  return normalizeModelId(session.modelId)
 }
 
-function latestNonReviewModel(
-  candidates: readonly AssignmentRecord[],
-  sessionsById: ReadonlyMap<string, SessionRecord>,
-  sessions: readonly SessionRecord[],
-): string | undefined {
-  const sorted = [...candidates]
+function latestExecution(candidates: readonly AssignmentRecord[]): AssignmentRecord | undefined {
+  return [...candidates]
     .filter(item => item.role !== 'review')
-    .sort((a, b) => b.attempt - a.attempt || b.createdAt.localeCompare(a.createdAt))
-  for (const assignment of sorted) {
-    const model = sessionModelForAssignment(assignment, sessionsById, sessions)
-    if (model) return model
-  }
-  return undefined
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.attempt - a.attempt)[0]
 }
 
 /**
  * Resolves the execution session's Host-recorded model ID to compare against a
  * Reviewer's model ID. Always inspects non-review assignments in the current
  * stage first; for `integration` review in `delivery`, falls back to the latest
- * prior execution stage when `delivery` itself had no recorded execution model.
+ * prior execution stage only when `delivery` has no execution assignment.
  */
 export function resolveExecutionModelId(
   ticket: Pick<TicketRecord, 'stage'>,
@@ -93,11 +80,12 @@ export function resolveExecutionModelId(
   target: ReviewTargetKind,
 ): string | undefined {
   const sessionsById = new Map(sessions.map(item => [item.sessionId, item]))
-  const sameStage = assignments.filter(item => item.stage === ticket.stage)
-  const direct = latestNonReviewModel(sameStage, sessionsById, sessions)
-  if (direct) return direct
+  const direct = latestExecution(assignments.filter(item => item.stage === ticket.stage))
+  // Unknown on the latest executor remains unknown, never a prior attempt's model.
+  if (direct) return sessionModelForAssignment(direct, sessionsById, sessions)
   if (target === 'integration') {
-    return latestNonReviewModel(assignments, sessionsById, sessions)
+    const prior = latestExecution(assignments.filter(item => item.stage !== ticket.stage))
+    if (prior) return sessionModelForAssignment(prior, sessionsById, sessions)
   }
   return undefined
 }

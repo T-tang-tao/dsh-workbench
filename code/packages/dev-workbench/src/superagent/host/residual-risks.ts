@@ -78,6 +78,9 @@ export function collectPendingResidualRisks(
   const latestByBucket = new Map<string, { report: ReportRecord; assignment?: AssignmentRecord; attempt: number }>()
   for (const report of reports) {
     if (!isAppliedReadyReport(ticket.ticketId, report)) continue
+    // Only an explicit declaration can supersede known risks. Missing fields
+    // mean undeclared (not resolved), including a legacy/rework ready report.
+    if (!Array.isArray(report.residualRisks) || (!report.residualRiskDeclared && report.residualRisks.length === 0)) continue
     const assignment = assignmentById.get(report.assignmentId)
     const stage = assignment?.stage ?? ticket.stage
     const stageStatus = stageStatusByName.get(stage)

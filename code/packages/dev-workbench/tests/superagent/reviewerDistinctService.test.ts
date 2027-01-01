@@ -37,16 +37,18 @@ function memoryDomain() {
 }
 
 describe('Runtime.resolveSessionModelId (#301)', () => {
-  it('prefers projections.modelSelection.lastUsed over agent.model.current() and agent.options', async () => {
+  it('uses only exact sequenced projections with a real cancellation signal, never pending/config', async () => {
     const rt1 = new Runtime({} as never, {
       sessionController: {
         create: async () => ({ sessionId: 's1' }),
         resolveAgent: async () => ({ agent: { id: 's1', model: { current: () => ({ provider: 'openai', model: 'gpt-5' }) } } }),
         rename: async () => undefined,
         cancel: async () => undefined,
-        projections: async () => ({
-          values: { modelSelection: { lastUsed: { provider: 'DeepSeek', model: 'DeepSeek-Reasoner', reasoningEffort: 'high' }, pending: null } },
-        }),
+        projections: async (_request, signal: AbortSignal) => {
+          signal.throwIfAborted()
+          return { kind: 'sequenced', asOfSeq: 5,
+            values: { modelSelection: { lastUsed: { provider: 'DeepSeek', model: 'DeepSeek-Reasoner', reasoningEffort: 'high' }, pending: null } } }
+        },
       },
       agents: { get: () => undefined },
     })
@@ -58,13 +60,13 @@ describe('Runtime.resolveSessionModelId (#301)', () => {
         resolveAgent: async () => ({ agent: undefined }),
         rename: async () => undefined,
         cancel: async () => undefined,
-        projections: async () => ({ values: { modelSelection: { lastUsed: null, pending: null } } }),
+        projections: async () => ({ kind: 'sequenced' as const, values: { modelSelection: { lastUsed: null, pending: { provider: 'anthropic', model: 'claude-opus-4' } } } }),
       },
       agents: {
         get: () => ({ id: 's2', model: { current: () => ({ provider: 'Anthropic', model: 'Claude-Opus-4' }) }, options: { provider: 'fallback', model: 'x' } }),
       },
     })
-    expect(await rt2.resolveSessionModelId('s2')).toBe('anthropic/claude-opus-4')
+    expect(await rt2.resolveSessionModelId('s2')).toBeUndefined()
 
     const rt3 = new Runtime({} as never, {
       sessionController: {
@@ -78,7 +80,18 @@ describe('Runtime.resolveSessionModelId (#301)', () => {
         get: () => ({ id: 's3', options: { provider: 'google', model: 'gemini-3-pro' } }),
       },
     })
-    expect(await rt3.resolveSessionModelId('s3')).toBe('google/gemini-3-pro')
+    expect(await rt3.resolveSessionModelId('s3')).toBeUndefined()
+
+    const rt4 = new Runtime({} as never, {
+      sessionController: {
+        create: async () => ({ sessionId: 's4' }),
+        resolveAgent: async () => ({ agent: undefined }),
+        rename: async () => undefined,
+        cancel: async () => undefined,
+        projections: async () => ({ kind: 'migration-required' as const, values: { modelSelection: { lastUsed: { provider: 'fallback', model: 'stale-cache' } } } }),
+      },
+    })
+    expect(await rt4.resolveSessionModelId('s4')).toBeUndefined()
   })
 })
 
@@ -166,7 +179,7 @@ describe('SuperagentService reviewerDistinctModel end-to-end (#301)', () => {
     }
     const devSession: SessionRecord = {
       sessionId: 's-dev', assignmentId: 'asg-dev', ticketId, agentId: 'agent-developer', preset: 'development-engineer',
-      status: 'SUCCEEDED', startedAt: NOW, endedAt: NOW, hostEpoch: 'e1',
+      status: 'SUCCEEDED', startedAt: NOW, endedAt: NOW, hostEpoch: 'e1', modelId: 'deepseek/deepseek-reasoner',
     }
     const revAssignment1: AssignmentRecord = {
       assignmentId: 'asg-rev-1', ticketId, agentId: 'agent-code-reviewer', stage: 'development', stepId: 'step-rev', role: 'review',
@@ -187,29 +200,37 @@ describe('SuperagentService reviewerDistinctModel end-to-end (#301)', () => {
       sessionId: 's-rev-1', ticketId, assignmentId: 'asg-rev-1', agentId: 'agent-code-reviewer', role: 'worker', preset: 'code-reviewer',
     })
 
-    // Host observes dev session model via agent/request-finish hook
-    await service.noteAgentModel('s-dev', { provider: 'deepseek', model: 'deepseek-reasoner' })
+    // The completed executor record already contains the Host observation from its ready report.
     expect(store.session('s-dev')?.modelId).toBe('deepseek/deepseek-reasoner')
 
-    // Enable reviewerDistinctModel policy
-    await service.setProjectPolicy('demo', { reviewerDistinctModel: true }, 0)
-    expect(service.projectPolicy('demo').reviewerDistinctModel).toBe(true)
-    expect(bumpPolicy).toHaveBeenCalled()
-
-    // Same model reviewer -> submitReview records modelId, report Eval must be INCOMPLETE
+    // Same model reviewer -> recorded while the policy is disabled.
     sessionModels.set('s-rev-1', { provider: 'deepseek', model: 'deepseek-reasoner' })
     const rev1 = await service.submitReview({
       ticketId, targetKind: 'code', result: 'PASS', summary: 'same model review', commit: headCommit,
     }, 's-rev-1')
     expect(rev1.modelId).toBe('deepseek/deepseek-reasoner')
+    sessionModels.delete('s-rev-1')
+    const unknownReview = await service.submitReview({
+      ticketId, targetKind: 'code', result: 'PASS', summary: 'projection unavailable', commit: headCommit,
+    }, 's-rev-1')
+    expect(unknownReview.modelId).toBeUndefined()
+    expect(store.session('s-rev-1')?.modelId).toBeUndefined()
+    sessionModels.set('s-rev-1', { provider: 'deepseek', model: 'deepseek-reasoner' })
+    await service.submitReview({ ticketId, targetKind: 'code', result: 'PASS', summary: 'same model confirmed', commit: headCommit }, 's-rev-1')
 
     const detail1 = await service.report({
       ticketId, state: 'ready', summary: 'review done', evidence: [{ acId: 'AC-1', kind: 'note', locator: 'rev1' }], requestId: 'rep-rev-1',
     }, 's-rev-1')
-    expect(detail1.eval?.gate).toBe('INCOMPLETE')
-    expect(detail1.eval?.checks.find(c => c.name === 'reviewer-distinct')?.ok).toBe(false)
+    expect(detail1.eval?.gate).toBe('PASS')
+    expect(detail1.eval?.checks.find(c => c.name === 'reviewer-distinct')?.ok).toBe(true)
     expect(detail1.eval?.executorModelId).toBe('deepseek/deepseek-reasoner')
     expect(detail1.eval?.reviewerModelId).toBe('deepseek/deepseek-reasoner')
+
+    // A policy change must not let a historical same-model PASS advance under the new policy.
+    await service.setProjectPolicy('demo', { reviewerDistinctModel: true }, 0)
+    expect(service.projectPolicy('demo').reviewerDistinctModel).toBe(true)
+    expect(bumpPolicy).toHaveBeenCalled()
+    await expect(service.decideTicket(ticketId, 'PASS')).rejects.toThrow(/reviewer-distinct/)
 
     // Now distinct model reviewer re-reviews -> Eval PASS
     const revAssignment2: AssignmentRecord = {

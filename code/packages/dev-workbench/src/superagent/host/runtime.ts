@@ -15,7 +15,8 @@ export interface SessionControllerPort {
   /** 可选的停止状态查询；缺失时退回 Agent 注册表观察。 */
   events?: NativeAuditReader
   inspect?(sessionId: string): Promise<{ state: StopObservationState; status?: string; epoch?: string }>
-  projections?(request: { sessionId: string }): Promise<{
+  projections?(request: { sessionId: string }, signal: AbortSignal): Promise<{
+    kind: 'sequenced' | 'migration-required'
     values?: {
       modelSelection?: {
         lastUsed?: RawModelSelection | null
@@ -224,33 +225,22 @@ export class Runtime {
     }
   }
 
-  /**
-   * Host-trusted model observation for a Session. Prefers the durable
-   * `modelSelection.lastUsed` projection (recorded from the actual LLM request
-   * header), then falls back to the live Agent handle's `model.current()` and
-   * `options`. Never reads model claims from Agent tool arguments.
+  /** Read only the durable, exact request-header projection; a pending model
+   * selection, configured route or migration cache is not execution evidence.
+   * Called at an authorized Worker report/review tool entry, not at request-finish.
    */
   async resolveSessionModelId(sessionId: string): Promise<string | undefined> {
     const controller = this.services.sessionController
-    if (controller?.projections) {
-      try {
-        const projection = await controller.projections({ sessionId })
-        const lastUsed = normalizeModelId(projection?.values?.modelSelection?.lastUsed)
-        if (lastUsed) return lastUsed
-      } catch {
-        // Older or mocked hosts may not expose projections; fall through safely.
-      }
-    }
+    if (!controller?.projections) return undefined
     try {
-      const agent = this.services.agents?.get(sessionId) ?? (await this.resolve(sessionId))
-      const fromModel = normalizeModelId(agent?.model?.current?.())
-      if (fromModel) return fromModel
-      const fromOptions = normalizeModelId(agent?.options)
-      if (fromOptions) return fromOptions
+      const projection = await controller.projections({ sessionId }, new AbortController().signal)
+      if (projection?.kind !== 'sequenced') return undefined
+      const lastUsed = projection.values?.modelSelection?.lastUsed
+      if (!lastUsed?.provider?.trim() || !lastUsed.model?.trim()) return undefined
+      return normalizeModelId(lastUsed)
     } catch {
-      // Unreachable live agent must never abort reporting or review.
+      return undefined
     }
-    return undefined
   }
 
   async ensureSession(options: EnsureSessionOptions): Promise<AgentHandle> {

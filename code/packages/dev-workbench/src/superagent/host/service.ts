@@ -73,7 +73,7 @@ import {
   synthesizeRiskDecisionNote,
   validateAndBuildRiskDecisions,
 } from './residual-risks.ts'
-import { normalizeModelId, resolveExecutionModelId, type RawModelSelection } from './model-distinct.ts'
+import { modelsAreDistinct, normalizeModelId, resolveExecutionModelId } from './model-distinct.ts'
 import type {
   ApprovalRecord, AssignmentRecord, DeliverableRecord, EvalRecord, HumanDecisionReceiptRecord, IsolationRecord, MandateRecord, ReportRecord, ReviewRecord,
   SessionRecord, TicketRecord,
@@ -290,7 +290,6 @@ export class SuperagentService {
   private queueTimer?: ReturnType<typeof setInterval>
   private changeBus?: ChangeBus
   private expiringAssignments: Promise<void> = Promise.resolve()
-  private readonly observedSessionModels = new Map<string, string>()
 
   private get effects(): EffectQueue {
     this.effectsQueue ??= new EffectQueue(this.store)
@@ -316,37 +315,16 @@ export class SuperagentService {
     this.monitor.noteSessionEvent(sessionId, event)
   }
 
-  /** Records Host-observed model identity from DSH `agent/request-finish` events (never from Agent tool args). */
-  async noteAgentModel(sessionId: string, selection: RawModelSelection | string | undefined): Promise<void> {
-    const modelId = normalizeModelId(selection)
-    if (!sessionId || !modelId) return
-    this.observedSessionModels.set(sessionId, modelId)
-    const session = typeof this.store.session === 'function' ? this.store.session(sessionId) : undefined
-    if (!session || session.modelId === modelId) return
-    try {
-      await this.store.updateSession(sessionId, current => current.modelId === modelId ? current : { ...current, modelId })
-    } catch {
-      // Session persistence updates from background events must never fail the host loop.
-    }
-  }
-
+  /** Record only evidence read at the current authorized Worker tool call;
+   * do not silently substitute an earlier request or a configured model. */
   private async observeSessionModel(sessionId: string): Promise<string | undefined> {
-    const cached = this.observedSessionModels.get(sessionId)
-    const resolved = cached
-      ?? (typeof this.runtime.resolveSessionModelId === 'function'
-        ? await this.runtime.resolveSessionModelId(sessionId).catch(() => undefined)
-        : undefined)
+    const observed = typeof this.runtime.resolveSessionModelId === 'function'
+      ? await this.runtime.resolveSessionModelId(sessionId).catch(() => undefined)
+      : undefined
+    const modelId = normalizeModelId(observed)
     const session = typeof this.store.session === 'function' ? this.store.session(sessionId) : undefined
-    const modelId = normalizeModelId(resolved ?? session?.modelId)
-    if (modelId) {
-      this.observedSessionModels.set(sessionId, modelId)
-      if (session && session.modelId !== modelId) {
-        try {
-          await this.store.updateSession(sessionId, current => current.modelId === modelId ? current : { ...current, modelId })
-        } catch {
-          // Non-fatal; evaluation also carries the resolved value directly.
-        }
-      }
+    if (session && session.modelId !== modelId) {
+      await this.store.updateSession(sessionId, current => current.modelId === modelId ? current : { ...current, modelId })
     }
     return modelId
   }
@@ -2868,6 +2846,25 @@ export class SuperagentService {
     return this.view(updated)
   }
 
+  private assertCurrentReviewModels(ticket: TicketRecord): void {
+    const { ticketId } = ticket
+    // A previously passing evaluation is not permission to bypass a newly
+    // enabled model-independence policy. Recheck each current-stage review;
+    // completed historical stages are not retroactively re-evaluated.
+    if (this.projectPolicy(ticket.projectId).reviewerDistinctModel) {
+      const assignments = this.store.assignments(ticketId)
+      const evaluations = this.store.evals(ticketId)
+      for (const step of stageSteps(ticket).filter(item => item.role === 'review' && item.status !== 'SKIPPED')) {
+        const latest = assignments.filter(item => item.role === 'review' && item.stepId === step.id && item.stage === ticket.stage)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.attempt - a.attempt)[0]
+        const reviewEval = latest ? evaluations.filter(item => item.assignmentId === latest.assignmentId).at(-1) : undefined
+        if (reviewEval?.gate !== 'PASS' || modelsAreDistinct(reviewEval.executorModelId, reviewEval.reviewerModelId).status !== 'distinct') {
+          throw new Error('审核模型独立性未核验（reviewer-distinct），请按当前项目策略重新审核。')
+        }
+      }
+    }
+  }
+
   private async assertAdvanceGates(ticket: TicketRecord, verifyAssignment: boolean): Promise<void> {
     const { ticketId } = ticket
     if (!['REVIEW', 'BLOCKED'].includes(ticket.status)) throw new Error(`Ticket 当前状态 ${ticket.status}，不能验收`)
@@ -2880,6 +2877,7 @@ export class SuperagentService {
       if (!assignment || assignment.ticketId !== ticketId || assignment.stage !== ticket.stage
         || ticket.activeAssignmentId !== evalRecord.assignmentId) throw new Error('评估不属于当前分派，请核对本阶段汇报。')
     }
+    this.assertCurrentReviewModels(ticket)
     await this.assertEvaluationRequirementScope(ticket,evalRecord)
     if (this.store.approvals(ticketId).some(item => item.status === 'pending')) throw new Error('存在待审批事项，不能验收')
     if (evalRecord.integrationDirectory) {
@@ -2968,6 +2966,7 @@ export class SuperagentService {
         || this.store.approvals(ticketId).some(item => item.status === 'pending')) {
         throw new Error('任务状态已变化，请刷新后重新验收')
       }
+      this.assertCurrentReviewModels(current)
       const riskRecords = this.resolveRiskDecisionsForTicket(current, humanInput, true)
       const stages = current.stages.map(item => item.name === current.stage ? { ...item, status: 'PASSED' as const, acceptedAt: now } : item)
       const next = stages.find(item => item.status !== 'PASSED')

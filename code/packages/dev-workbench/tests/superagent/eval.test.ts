@@ -480,8 +480,8 @@ describe('reviewer-distinct check (#301)', () => {
   const codeReviewBase = {
     reviewId: 'rev-1',
     ticketId: 'SA-1',
-    assignmentId: 'asg-rev',
-    sessionId: 's-rev',
+    assignmentId: 'asg-1',
+    sessionId: 's1',
     stage: 'development' as const,
     reviewerAgentId: 'agent-code-reviewer',
     targetKind: 'code' as const,
@@ -533,6 +533,18 @@ describe('reviewer-distinct check (#301)', () => {
     }))
     expect(missingOn.gate).toBe('INCOMPLETE')
     expect(missingOn.checks.find(c => c.name === 'reviewer-distinct')?.ok).toBe(false)
+  })
+
+  it('does not claim model independence from a previous assignment or session review', () => {
+    for (const prior of [{ assignmentId: 'prior-assignment' }, { sessionId: 'prior-session' }]) {
+      const result = evaluate(reviewInput({
+        reviewerDistinctModel: true,
+        executorModelId: 'deepseek/deepseek-reasoner',
+        reviews: [{ ...codeReviewBase, ...prior, modelId: 'anthropic/claude-opus-4' }],
+      }))
+      expect(result.gate).toBe('INCOMPLETE')
+      expect(result.reviewerModelId).toBeUndefined()
+    }
   })
 
   it('passes and records executorModelId & reviewerModelId when reviewerDistinctModel=true and models differ', () => {
