@@ -65,7 +65,15 @@ import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProj
 import { ExecutionIsolationManager, findProjectWriteLease, versionWriteScope } from './isolation.ts'
 import { assertTicketDependenciesCompleted, normalizeTicketDependencies } from './ticket-dependencies.ts'
 import { collectSlotBlockers, WorkerSlotManager, type WorkerEntrypoint } from './slots.ts'
-import { DecisionRejection, buildTicketDecisionContext, decisionIntentHash, publicDecisionReceipt, validateTicketDecisionInput } from './human-decision.ts'
+import { DecisionRejection, buildTicketDecisionContext, decisionIntentHash, publicDecisionReceipt, sameRiskDecisions, validateTicketDecisionInput } from './human-decision.ts'
+import {
+  collectPendingResidualRisks,
+  isFinalStageAcceptance,
+  parseResidualRisks,
+  synthesizeRiskDecisionNote,
+  validateAndBuildRiskDecisions,
+} from './residual-risks.ts'
+import { modelsAreDistinct, normalizeModelId, resolveExecutionModelId } from './model-distinct.ts'
 import type {
   ApprovalRecord, AssignmentRecord, DeliverableRecord, EvalRecord, HumanDecisionReceiptRecord, IsolationRecord, MandateRecord, ReportRecord, ReviewRecord,
   SessionRecord, TicketRecord,
@@ -99,6 +107,7 @@ export const DEFAULT_PROJECT_POLICY: Omit<ProjectPolicy, 'autonomy' | 'maxAttemp
   autoMerge: false,
   requireRequirementConfirmation: true,
   requireFinalAcceptance: true,
+  reviewerDistinctModel: false,
   maxReviewRetries: 2,
   maxTestRetries: 2,
   timeoutMinutes: 120,
@@ -304,6 +313,20 @@ export class SuperagentService {
   /** Accumulates native session events into per-session metrics; flushed at most twice a second. */
   noteSessionEvent(sessionId: string, event: ObservedSessionEvent | undefined): void {
     this.monitor.noteSessionEvent(sessionId, event)
+  }
+
+  /** Record only evidence read at the current authorized Worker tool call;
+   * do not silently substitute an earlier request or a configured model. */
+  private async observeSessionModel(sessionId: string): Promise<string | undefined> {
+    const observed = typeof this.runtime.resolveSessionModelId === 'function'
+      ? await this.runtime.resolveSessionModelId(sessionId).catch(() => undefined)
+      : undefined
+    const modelId = normalizeModelId(observed)
+    const session = typeof this.store.session === 'function' ? this.store.session(sessionId) : undefined
+    if (session && session.modelId !== modelId) {
+      await this.store.updateSession(sessionId, current => current.modelId === modelId ? current : { ...current, modelId })
+    }
+    return modelId
   }
 
   private activationRecoveryTail: Promise<void> = Promise.resolve()
@@ -534,6 +557,7 @@ export class SuperagentService {
       autoMerge: bool('autoMerge'),
       requireRequirementConfirmation: bool('requireRequirementConfirmation'),
       requireFinalAcceptance: bool('requireFinalAcceptance'),
+      reviewerDistinctModel: bool('reviewerDistinctModel'),
       maxAttempts: integer('maxAttempts', this.config.maxAttempts),
       maxReviewRetries: integer('maxReviewRetries', DEFAULT_PROJECT_POLICY.maxReviewRetries),
       maxTestRetries: integer('maxTestRetries', DEFAULT_PROJECT_POLICY.maxTestRetries),
@@ -612,7 +636,7 @@ export class SuperagentService {
     }
     const allowed = new Set([
       'autonomy', 'requirementReviewMode', 'codeReviewMode', 'autoTesting', 'autoRetry', 'autoCommit', 'autoPush', 'autoMerge',
-      'requireRequirementConfirmation', 'requireFinalAcceptance', 'maxAttempts', 'maxReviewRetries', 'maxTestRetries', 'timeoutMinutes',
+      'requireRequirementConfirmation', 'requireFinalAcceptance', 'reviewerDistinctModel', 'maxAttempts', 'maxReviewRetries', 'maxTestRetries', 'timeoutMinutes',
     ])
     for (const key of Object.keys(patch)) if (!allowed.has(key)) throw new Error(`未知策略字段：${key}`)
     const next: ProjectPolicy = { ...previous, ...(patch as Partial<ProjectPolicy>), revision: previous.revision + 1 }
@@ -622,7 +646,7 @@ export class SuperagentService {
     }
     for (const key of [
       'autoTesting', 'autoRetry', 'autoCommit', 'autoPush', 'autoMerge',
-      'requireRequirementConfirmation', 'requireFinalAcceptance',
+      'requireRequirementConfirmation', 'requireFinalAcceptance', 'reviewerDistinctModel',
     ] as const) {
       if (typeof next[key] !== 'boolean') throw new Error(`${key} 必须是布尔值`)
     }
@@ -637,7 +661,7 @@ export class SuperagentService {
     }
     await this.store.putConfig(`project-policy:${project.id}`, JSON.stringify(next))
     await this.store.putConfig(`project:${project.id}:autonomy`, next.autonomy)
-    const permissionChanged = (['autoCommit', 'autoPush', 'autoMerge', 'requireRequirementConfirmation', 'requireFinalAcceptance'] as const)
+    const permissionChanged = (['autoCommit', 'autoPush', 'autoMerge', 'requireRequirementConfirmation', 'requireFinalAcceptance', 'reviewerDistinctModel'] as const)
       .some(key => previous[key] !== next[key])
     if (permissionChanged) {
       for (const ticket of this.store.tickets()) {
@@ -2636,6 +2660,7 @@ export class SuperagentService {
     resultStatus: TicketStatus,
     at: string,
     eventMessage: string,
+    riskDecisions?: HumanDecisionReceiptRecord['riskDecisions'],
   ): HumanDecisionReceiptRecord {
     return {
       decidedBy: 'owner',
@@ -2653,6 +2678,7 @@ export class SuperagentService {
       decidedAt: at,
       intentHash: decisionIntentHash(input),
       eventMessage,
+      ...(riskDecisions?.length ? { riskDecisions } : {}),
     }
   }
 
@@ -2680,6 +2706,7 @@ export class SuperagentService {
       || persisted.resultStatus !== receipt.resultStatus
       || persisted.decidedAt !== receipt.decidedAt
       || persisted.eventMessage !== receipt.eventMessage
+      || !sameRiskDecisions(persisted.riskDecisions, receipt.riskDecisions)
     ) {
       throw new Error('人工验收回执与当前任务状态不一致，拒绝返回结果')
     }
@@ -2700,6 +2727,46 @@ export class SuperagentService {
     }
   }
 
+  private resolveRiskDecisionsForTicket(
+    ticket: TicketRecord,
+    input: TicketDecisionInputV2 | undefined,
+    requireAllAcceptedForFinalPass: boolean,
+  ): HumanDecisionReceiptRecord['riskDecisions'] {
+    const pending = collectPendingResidualRisks(
+      ticket,
+      typeof this.store.reports === 'function' ? this.store.reports(ticket.ticketId) : [],
+      typeof this.store.assignments === 'function' ? this.store.assignments(ticket.ticketId) : [],
+    )
+    const finalStage = isFinalStageAcceptance(ticket)
+    if (requireAllAcceptedForFinalPass && finalStage && pending.length > 0 && !input) {
+      throw new Error('存在未确认的残余风险，必须由人工在终验时逐条表态后再完成')
+    }
+    let records: NonNullable<HumanDecisionReceiptRecord['riskDecisions']> = []
+    if (input?.riskDecisions?.length) {
+      try {
+        records = validateAndBuildRiskDecisions(pending, input.riskDecisions)
+      } catch (error) {
+        throw new DecisionRejection('DECISION_INVALID', error instanceof Error ? error.message : '残余风险表态无效')
+      }
+    }
+    if (requireAllAcceptedForFinalPass) {
+      if (finalStage && pending.length > 0) {
+        const byKey = new Map(records.map(item => [item.riskKey, item]))
+        const missing = pending.filter(item => !byKey.has(item.riskKey))
+        if (missing.length > 0) {
+          throw new DecisionRejection('DECISION_GATE', `存在 ${missing.length} 条未表态的残余风险，请逐条确认后再通过。`)
+        }
+        const unaccepted = records.filter(item => item.action !== 'accept')
+        if (unaccepted.length > 0) {
+          throw new DecisionRejection('DECISION_GATE', '存在拒绝或转阻塞的残余风险，不能直接验收通过；请提交退回返工。')
+        }
+      } else if (records.some(item => item.action !== 'accept')) {
+        throw new DecisionRejection('DECISION_GATE', '存在拒绝或转阻塞的残余风险，不能直接验收通过；请提交退回返工。')
+      }
+    }
+    return records.length ? records : undefined
+  }
+
   async decideTicketV2(input: TicketDecisionInputV2): Promise<TicketDecisionResponse> {
     try {
       validateTicketDecisionInput(input)
@@ -2710,7 +2777,13 @@ export class SuperagentService {
     const existing = this.matchingHumanDecisionReceipt(initial, input)
     if (existing) return this.humanDecisionResponse(input.ticketId, existing)
     this.assertHumanDecisionMatches(initial, input)
-    if ((input.decision === 'FAIL' || input.decision === 'INCOMPLETE') && !input.note?.trim()) {
+    const initialRiskRecords = this.resolveRiskDecisionsForTicket(initial, input, false)
+    const synthesizedRiskNote = initialRiskRecords?.length ? synthesizeRiskDecisionNote(initialRiskRecords) : ''
+    const rawNote = input.note?.trim() ?? ''
+    const effectiveNote = rawNote && synthesizedRiskNote && !rawNote.includes(synthesizedRiskNote)
+      ? `${rawNote}；${synthesizedRiskNote}`
+      : (rawNote || synthesizedRiskNote)
+    if ((input.decision === 'FAIL' || input.decision === 'INCOMPLETE') && !effectiveNote) {
       throw new DecisionRejection('DECISION_INVALID', '请填写退回或不通过的理由。')
     }
 
@@ -2722,13 +2795,14 @@ export class SuperagentService {
       } else {
         const now = new Date().toISOString()
         const status: TicketStatus = input.decision === 'NEEDS_REVIEW' ? 'REVIEW' : 'BLOCKED'
-        const eventMessage = `验收结论 ${input.decision}${input.note ? `：${input.note}` : ''}`
+        const eventMessage = `验收结论 ${input.decision}${effectiveNote ? `：${effectiveNote}` : ''}`
         await this.store.updateTicket(input.ticketId, current => {
           if (this.matchingHumanDecisionReceipt(current, input)) {
             throw codedError('DECISION_ALREADY_COMMITTED', '验收请求已提交')
           }
           this.assertHumanDecisionMatches(current, input)
-          const receipt = this.makeHumanDecisionReceipt(current, input, current.stage, status, now, eventMessage)
+          const riskRecords = this.resolveRiskDecisionsForTicket(current, input, false)
+          const receipt = this.makeHumanDecisionReceipt(current, input, current.stage, status, now, eventMessage, riskRecords)
           return {
             ...current,
             latestDecision: input.decision,
@@ -2772,6 +2846,25 @@ export class SuperagentService {
     return this.view(updated)
   }
 
+  private assertCurrentReviewModels(ticket: TicketRecord): void {
+    const { ticketId } = ticket
+    // A previously passing evaluation is not permission to bypass a newly
+    // enabled model-independence policy. Recheck each current-stage review;
+    // completed historical stages are not retroactively re-evaluated.
+    if (this.projectPolicy(ticket.projectId).reviewerDistinctModel) {
+      const assignments = this.store.assignments(ticketId)
+      const evaluations = this.store.evals(ticketId)
+      for (const step of stageSteps(ticket).filter(item => item.role === 'review' && item.status !== 'SKIPPED')) {
+        const latest = assignments.filter(item => item.role === 'review' && item.stepId === step.id && item.stage === ticket.stage)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.attempt - a.attempt)[0]
+        const reviewEval = latest ? evaluations.filter(item => item.assignmentId === latest.assignmentId).at(-1) : undefined
+        if (reviewEval?.gate !== 'PASS' || modelsAreDistinct(reviewEval.executorModelId, reviewEval.reviewerModelId).status !== 'distinct') {
+          throw new Error('审核模型独立性未核验（reviewer-distinct），请按当前项目策略重新审核。')
+        }
+      }
+    }
+  }
+
   private async assertAdvanceGates(ticket: TicketRecord, verifyAssignment: boolean): Promise<void> {
     const { ticketId } = ticket
     if (!['REVIEW', 'BLOCKED'].includes(ticket.status)) throw new Error(`Ticket 当前状态 ${ticket.status}，不能验收`)
@@ -2784,6 +2877,7 @@ export class SuperagentService {
       if (!assignment || assignment.ticketId !== ticketId || assignment.stage !== ticket.stage
         || ticket.activeAssignmentId !== evalRecord.assignmentId) throw new Error('评估不属于当前分派，请核对本阶段汇报。')
     }
+    this.assertCurrentReviewModels(ticket)
     await this.assertEvaluationRequirementScope(ticket,evalRecord)
     if (this.store.approvals(ticketId).some(item => item.status === 'pending')) throw new Error('存在待审批事项，不能验收')
     if (evalRecord.integrationDirectory) {
@@ -2852,6 +2946,7 @@ export class SuperagentService {
       if (!humanInput) throw error
       throw new DecisionRejection('DECISION_GATE', redactEvidenceText(error instanceof Error ? error.message : '无法核实验收条件'))
     }
+    this.resolveRiskDecisionsForTicket(ticket, humanInput, true)
     const now = new Date().toISOString()
     const eventMessage = actor === 'agent'
       ? `Agent 自动验收通过${note ? `：${note}` : ''}`
@@ -2871,12 +2966,14 @@ export class SuperagentService {
         || this.store.approvals(ticketId).some(item => item.status === 'pending')) {
         throw new Error('任务状态已变化，请刷新后重新验收')
       }
+      this.assertCurrentReviewModels(current)
+      const riskRecords = this.resolveRiskDecisionsForTicket(current, humanInput, true)
       const stages = current.stages.map(item => item.name === current.stage ? { ...item, status: 'PASSED' as const, acceptedAt: now } : item)
       const next = stages.find(item => item.status !== 'PASSED')
       const resultStage = next?.name ?? current.stage
       const resultStatus: TicketStatus = next ? 'READY' : 'COMPLETED'
       const receipt = humanInput
-        ? this.makeHumanDecisionReceipt(current, humanInput, resultStage, resultStatus, now, eventMessage)
+        ? this.makeHumanDecisionReceipt(current, humanInput, resultStage, resultStatus, now, eventMessage, riskRecords)
         : undefined
       return {
         ...current,
@@ -2913,7 +3010,14 @@ export class SuperagentService {
     const next = ticket.stages.slice(index + 1).find(item => item.status !== 'PASSED')
     if (kind === 'CONTINUE') {
       if (!next) {
-        return policy.requireFinalAcceptance ? '交付需人工验收：所有阶段已通过，等待人工确认后完成' : undefined
+        if (policy.requireFinalAcceptance) return '交付需人工验收：所有阶段已通过，等待人工确认后完成'
+        const pendingRisks = collectPendingResidualRisks(
+          ticket,
+          typeof this.store.reports === 'function' ? this.store.reports(ticket.ticketId) : [],
+          typeof this.store.assignments === 'function' ? this.store.assignments(ticket.ticketId) : [],
+        )
+        if (pendingRisks.length > 0) return '存在未确认的残余风险，终验前须人工逐条表态'
+        return undefined
       }
       if (ticket.stage === 'requirements' && policy.requireRequirementConfirmation) {
         return '需求需人工确认：需求审核已通过，等待确认后进入下一阶段'
@@ -3327,6 +3431,8 @@ export class SuperagentService {
     const deep = currentTicket.stage === 'development' && assignment.role !== 'review' && isDeepDevelopmentStep(assignedStep)
     if (input.engineeringReport !== undefined && !deep) throw new Error('仅显式深度开发执行步骤可提交工程审视报告')
     const engineeringReport = input.engineeringReport === undefined ? undefined : deepEngineeringReportSchema.parse(input.engineeringReport)
+    const residualRisks = input.residualRisks === undefined ? undefined : parseResidualRisks(input.residualRisks)
+    const residualRiskDeclared = input.residualRisks === undefined ? undefined : true
     const now = new Date().toISOString()
     const report: ReportRecord = {
       reportId: `report-${input.ticketId}-${input.requestId || randomUUID()}`,
@@ -3339,6 +3445,7 @@ export class SuperagentService {
       ...(engineeringReport ? { engineeringReport } : {}),
       deliverables: input.deliverables ?? [],
       unresolved: input.unresolved ?? [],
+      ...(residualRisks !== undefined ? { residualRisks, residualRiskDeclared } : {}),
       humanAction: input.humanAction,
       createdAt: now,
     }
@@ -3398,11 +3505,21 @@ export class SuperagentService {
     // Prepare the evaluation before changing any terminal state. The report record is
     // the write-ahead receipt for its deterministic ledger mutations.
     {
+      await this.observeSessionModel(sessionId)
       const step = currentStep(ticketBefore)
       const testAssetReview = await this.resolveTestAssetReview(ticketBefore, step)
       const head = testAssetReview?.requiresCommit === false ? undefined : await this.versionTaskHead(ticketBefore)
       const reviews = this.store.reviews(input.ticketId)
       const requiredReviews: ReviewTarget[] = step?.role === 'review' ? [activeReviewTarget(ticketBefore)] : []
+      const reviewerDistinctModel = Boolean(this.projectPolicy(ticketBefore.projectId).reviewerDistinctModel)
+      const executorModelId = requiredReviews.length > 0
+        ? resolveExecutionModelId(
+          ticketBefore,
+          this.store.assignments(ticketBefore.ticketId),
+          this.store.sessions(ticketBefore.ticketId),
+          requiredReviews[0],
+        )
+        : undefined
       const runLocators = report.evidence.filter(item=>item.locator.startsWith('run:')).map(item=>item.locator)
       const candidates = runLocators.length>0
       const project = candidates ? await this.workbench.project(ticketBefore.projectId).catch(() => undefined) : undefined
@@ -3447,6 +3564,8 @@ export class SuperagentService {
         ...(priorFormal&&priorAssignment?{priorFormalEvidence:{evaluation:priorFormal,assignment:priorAssignment}}:{}),
         ...(engineeringEvidence ? { engineeringEvidence } : {}),
         ...(formalSource ? { formalSource } : {}),
+        reviewerDistinctModel,
+        ...(executorModelId ? { executorModelId } : {}),
       })
       const scopeStatus=assignment.requirementScope?requirementScopeStatus(assignment.requirementScope,await this.captureAssignmentRequirements(ticketBefore).catch(()=>undefined)):undefined
       const scopeBlocked=scopeStatus==='changed'||scopeStatus==='unavailable'
@@ -3467,6 +3586,8 @@ export class SuperagentService {
         stage: ticketBefore.stage,
         commit: head,
         reviewIds: reviews.filter(item => item.stage === ticketBefore.stage).map(item => item.reviewId),
+        ...(evalResult.executorModelId ? { executorModelId: evalResult.executorModelId } : {}),
+        ...(evalResult.reviewerModelId ? { reviewerModelId: evalResult.reviewerModelId } : {}),
         integrationDirectory: currentSession?.integrationDirectory,
         createdAt: now,
       }
@@ -3718,6 +3839,7 @@ export class SuperagentService {
       }
       coverage = items
     }
+    const reviewerModelId = await this.observeSessionModel(sessionId)
     this.assertLiveAuthority(sessionId, ticket.ticketId)
     const round = this.store.reviews(ticket.ticketId).filter(item => item.targetKind === target).length + 1
     const review: ReviewRecord = {
@@ -3727,6 +3849,7 @@ export class SuperagentService {
       sessionId,
       stage: step.stage,
       reviewerAgentId: identity.agentId,
+      ...(reviewerModelId ? { modelId: reviewerModelId } : {}),
       targetKind: target,
       result: input.result,
       summary: summary.slice(0, MAX_EVIDENCE_NOTE * 4),

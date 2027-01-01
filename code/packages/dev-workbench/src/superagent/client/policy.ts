@@ -9,17 +9,17 @@ import type { AgentView, Autonomy, ProjectPolicy } from '../shared/api.ts'
  */
 
 export type PolicyFlag = {
-  [K in keyof ProjectPolicy]: ProjectPolicy[K] extends boolean ? K : never
+  [K in keyof ProjectPolicy]-?: Exclude<ProjectPolicy[K], undefined> extends boolean ? K : never
 }[keyof ProjectPolicy]
 export type PolicyNumber = {
-  [K in keyof ProjectPolicy]: ProjectPolicy[K] extends number ? K : never
+  [K in keyof ProjectPolicy]-?: Exclude<ProjectPolicy[K], undefined> extends number ? K : never
 }[keyof ProjectPolicy]
 export type PolicyReviewModeKey = 'requirementReviewMode' | 'codeReviewMode'
 
 /** 可写字段；`revision` 是乐观并发版本，只能由 Host 递增，不进入保存载荷。 */
 const POLICY_FIELDS = [
   'autonomy', 'requirementReviewMode', 'codeReviewMode', 'autoTesting', 'autoRetry', 'autoCommit',
-  'autoPush', 'autoMerge', 'requireRequirementConfirmation', 'requireFinalAcceptance',
+  'autoPush', 'autoMerge', 'requireRequirementConfirmation', 'requireFinalAcceptance', 'reviewerDistinctModel',
   'maxAttempts', 'maxReviewRetries', 'maxTestRetries', 'timeoutMinutes',
 ] as const satisfies readonly Exclude<keyof ProjectPolicy, 'revision'>[]
 
@@ -38,6 +38,7 @@ export const POLICY_FLAGS: { key: PolicyFlag; label: string; hint: string }[] = 
   { key: 'autoRetry', label: '失败自动重试', hint: '执行方失败时换会话重试，达到上限才停下' },
   { key: 'requireRequirementConfirmation', label: '需求需人工确认', hint: '需求审核通过后仍等待你确认再进入开发' },
   { key: 'requireFinalAcceptance', label: '交付需人工验收', hint: '全部阶段完成后等待你最终验收' },
+  { key: 'reviewerDistinctModel', label: '审核与执行模型去同源', hint: '开启后要求独立审核与执行使用不同底层模型，同源或无法核验时门禁不放行' },
 ]
 
 export const POLICY_DELIVERY_FLAGS: { key: PolicyFlag; label: string; hint: string }[] = [
@@ -83,6 +84,12 @@ export function policySavePayload(
 ): { patch: Partial<ProjectPolicy>; expectedRevision: number } {
   const patch: Partial<ProjectPolicy> = {}
   for (const key of POLICY_FIELDS) {
+    if (key === 'reviewerDistinctModel') {
+      if (draft[key] !== undefined && Boolean(draft[key]) !== Boolean(loaded[key])) {
+        Object.assign(patch, { [key]: Boolean(draft[key]) })
+      }
+      continue
+    }
     if (draft[key] !== undefined && draft[key] !== loaded[key]) {
       Object.assign(patch, { [key]: draft[key] })
     }
