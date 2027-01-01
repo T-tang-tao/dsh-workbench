@@ -1,6 +1,6 @@
 {
-  "dshVersion": "0.4.0-rc.1",
-  "refreshedAt": "2026-12-27",
+  "dshVersion": "0.4.0-rc.2",
+  "refreshedAt": "2026-12-30",
   "note": "宿主 asar 抽取的 --dsw-* 名单；升级 DSH 后执行 node tools/check-theme-tokens.mjs --refresh <app.asar> 重建。",
   "count": 477,
   "tokens": [
