@@ -126,33 +126,33 @@ export function rolePrompt(): string {
 export const STAGE_CHECKS: Record<StageName, readonly CheckName[]> = {
   analysis: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.unresolved,
-    CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
+    CHECK_NAMES.residualRiskDeclared, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
   ],
   requirements: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
-    CHECK_NAMES.unresolved, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
-    CHECK_NAMES.requirementRegistration, CHECK_NAMES.requirementReview,
+    CHECK_NAMES.unresolved, CHECK_NAMES.residualRiskDeclared, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
+    CHECK_NAMES.requirementRegistration, CHECK_NAMES.requirementReview, CHECK_NAMES.reviewerDistinct,
   ],
   design: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
-    CHECK_NAMES.unresolved, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
+    CHECK_NAMES.unresolved, CHECK_NAMES.residualRiskDeclared, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
   ],
   development: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
-    CHECK_NAMES.unresolved, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
+    CHECK_NAMES.unresolved, CHECK_NAMES.residualRiskDeclared, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
     CHECK_NAMES.formalTest, CHECK_NAMES.deepEngineeringEvidence, CHECK_NAMES.codeReview, CHECK_NAMES.codeReviewCommit,
-    CHECK_NAMES.testAssetReviewRevision,
+    CHECK_NAMES.testAssetReviewRevision, CHECK_NAMES.reviewerDistinct,
   ],
   testing: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
-    CHECK_NAMES.unresolved, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
-    CHECK_NAMES.formalTest, CHECK_NAMES.codeReview, CHECK_NAMES.codeReviewCommit,
+    CHECK_NAMES.unresolved, CHECK_NAMES.residualRiskDeclared, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
+    CHECK_NAMES.formalTest, CHECK_NAMES.codeReview, CHECK_NAMES.codeReviewCommit, CHECK_NAMES.reviewerDistinct,
   ],
   delivery: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
-    CHECK_NAMES.unresolved, CHECK_NAMES.stageSequence, CHECK_NAMES.approvals, CHECK_NAMES.session,
+    CHECK_NAMES.unresolved, CHECK_NAMES.residualRiskDeclared, CHECK_NAMES.stageSequence, CHECK_NAMES.approvals, CHECK_NAMES.session,
     CHECK_NAMES.policyVersion, CHECK_NAMES.integrationReview, CHECK_NAMES.integrationCoverage,
-    CHECK_NAMES.integrationCommit,
+    CHECK_NAMES.integrationCommit, CHECK_NAMES.reviewerDistinct,
   ],
 }
 
@@ -385,7 +385,7 @@ export function buildWorkerPromptWithTrace(facts: WorkerPromptFacts): WorkerProm
     : facts.deepEngineeringReview && reviewBlock
       ? ' 代码审核应查看开发 Assignment 对应汇报中的 engineeringReport，独立核对方案、风险与测量口径；可定位不等于结论成立。'
       : ''
-  const reportContract = `ticketId=${ticket.ticketId}, state="ready"|"blocked"|"failed", summary, evidence=[\n${evidence}\n], deliverables=[...], artifacts=[{"kind":"requirement|proposal|run|document|feedback|defect|ticket|text","id":"...","title":"...","moduleId":"...","path":"...","requirementVersionId":"...（仅需求）"}], unresolved=[...], requestId="<唯一字符串>"。${engineeringContract}`
+  const reportContract = `ticketId=${ticket.ticketId}, state="ready"|"blocked"|"failed", summary, evidence=[\n${evidence}\n], deliverables=[...], artifacts=[{"kind":"requirement|proposal|run|document|feedback|defect|ticket|text","id":"...","title":"...","moduleId":"...","path":"...","requirementVersionId":"...（仅需求）"}], unresolved=[...], residualRisks=[{"id":"R-1","statement":"...","impact":"...","mitigation":"...","severity":"low|medium|high"}]（可选，非阻塞残余风险；明确无风险传 []）, requestId="<唯一字符串>"。${engineeringContract}`
   const composed = composeWorkerDispatch({
     ids: [WORKER_DISPATCH_FRAGMENT],
     variables: {

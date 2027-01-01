@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 import { releasedExecutionCheckout } from './isolation.ts'
+import { normalizeModelId, type RawModelSelection } from './model-distinct.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { IsolationRecord, StopObservation, StopObservationState } from './schema.ts'
 
@@ -14,6 +15,15 @@ export interface SessionControllerPort {
   /** 可选的停止状态查询；缺失时退回 Agent 注册表观察。 */
   events?: NativeAuditReader
   inspect?(sessionId: string): Promise<{ state: StopObservationState; status?: string; epoch?: string }>
+  projections?(request: { sessionId: string }, signal: AbortSignal): Promise<{
+    kind: 'sequenced' | 'migration-required'
+    values?: {
+      modelSelection?: {
+        lastUsed?: RawModelSelection | null
+        pending?: RawModelSelection | null
+      }
+    }
+  } | null>
 }
 
 export interface AgentInboxPort {
@@ -30,6 +40,8 @@ export interface AgentHandle {
   status?: string
   session?: unknown
   inbox?: AgentInboxPort
+  model?: { current(): RawModelSelection | undefined }
+  options?: RawModelSelection
   ctx?: { systemPrompt?: PromptSectionPort }
 }
 
@@ -208,6 +220,24 @@ export class Runtime {
     try {
       const result = await this.services.sessionController.resolveAgent(sessionId)
       return result.agent
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Read only the durable, exact request-header projection; a pending model
+   * selection, configured route or migration cache is not execution evidence.
+   * Called at an authorized Worker report/review tool entry, not at request-finish.
+   */
+  async resolveSessionModelId(sessionId: string): Promise<string | undefined> {
+    const controller = this.services.sessionController
+    if (!controller?.projections) return undefined
+    try {
+      const projection = await controller.projections({ sessionId }, new AbortController().signal)
+      if (projection?.kind !== 'sequenced') return undefined
+      const lastUsed = projection.values?.modelSelection?.lastUsed
+      if (!lastUsed?.provider?.trim() || !lastUsed.model?.trim()) return undefined
+      return normalizeModelId(lastUsed)
     } catch {
       return undefined
     }

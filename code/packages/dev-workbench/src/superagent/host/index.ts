@@ -120,6 +120,7 @@ export class Superagent extends TypertRemoteService {
     ctx.effect(() => ctx.on('session/event', (session, event) => {
       this.service?.noteSessionEvent(String(session.id), event)
     }))
+
   }
 
   private ready(): Promise<void> {

@@ -1,7 +1,7 @@
 import type { SuperagentApi } from './store.ts'
 import type { TicketDetailView } from '../shared/api.ts'
 import type {
-  Decision, StageName, TicketDecisionContext, TicketDecisionInputV2,
+  Decision, RiskDecisionInput, StageName, TicketDecisionContext, TicketDecisionInputV2,
   TicketDecisionResponse, TicketStatus, TicketView,
 } from '../shared/api.ts'
 
@@ -114,6 +114,25 @@ function defaultCreateRequestId(): string {
   return randomUUID.call(globalThis.crypto)
 }
 
+function normalizeRiskDecisions(raw?: readonly RiskDecisionInput[]): readonly RiskDecisionInput[] | undefined {
+  if (!raw?.length) return undefined
+  return Object.freeze([...raw]
+    .map(item => Object.freeze({
+      riskKey: item.riskKey.trim(),
+      action: item.action,
+      ...(item.note !== undefined && item.note.trim().length > 0 ? { note: item.note.trim() } : {}),
+    }))
+    .sort((a, b) => (a.riskKey < b.riskKey ? -1 : a.riskKey > b.riskKey ? 1 : 0)))
+}
+
+function sameRiskDecisionList(a?: readonly RiskDecisionInput[], b?: readonly RiskDecisionInput[]): boolean {
+  const left = normalizeRiskDecisions(a) ?? []
+  const right = normalizeRiskDecisions(b) ?? []
+  if (left.length !== right.length) return false
+  return left.every((item, i) =>
+    item.riskKey === right[i].riskKey && item.action === right[i].action && (item.note ?? '') === (right[i].note ?? ''))
+}
+
 function isValidResponse(
   res: TicketDecisionResponse | null | undefined,
   input: Readonly<TicketDecisionInputV2>,
@@ -123,7 +142,15 @@ function isValidResponse(
   if (!res || typeof res !== 'object') return false
   const { receipt: r, ticket: t } = res
   if (!r || typeof r !== 'object' || !t || typeof t !== 'object') return false
+  const expectedRisks = normalizeRiskDecisions(input.riskDecisions) ?? []
+  const actualRisks = r.riskDecisions ?? []
+  const risksOk = expectedRisks.length === 0
+    ? actualRisks.length === 0
+    : actualRisks.length === expectedRisks.length
+      && expectedRisks.every(exp => actualRisks.some(act =>
+        act.riskKey === exp.riskKey && act.action === exp.action && (act.note ?? '') === (exp.note ?? '')))
   return (
+    risksOk &&
     r.decidedBy === 'owner' && r.requestId === input.requestId && r.ticketId === input.ticketId && r.projectId === scope.projectId &&
     rootsEqual(r.projectRoot, scope.projectRoot) && r.contextHash === input.contextHash && r.decision === input.decision &&
     r.revisionBefore === input.expectedRevision && isInt(r.resultRevision) && r.resultRevision === input.expectedRevision + 1 &&
@@ -134,10 +161,17 @@ function isValidResponse(
   )
 }
 
-function sameIntent(e: PendingEntry, ctx: Readonly<TicketDecisionContext>, decision: Decision, note?: string): boolean {
+function sameIntent(
+  e: PendingEntry,
+  ctx: Readonly<TicketDecisionContext>,
+  decision: Decision,
+  note?: string,
+  riskDecisions?: readonly RiskDecisionInput[],
+): boolean {
   return (
     e.input.expectedRevision === ctx.revision && e.input.contextHash === ctx.contextHash &&
     e.input.decision === decision && e.input.note === note &&
+    sameRiskDecisionList(e.input.riskDecisions, riskDecisions) &&
     e.context.stage === ctx.stage && e.context.status === ctx.status && e.context.policyRevision === ctx.policyRevision
   )
 }
@@ -174,13 +208,16 @@ export class TicketDecisionController {
     readonly decisionContext?: TicketDecisionContext
     readonly decision: Decision
     readonly note?: string
+    readonly riskDecisions?: readonly RiskDecisionInput[]
   }): Promise<TicketDecisionResponse> {
     let context: Readonly<TicketDecisionContext>
     let scope: Readonly<TicketDecisionScope>
+    const normalizedRisks = normalizeRiskDecisions(params?.riskDecisions)
     try {
       context = validateContext(params?.ticket, params?.decisionContext)
       scope = freezeScope(context)
-      if ((params.decision === 'FAIL' || params.decision === 'INCOMPLETE') && (typeof params.note !== 'string' || !params.note.trim())) {
+      const hasRiskReason = Boolean(normalizedRisks?.some(item => item.action === 'reject' || item.action === 'escalate-unresolved'))
+      if ((params.decision === 'FAIL' || params.decision === 'INCOMPLETE') && !hasRiskReason && (typeof params.note !== 'string' || !params.note.trim())) {
         throw new TicketDecisionError('INVALID_INPUT', '请填写退回或不通过的理由。', { scope })
       }
       if (!DECISIONS.has(params.decision) || (params.note !== undefined && typeof params.note !== 'string')) {
@@ -193,7 +230,7 @@ export class TicketDecisionController {
     const key = scopeKey(scope)
     const existing = this.pending.get(key)
     if (existing) {
-      if (!sameIntent(existing, context, params.decision, params.note)) {
+      if (!sameIntent(existing, context, params.decision, params.note, normalizedRisks)) {
         return Promise.reject(new TicketDecisionError('PENDING_CONFLICT', '当前工单仍有未完成的审批请求，不能提交不同的审批意见。', { scope, requestId: existing.input.requestId }))
       }
       if (existing.state === 'in-flight' && existing.inFlightPromise) return existing.inFlightPromise
@@ -214,6 +251,7 @@ export class TicketDecisionController {
     const input: Readonly<TicketDecisionInputV2> = Object.freeze({
       ticketId: context.ticketId, requestId, expectedRevision: context.revision, contextHash: context.contextHash,
       decision: params.decision, ...(params.note !== undefined ? { note: params.note } : {}),
+      ...(normalizedRisks?.length ? { riskDecisions: [...normalizedRisks] } : {}),
     })
     const entry: PendingEntry = { scopeKey: key, scope, context, input, state: 'in-flight', attempts: 1 }
     this.pending.set(key, entry)
@@ -309,8 +347,15 @@ export function decisionController(api: SuperagentApi): TicketDecisionController
   return controller
 }
 
-export function sendDecision(api: SuperagentApi, detail: TicketDetailView, decision: Decision, note: string, replay = false) {
+export function sendDecision(
+  api: SuperagentApi,
+  detail: TicketDetailView,
+  decision: Decision,
+  note: string,
+  replay = false,
+  riskDecisions?: readonly RiskDecisionInput[],
+) {
   const controller = decisionController(api)
   if (replay) return controller.retry(detail.ticket)
-  return controller.submit({ ticket: detail.ticket, decisionContext: detail.decisionContext, decision, note })
+  return controller.submit({ ticket: detail.ticket, decisionContext: detail.decisionContext, decision, note, riskDecisions })
 }

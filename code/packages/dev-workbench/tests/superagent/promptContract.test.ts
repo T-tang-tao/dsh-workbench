@@ -56,7 +56,7 @@ describe('acceptance contract is derived from eval.ts', () => {
     const declared = allCheckNames()
     expect(new Set(declared).size).toBe(declared.length)
     expect([...declared].sort()).toEqual([...emitted].sort())
-    expect(declared.length).toBe(19)
+    expect(declared.length).toBe(21)
     for (const item of CHECK_CONTRACTS) {
       expect(item.rule.length).toBeGreaterThanOrEqual(10)
       expect(item.rule.length).toBeLessThanOrEqual(160)
@@ -102,6 +102,14 @@ describe('acceptance contract is derived from eval.ts', () => {
     expect(acceptanceContractBlock('development', true)).toContain('deep-engineering-evidence：')
     expect(acceptanceContractBlock('requirements')).toContain('requirement-review：')
     expect(acceptanceContractBlock('requirements')).not.toContain('code-review：')
+    for (const stage of STAGES) {
+      expect(acceptanceContractBlock(stage)).toContain('residual-risk-declared：')
+    }
+    for (const stage of ['requirements', 'development', 'testing', 'delivery'] as const) {
+      expect(acceptanceContractBlock(stage)).toContain('reviewer-distinct：')
+    }
+    expect(acceptanceContractBlock('analysis')).not.toContain('reviewer-distinct：')
+    expect(acceptanceContractBlock('design')).not.toContain('reviewer-distinct：')
   })
 
   it('states the real preconditions of the session and review checks', () => {

@@ -235,4 +235,25 @@ describe('team runtime settings view model', () => {
     expect(markup).toContain('需求审核：自动派发')
     expect(markup).toContain('代码审核：人工启动')
   })
+
+  it('supports reviewerDistinctModel policy toggle without breaking legacy policy fixtures (#301)', () => {
+    expect(isPolicyDirty(policy, policy)).toBe(false)
+    expect(policySavePayload({ ...policy, reviewerDistinctModel: true }, policy)).toEqual({
+      patch: { reviewerDistinctModel: true },
+      expectedRevision: 7,
+    })
+    const markup = renderToStaticMarkup(React.createElement(PolicyDialog, {
+      policy: { ...policy, reviewerDistinctModel: true },
+      loading: false,
+      loadError: undefined,
+      capabilities,
+      maxConcurrentWorkers: 1,
+      health,
+      agents,
+      onReload: () => undefined,
+      onSave: async () => ({ ok: true }),
+      onClose: () => undefined,
+    }))
+    expect(markup).toContain('审核与执行模型去同源')
+  })
 })
